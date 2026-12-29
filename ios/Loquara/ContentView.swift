@@ -7,6 +7,16 @@ import UIKit
 private enum LoquaraKeyboardStatus {
     static func isEnabled() -> Bool {
         let bundleId = (Bundle.main.bundleIdentifier ?? "io.loquara.mobile").lowercased()
+        // Handle Sideloadly/free-Apple-ID team-ID suffixes by checking prefix match.
+        if let keyboards = UserDefaults.standard.stringArray(forKey: "AppleKeyboards") {
+            let found = keyboards.contains { entry in
+                let lower = entry.lowercased()
+                return lower.hasPrefix(bundleId)
+                    || lower.contains("io.loquara.mobile")
+                    || lower.contains("loquarakeyboard")
+            }
+            if found { return true }
+        }
         let modes = UITextInputMode.activeInputModes
         return modes.contains { mode in
             let desc = String(describing: mode).lowercased()
@@ -149,29 +159,34 @@ private struct HomeTabView: View {
     }
 
     private var headerBar: some View {
-        HStack(alignment: .center) {
-            HStack(spacing: 11) {
+        HStack(alignment: .center, spacing: 10) {
+            HStack(spacing: 10) {
                 LoquaraMark(
                     color: controller.isRecording ? LoquaraColors.recording : LoquaraColors.markPrimary,
                     secondaryColor: controller.isRecording ? LoquaraColors.recording.opacity(0.65) : LoquaraColors.lavender,
-                    size: 26
+                    size: 24
                 )
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Loquara")
-                        .font(.system(size: 28, weight: .medium))
+                        .font(.system(size: 26, weight: .medium))
                         .tracking(-0.7)
                         .foregroundStyle(LoquaraColors.text)
-                    Text("Dyktowanie offline · \(controller.language.uppercased())")
-                        .font(.system(size: 13))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text("Offline · \(controller.language.uppercased())")
+                        .font(.system(size: 12))
                         .foregroundStyle(LoquaraColors.muted)
+                        .lineLimit(1)
                 }
             }
-            Spacer()
+            .layoutPriority(1)
+            Spacer(minLength: 4)
             LoquaraStatusPill(
                 text: statusInfo.text,
                 dotColor: statusInfo.color,
                 pulsing: statusInfo.pulsing
             )
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.top, 4)
     }
@@ -194,12 +209,22 @@ private struct HomeTabView: View {
             }
 
             if controller.isDownloading {
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .tint(LoquaraColors.accent)
-                    Text("Pobieranie i weryfikacja modelu…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(LoquaraColors.muted)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let progress = controller.downloadProgress, progress > 0 {
+                        ProgressView(value: progress)
+                            .tint(LoquaraColors.accent)
+                        Text("Pobieranie i weryfikacja modelu… \(Int((progress * 100).rounded()))%")
+                            .font(.system(size: 13).monospacedDigit())
+                            .foregroundStyle(LoquaraColors.muted)
+                    } else {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(LoquaraColors.accent)
+                            Text("Pobieranie i weryfikacja modelu…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(LoquaraColors.muted)
+                        }
+                    }
                 }
                 .padding(.vertical, 4)
             } else {
@@ -219,14 +244,34 @@ private struct HomeTabView: View {
     }
 
     private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(LoquaraColors.danger)
-            Text(message)
-                .font(.system(size: 13))
-                .foregroundStyle(LoquaraColors.danger)
-                .multilineTextAlignment(.leading)
-            Spacer()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(LoquaraColors.danger)
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(LoquaraColors.danger)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            if controller.micPermissionDenied {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "gearshape.fill")
+                            .font(.caption.weight(.semibold))
+                        Text("Otwórz Ustawienia")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(LoquaraColors.accentText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(LoquaraColors.danger, in: Capsule())
+                }
+            }
         }
         .padding(12)
         .background(LoquaraColors.recordingSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -337,56 +382,7 @@ private struct HomeTabView: View {
     }
 
     private var latestTranscriptCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Ostatnia transkrypcja")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(LoquaraColors.muted)
-                Spacer()
-                if copiedFeedback {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark")
-                        Text("Skopiowano")
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(LoquaraColors.success)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(LoquaraColors.successSoft, in: Capsule())
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                } else {
-                    Label("Kopiuj", systemImage: "doc.on.doc")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(LoquaraColors.faint)
-                }
-            }
-
-            Text(controller.lastText)
-                .font(.system(size: 14))
-                .foregroundStyle(LoquaraColors.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if controller.lastDurationMs > 0 || controller.lastDecodeMs > 0 {
-                HStack(spacing: 8) {
-                    speedChip("\(String(format: "%.1f", Double(controller.lastDurationMs) / 1000.0)) s")
-                    speedChip("\(controller.lastDecodeMs) ms")
-                    if let mult = controller.lastRealtimeMultiplier {
-                        Text("\(mult)× RT")
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(LoquaraColors.success)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(LoquaraColors.successSoft, in: Capsule())
-                    }
-                    Spacer()
-                }
-                .padding(.top, 2)
-            }
-        }
-        .loquaraCard()
-        .contentShape(Rectangle())
-        .onTapGesture {
+        Button {
             controller.copyToClipboard(controller.lastText)
             withAnimation(.easeOut(duration: 0.18)) {
                 copiedFeedback = true
@@ -399,7 +395,59 @@ private struct HomeTabView: View {
                     }
                 }
             }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Ostatnia transkrypcja")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LoquaraColors.muted)
+                    Spacer()
+                    if copiedFeedback {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark")
+                            Text("Skopiowano")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(LoquaraColors.success)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(LoquaraColors.successSoft, in: Capsule())
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    } else {
+                        Label("Kopiuj", systemImage: "doc.on.doc")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(LoquaraColors.faint)
+                    }
+                }
+
+                Text(controller.lastText)
+                    .font(.system(size: 14))
+                    .foregroundStyle(LoquaraColors.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if controller.lastDurationMs > 0 || controller.lastDecodeMs > 0 {
+                    HStack(spacing: 8) {
+                        speedChip("\(String(format: "%.1f", Double(controller.lastDurationMs) / 1000.0)) s")
+                        speedChip("\(controller.lastDecodeMs) ms")
+                        if let mult = controller.lastRealtimeMultiplier {
+                            Text("\(mult)× RT")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(LoquaraColors.success)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(LoquaraColors.successSoft, in: Capsule())
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .loquaraCard()
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("Kopiuje ostatnią transkrypcję do schowka.")
     }
 
     private func speedChip(_ text: String) -> some View {
@@ -432,7 +480,7 @@ private struct HomeTabView: View {
                     Text("Klawiatura Voice, pełny dostęp, Action Button i Skróty")
                         .font(.system(size: 12))
                         .foregroundStyle(LoquaraColors.muted)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
@@ -949,42 +997,7 @@ private struct HistoryTabView: View {
     }
 
     private func historyRow(_ item: LoquaraShared.HistoryItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.text)
-                .font(.system(size: 14))
-                .foregroundStyle(LoquaraColors.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 8) {
-                Text("\(String(format: "%.1f", Double(item.durationMs) / 1000.0)) s → \(item.decodeMs) ms")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(LoquaraColors.muted)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(LoquaraColors.surfaceRaised, in: Capsule())
-
-                if let mult = item.realtimeMultiplier {
-                    Text("\(mult)× RT")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(LoquaraColors.success)
-                }
-
-                Spacer()
-
-                if copiedId == item.id {
-                    Text("Skopiowano ✓")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(LoquaraColors.success)
-                } else {
-                    Text(item.createdAt, style: .time)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(LoquaraColors.faint)
-                }
-            }
-        }
-        .loquaraCard(padding: 14, cornerRadius: 14)
-        .contentShape(Rectangle())
-        .onTapGesture {
+        Button {
             controller.copyToClipboard(item.text)
             withAnimation(.easeOut(duration: 0.16)) {
                 copiedId = item.id
@@ -999,7 +1012,45 @@ private struct HistoryTabView: View {
                     }
                 }
             }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(item.text)
+                    .font(.system(size: 14))
+                    .foregroundStyle(LoquaraColors.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+
+                HStack(spacing: 8) {
+                    Text("\(String(format: "%.1f", Double(item.durationMs) / 1000.0)) s → \(item.decodeMs) ms")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(LoquaraColors.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(LoquaraColors.surfaceRaised, in: Capsule())
+
+                    if let mult = item.realtimeMultiplier {
+                        Text("\(mult)× RT")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(LoquaraColors.success)
+                    }
+
+                    Spacer()
+
+                    if copiedId == item.id {
+                        Text("Skopiowano ✓")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(LoquaraColors.success)
+                    } else {
+                        Text(item.createdAt, style: .time)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(LoquaraColors.faint)
+                    }
+                }
+            }
+            .loquaraCard(padding: 14, cornerRadius: 14)
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("Kopiuje transkrypcję do schowka.")
     }
 }
 
@@ -1008,6 +1059,7 @@ private struct HistoryTabView: View {
 private struct VocabularyTabView: View {
     @EnvironmentObject var controller: RecordingController
     @State private var newTerm = ""
+    @FocusState private var isTermFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -1037,6 +1089,7 @@ private struct VocabularyTabView: View {
                             .font(.system(size: 14))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .focused($isTermFocused)
                             .foregroundStyle(LoquaraColors.text)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 11)
@@ -1103,6 +1156,7 @@ private struct VocabularyTabView: View {
                         }
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
+                        .scrollDismissesKeyboard(.interactively)
                         .background(LoquaraColors.bg)
                     }
                 }
@@ -1117,6 +1171,7 @@ private struct VocabularyTabView: View {
         guard !trimmed.isEmpty else { return }
         controller.addVocab(trimmed)
         newTerm = ""
+        isTermFocused = false
     }
 }
 
@@ -1141,6 +1196,29 @@ private struct SettingsTabView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
+                        if !LoquaraShared.isAppGroupAvailable {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(LoquaraColors.warning)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("App Group niedostępny")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(LoquaraColors.warning)
+                                    Text("Kontener \(LoquaraShared.appGroupId) jest niedostępny (np. darmowe Apple ID / Sideloadly usunęło uprawnienie). Klawiatura i widget nie będą otrzymywać transkrypcji automatycznie — używaj schowka.")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(LoquaraColors.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(13)
+                            .background(LoquaraColors.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(LoquaraColors.warning.opacity(0.32), lineWidth: 1)
+                            )
+                        }
+
                         // Język
                         VStack(alignment: .leading, spacing: 12) {
                             sectionHeader("Język transkrypcji")
@@ -1176,6 +1254,11 @@ private struct SettingsTabView: View {
                                     .foregroundStyle(LoquaraColors.muted)
                             }
 
+                            if controller.isDownloading, let progress = controller.downloadProgress, progress > 0 {
+                                ProgressView(value: progress)
+                                    .tint(LoquaraColors.accent)
+                            }
+
                             Button {
                                 controller.downloadModel()
                             } label: {
@@ -1186,7 +1269,11 @@ private struct SettingsTabView: View {
                                     } else {
                                         Image(systemName: controller.modelInstalled ? "arrow.clockwise" : "arrow.down.circle.fill")
                                     }
-                                    Text(controller.isDownloading ? "Pobieranie…" : (controller.modelInstalled ? "Pobierz ponownie" : "Pobierz model"))
+                                    Text(
+                                        controller.isDownloading
+                                            ? (controller.downloadProgress.map { "Pobieranie… \(Int(($0 * 100).rounded()))%" } ?? "Pobieranie…")
+                                            : (controller.modelInstalled ? "Pobierz ponownie" : "Pobierz model")
+                                    )
                                         .font(.system(size: 14, weight: .semibold))
                                 }
                                 .foregroundStyle(LoquaraColors.text)

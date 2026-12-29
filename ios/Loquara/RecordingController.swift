@@ -3,6 +3,58 @@ import AVFoundation
 import Foundation
 import UIKit
 
+private final class AudioCaptureBuffer: @unchecked Sendable {
+    static let maxSamples = 16_000 * 60 * 10 // 10 minutes at 16 kHz mono
+
+    private let lock = NSLock()
+    private var samples: [Float] = []
+    private var lastRmsTime: CFAbsoluteTime = 0
+
+    func reset(keepingCapacity: Bool = true) {
+        lock.lock()
+        samples.removeAll(keepingCapacity: keepingCapacity)
+        lastRmsTime = 0
+        lock.unlock()
+    }
+
+    func append(pointer: UnsafePointer<Float>, count: Int) -> (rms: Float?, hitLimit: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let remaining = Self.maxSamples - samples.count
+        guard remaining > 0 else {
+            return (nil, true)
+        }
+        let toCopy = min(count, remaining)
+        let buffer = UnsafeBufferPointer(start: pointer, count: toCopy)
+        samples.append(contentsOf: buffer)
+        let hitLimit = samples.count >= Self.maxSamples
+
+        let now = CFAbsoluteTimeGetCurrent()
+        var scaledRms: Float?
+        if now - lastRmsTime >= 0.05 { // ~20 Hz throttle
+            lastRmsTime = now
+            var sum = 0.0
+            for i in 0..<toCopy {
+                let s = Double(pointer[i])
+                sum += s * s
+            }
+            let rms = Float(sqrt(sum / Double(max(1, toCopy))))
+            scaledRms = min(1, rms * 11)
+        }
+        return (scaledRms, hitLimit)
+    }
+
+    func drain() -> [Float] {
+        var out: [Float] = []
+        lock.lock()
+        swap(&out, &samples)
+        lastRmsTime = 0
+        lock.unlock()
+        return out
+    }
+}
+
 @MainActor
 public final class RecordingController: ObservableObject {
     public static let shared = RecordingController()
@@ -11,6 +63,8 @@ public final class RecordingController: ObservableObject {
     @Published public var isTranscribing = false
     @Published public var modelInstalled = LoquaraCoreBridge.isModelInstalled()
     @Published public var isDownloading = false
+    @Published public var downloadProgress: Double?
+    @Published public var micPermissionDenied = false
     @Published public var lastText = LoquaraShared.lastText
     @Published public var lastDurationMs: Int = LoquaraShared.history.first?.durationMs ?? 0
     @Published public var lastDecodeMs: Int = LoquaraShared.history.first?.decodeMs ?? 0
@@ -26,11 +80,12 @@ public final class RecordingController: ObservableObject {
 
     private let bridge = LoquaraCoreBridge()
     private let audioEngine = AVAudioEngine()
-    private var samples: [Float] = []
-    private let sampleLock = NSLock()
+    private let captureBuffer = AudioCaptureBuffer()
     private var currentActivity: Activity<LoquaraActivityAttributes>?
     private var elapsedTimer: Timer?
     private var recordingStartedAt: Date?
+    private var audioObservers: [NSObjectProtocol] = []
+    private var transcribeBgTask: UIBackgroundTaskIdentifier = .invalid
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
     private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
@@ -41,6 +96,60 @@ public final class RecordingController: ObservableObject {
         impactMedium.prepare()
         impactLight.prepare()
         notificationHaptic.prepare()
+        registerAudioObservers()
+    }
+
+    deinit {
+        let center = NotificationCenter.default
+        for observer in audioObservers {
+            center.removeObserver(observer)
+        }
+    }
+
+    private func registerAudioObservers() {
+        let center = NotificationCenter.default
+        let interruption = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType),
+                  type == .began else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecording else { return }
+                self.stopAndTranscribe()
+            }
+        }
+
+        let routeChange = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
+                  reason == .oldDeviceUnavailable else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecording else { return }
+                self.stopAndTranscribe()
+            }
+        }
+
+        let configChange = center.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecording else { return }
+                self.stopAndTranscribe()
+            }
+        }
+
+        audioObservers = [interruption, routeChange, configChange]
     }
 
     public var lastRealtimeMultiplier: Int? {
@@ -94,6 +203,34 @@ public final class RecordingController: ObservableObject {
             return
         }
         error = nil
+
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
+            micPermissionDenied = false
+            beginAudioCapture()
+        case .denied:
+            micPermissionDenied = true
+            error = "Brak dostępu do mikrofonu. Włącz uprawnienie w Ustawieniach."
+            notificationHaptic.notificationOccurred(.error)
+        case .undetermined:
+            Task { @MainActor in
+                let granted = await AVAudioApplication.requestRecordPermission()
+                if granted {
+                    self.micPermissionDenied = false
+                    self.beginAudioCapture()
+                } else {
+                    self.micPermissionDenied = true
+                    self.error = "Brak dostępu do mikrofonu. Włącz uprawnienie w Ustawieniach."
+                    self.notificationHaptic.notificationOccurred(.error)
+                }
+            }
+        @unknown default:
+            beginAudioCapture()
+        }
+    }
+
+    private func beginAudioCapture() {
+        guard !isRecording, !isTranscribing else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(
@@ -111,35 +248,44 @@ public final class RecordingController: ObservableObject {
                 ])
             }
             let converter = AVAudioConverter(from: inputFormat, to: targetFormat)
-
-            sampleLock.lock()
-            samples.removeAll(keepingCapacity: true)
-            sampleLock.unlock()
+            let captureBuffer = self.captureBuffer
+            let targetFormat = self.targetFormat
+            captureBuffer.reset(keepingCapacity: true)
 
             input.removeTap(onBus: 0)
             input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-                guard let self, let converter else { return }
+                guard let converter else { return }
                 let ratio = 16_000.0 / inputFormat.sampleRate
                 let cap = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-                guard let outBuf = AVAudioPCMBuffer(pcmFormat: self.targetFormat, frameCapacity: cap) else { return }
+                guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap) else { return }
                 var err: NSError?
+                var provided = false
                 let status = converter.convert(to: outBuf, error: &err) { _, outStatus in
+                    if provided {
+                        outStatus.pointee = .noDataNow
+                        return nil
+                    }
+                    provided = true
                     outStatus.pointee = .haveData
                     return buffer
                 }
                 guard status != .error, let chan = outBuf.floatChannelData?[0] else { return }
                 let count = Int(outBuf.frameLength)
-                let slice = Array(UnsafeBufferPointer(start: chan, count: count))
-                self.sampleLock.lock()
-                self.samples.append(contentsOf: slice)
-                self.sampleLock.unlock()
+                guard count > 0 else { return }
 
-                let sum = slice.reduce(0.0) { $0 + Double($1 * $1) }
-                let rms = Float(sqrt(sum / Double(max(1, count))))
-                let scaled = min(1, rms * 11)
-                Task { @MainActor in
-                    if self.isRecording {
-                        self.level = scaled
+                let (scaledRms, hitLimit) = captureBuffer.append(pointer: chan, count: count)
+                if let scaled = scaledRms {
+                    Task { @MainActor [weak self] in
+                        if let self, self.isRecording {
+                            self.level = scaled
+                        }
+                    }
+                }
+                if hitLimit {
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isRecording else { return }
+                        self.error = "Osiągnięto maksymalny czas nagrania (10 min) — transkrybuję."
+                        self.stopAndTranscribe()
                     }
                 }
             }
@@ -177,9 +323,7 @@ public final class RecordingController: ObservableObject {
         level = 0
         LoquaraShared.isRecording = false
 
-        sampleLock.lock()
-        samples.removeAll(keepingCapacity: false)
-        sampleLock.unlock()
+        captureBuffer.reset(keepingCapacity: false)
 
         if let existing = currentActivity {
             Task {
@@ -190,6 +334,14 @@ public final class RecordingController: ObservableObject {
 
         impactLight.impactOccurred()
         dismissQuickOverlay()
+    }
+
+    private func endTranscribeBackgroundTask() {
+        if transcribeBgTask != .invalid {
+            let id = transcribeBgTask
+            transcribeBgTask = .invalid
+            UIApplication.shared.endBackgroundTask(id)
+        }
     }
 
     public func stopAndTranscribe() {
@@ -206,15 +358,21 @@ public final class RecordingController: ObservableObject {
         impactLight.impactOccurred()
         updateLiveActivity(isRecording: false, status: "Dekodowanie TinyASR…")
 
-        sampleLock.lock()
-        let captured = samples
-        samples.removeAll(keepingCapacity: false)
-        sampleLock.unlock()
+        endTranscribeBackgroundTask()
+        transcribeBgTask = UIApplication.shared.beginBackgroundTask(withName: "LoquaraTranscribe") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.endTranscribeBackgroundTask()
+            }
+        }
 
+        let captured = captureBuffer.drain()
         let durationMs = Int((Double(captured.count) / 16_000.0) * 1000.0)
         let currentLang = language
 
         Task {
+            defer {
+                self.endTranscribeBackgroundTask()
+            }
             let t0 = CFAbsoluteTimeGetCurrent()
             do {
                 bridge.setLanguage(currentLang)
@@ -254,12 +412,14 @@ public final class RecordingController: ObservableObject {
         let started = Date()
         recordingStartedAt = started
         recordingElapsed = 0
-        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isRecording, let start = self.recordingStartedAt else { return }
                 self.recordingElapsed = Date().timeIntervalSince(start)
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        elapsedTimer = timer
     }
 
     private func stopElapsedTimer() {
@@ -272,18 +432,32 @@ public final class RecordingController: ObservableObject {
     public func downloadModel() {
         guard !isDownloading else { return }
         isDownloading = true
+        downloadProgress = 0
         error = nil
         Task.detached(priority: .userInitiated) {
+            var lastReport: CFAbsoluteTime = 0
             do {
-                try LoquaraCoreBridge.downloadModel()
+                try LoquaraCoreBridge.downloadModel { downloaded, total in
+                    guard total > 0 else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    let fraction = min(1.0, max(0.0, Double(downloaded) / Double(total)))
+                    if now - lastReport >= 0.08 || downloaded >= total {
+                        lastReport = now
+                        Task { @MainActor in
+                            RecordingController.shared.downloadProgress = fraction
+                        }
+                    }
+                }
                 await MainActor.run {
                     self.modelInstalled = true
+                    self.downloadProgress = nil
                     self.isDownloading = false
                     self.notificationHaptic.notificationOccurred(.success)
                 }
             } catch {
                 await MainActor.run {
                     self.error = error.localizedDescription
+                    self.downloadProgress = nil
                     self.isDownloading = false
                     self.notificationHaptic.notificationOccurred(.error)
                 }

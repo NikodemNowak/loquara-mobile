@@ -10,16 +10,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.loquara.mobile.MainActivity
 import io.loquara.mobile.R
 import io.loquara.mobile.core.DictationStore
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 
 /**
@@ -35,6 +41,8 @@ class DictationService : Service() {
         private const val CHANNEL_ID = "loquara_dictation"
         private const val NOTIF_ID = 1001
         private const val SAMPLE_RATE = 16_000
+        private const val MAX_SAMPLES = SAMPLE_RATE * 60 * 10 // 10 minutes
+        private const val MAX_CONSECUTIVE_READ_ERRORS = 5
 
         fun hasMicPermission(context: Context): Boolean =
             ContextCompat.checkSelfPermission(
@@ -52,10 +60,32 @@ class DictationService : Service() {
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val generation = AtomicLong(0L)
+
     @Volatile
     private var recording = false
+
+    @Volatile
+    private var transcribing = false
+
     private var recordThread: Thread? = null
     private val chunks = ArrayList<ShortArray>()
+    private var audioManager: AudioManager? = null
+    private var focusRequest: AudioFocusRequest? = null
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (recording && (
+                change == AudioManager.AUDIOFOCUS_LOSS ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                )
+        ) {
+            mainHandler.post {
+                if (recording) stopCaptureAndTranscribe()
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,11 +93,50 @@ class DictationService : Service() {
         DictationStore.init(this)
         ensureChannel()
         when (intent?.action) {
-            ACTION_START -> if (!recording) startCapture()
-            ACTION_STOP -> if (recording) stopCaptureAndTranscribe()
-            ACTION_TOGGLE -> if (recording) stopCaptureAndTranscribe() else startCapture()
+            ACTION_START -> if (!recording && !transcribing) startCapture()
+            ACTION_STOP -> {
+                if (recording) {
+                    stopCaptureAndTranscribe()
+                } else if (!transcribing) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+            ACTION_TOGGLE -> {
+                if (recording) {
+                    stopCaptureAndTranscribe()
+                } else if (!transcribing) {
+                    startCapture()
+                }
+            }
+            else -> {
+                if (!recording && !transcribing) {
+                    stopSelf()
+                }
+            }
         }
         return START_NOT_STICKY
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: getSystemService(AudioManager::class.java).also { audioManager = it }
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
+            .build()
+        focusRequest = req
+        am.requestAudioFocus(req)
+    }
+
+    private fun abandonAudioFocus() {
+        val req = focusRequest ?: return
+        focusRequest = null
+        runCatching { audioManager?.abandonAudioFocusRequest(req) }
     }
 
     @SuppressLint("MissingPermission")
@@ -77,6 +146,8 @@ class DictationService : Service() {
             stopSelf()
             return
         }
+
+        val sessionGen = generation.incrementAndGet()
 
         val stopIntent = PendingIntent.getService(
             this, 0,
@@ -121,8 +192,8 @@ class DictationService : Service() {
                 AudioFormat.ENCODING_PCM_16BIT,
                 minBuf * 2,
             )
-        }.getOrElse {
-            DictationStore.setError("Brak uprawnienia do mikrofonu")
+        }.getOrElse { err ->
+            DictationStore.setError(err.message ?: "Nie udało się utworzyć rejestratora audio")
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -136,48 +207,128 @@ class DictationService : Service() {
             return
         }
 
+        val startedRecording = runCatching {
+            recorder.startRecording()
+        }.onFailure { err ->
+            runCatching { recorder.release() }
+            DictationStore.setError(err.message ?: "Nie udało się uruchomić nagrywania")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }.isSuccess
+        if (!startedRecording) return
+
+        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            runCatching { recorder.stop() }
+            runCatching { recorder.release() }
+            DictationStore.setError("Mikrofon nie rozpoczął nagrywania")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+
+        requestAudioFocus()
         synchronized(chunks) { chunks.clear() }
         recording = true
         DictationStore.setRecording(true)
 
         recordThread = Thread {
             val buf = ShortArray(1024)
+            var totalSamples = 0
+            var consecutiveErrors = 0
+            var readErrorMsg: String? = null
+            var hitCap = false
             try {
-                recorder.startRecording()
-                while (recording) {
+                while (recording && generation.get() == sessionGen) {
                     val n = recorder.read(buf, 0, buf.size)
-                    if (n > 0) {
-                        val copy = buf.copyOf(n)
-                        synchronized(chunks) { chunks.add(copy) }
-                        var sum = 0.0
-                        for (i in 0 until n) {
-                            val s = copy[i] / 32768.0
-                            sum += s * s
+                    when {
+                        n > 0 -> {
+                            consecutiveErrors = 0
+                            val remaining = MAX_SAMPLES - totalSamples
+                            if (remaining <= 0) {
+                                hitCap = true
+                                break
+                            }
+                            val take = minOf(n, remaining)
+                            val copy = buf.copyOf(take)
+                            synchronized(chunks) { chunks.add(copy) }
+                            totalSamples += take
+                            var sum = 0.0
+                            for (i in 0 until take) {
+                                val s = copy[i] / 32768.0
+                                sum += s * s
+                            }
+                            val rms = sqrt(sum / take).toFloat()
+                            DictationStore.setLevel((rms * 10f).coerceIn(0f, 1f))
+                            if (totalSamples >= MAX_SAMPLES) {
+                                hitCap = true
+                                break
+                            }
                         }
-                        val rms = sqrt(sum / n).toFloat()
-                        DictationStore.setLevel((rms * 10f).coerceIn(0f, 1f))
+                        n == 0 -> {
+                            // No samples yet; avoid busy spinning
+                            Thread.sleep(10L)
+                        }
+                        n == AudioRecord.ERROR_DEAD_OBJECT || n == AudioRecord.ERROR_INVALID_OPERATION -> {
+                            readErrorMsg = "Błąd urządzenia audio (kod $n)"
+                            break
+                        }
+                        else -> {
+                            consecutiveErrors++
+                            if (consecutiveErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
+                                readErrorMsg = "Powtarzający się błąd odczytu mikrofonu (kod $n)"
+                                break
+                            }
+                            Thread.sleep(15L)
+                        }
                     }
                 }
             } catch (err: Exception) {
-                if (recording) {
-                    DictationStore.setError(err.message ?: "Błąd odczytu mikrofonu")
+                if (recording && generation.get() == sessionGen) {
+                    readErrorMsg = err.message ?: "Błąd odczytu mikrofonu"
                 }
             } finally {
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
             }
+
+            if (readErrorMsg != null && generation.get() == sessionGen) {
+                mainHandler.post {
+                    if (generation.get() == sessionGen) {
+                        recording = false
+                        abandonAudioFocus()
+                        synchronized(chunks) { chunks.clear() }
+                        DictationStore.setError(readErrorMsg)
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            } else if (hitCap && generation.get() == sessionGen) {
+                mainHandler.post {
+                    if (recording && generation.get() == sessionGen) {
+                        stopCaptureAndTranscribe()
+                    }
+                }
+            }
         }.apply { start() }
     }
 
     private fun stopCaptureAndTranscribe() {
+        if (!recording) return
+        val sessionGen = generation.get()
         recording = false
+        transcribing = true
+        abandonAudioFocus()
         DictationStore.setRecording(false)
         DictationStore.setTranscribing(true)
 
+        val threadToJoin = recordThread
+        recordThread = null
+
         Thread {
             try {
-                recordThread?.join(1500)
-                recordThread = null
+                if (threadToJoin != null && threadToJoin !== Thread.currentThread()) {
+                    threadToJoin.join(1500)
+                }
                 val pcm: FloatArray
                 synchronized(chunks) {
                     val total = chunks.sumOf { it.size }
@@ -204,8 +355,11 @@ class DictationService : Service() {
                         }
                 }
             } finally {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                transcribing = false
+                if (generation.get() == sessionGen) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }.start()
     }
@@ -220,7 +374,12 @@ class DictationService : Service() {
     }
 
     override fun onDestroy() {
+        val wasRecording = recording
         recording = false
+        abandonAudioFocus()
+        if (wasRecording) {
+            DictationStore.setRecording(false)
+        }
         super.onDestroy()
     }
 }

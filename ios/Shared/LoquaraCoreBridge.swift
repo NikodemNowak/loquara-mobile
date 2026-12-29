@@ -24,12 +24,37 @@ public final class LoquaraCoreBridge {
         }
     }
 
-    public static func downloadModel() throws {
+    private final class ProgressBox {
+        let callback: (UInt64, UInt64) -> Void
+        init(_ callback: @escaping (UInt64, UInt64) -> Void) {
+            self.callback = callback
+        }
+    }
+
+    public static func downloadModel(onProgress: ((UInt64, UInt64) -> Void)? = nil) throws {
         let dir = LoquaraShared.modelDirectory().path
         var errBuf = [CChar](repeating: 0, count: 512)
-        let ok = modelKey.withCString { k in
-            dir.withCString { d in
-                loquara_model_download(k, d, nil, nil, &errBuf, errBuf.count)
+        let ok: Int32
+        if let onProgress {
+            let box = ProgressBox(onProgress)
+            ok = withExtendedLifetime(box) {
+                let user = Unmanaged.passUnretained(box).toOpaque()
+                let cb: loquara_progress_cb = { userPtr, downloaded, total in
+                    guard let userPtr else { return }
+                    let box = Unmanaged<ProgressBox>.fromOpaque(userPtr).takeUnretainedValue()
+                    box.callback(downloaded, total)
+                }
+                return modelKey.withCString { k in
+                    dir.withCString { d in
+                        loquara_model_download(k, d, cb, user, &errBuf, errBuf.count)
+                    }
+                }
+            }
+        } else {
+            ok = modelKey.withCString { k in
+                dir.withCString { d in
+                    loquara_model_download(k, d, nil, nil, &errBuf, errBuf.count)
+                }
             }
         }
         guard ok == 1 else {
@@ -40,6 +65,24 @@ public final class LoquaraCoreBridge {
     }
 
     public func ensureLoaded() throws {
+        try queue.sync {
+            try self.ensureLoadedLocked()
+        }
+    }
+
+    public func setLanguage(_ code: String) {
+        queue.async {
+            self.setLanguageLocked(code)
+        }
+    }
+
+    public func setContext(_ terms: [String]) {
+        queue.async {
+            self.setContextLocked(terms)
+        }
+    }
+
+    private func ensureLoadedLocked() throws {
         if handle != nil { return }
         let dir = LoquaraShared.modelDirectory()
         let asr = dir.appendingPathComponent("model.tzf").path
@@ -55,16 +98,16 @@ public final class LoquaraCoreBridge {
             ])
         }
         handle = loaded
-        setLanguage(LoquaraShared.language)
-        setContext(LoquaraShared.vocabulary)
+        setLanguageLocked(LoquaraShared.language)
+        setContextLocked(LoquaraShared.vocabulary)
     }
 
-    public func setLanguage(_ code: String) {
+    private func setLanguageLocked(_ code: String) {
         guard let h = handle else { return }
         code.withCString { loquara_engine_set_language(h, $0) }
     }
 
-    public func setContext(_ terms: [String]) {
+    private func setContextLocked(_ terms: [String]) {
         guard let h = handle else { return }
         terms.joined(separator: ", ").withCString { loquara_engine_set_context(h, $0) }
     }
@@ -73,7 +116,7 @@ public final class LoquaraCoreBridge {
         try await withCheckedThrowingContinuation { cont in
             queue.async {
                 do {
-                    try self.ensureLoaded()
+                    try self.ensureLoadedLocked()
                     guard let h = self.handle else {
                         cont.resume(returning: "")
                         return

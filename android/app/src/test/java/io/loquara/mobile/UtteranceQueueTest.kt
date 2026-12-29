@@ -4,6 +4,7 @@ import io.loquara.mobile.core.DictationHelpers
 import io.loquara.mobile.core.HistoryEntry
 import io.loquara.mobile.core.UtteranceQueue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,6 +50,31 @@ class UtteranceQueueTest {
         queue.clear()
         assertNull(queue.consume())
         assertNull(queue.peek())
+    }
+
+    @Test
+    fun peekAndMarkConsumedPreservesUtteranceUntilCommitted() {
+        val queue = UtteranceQueue()
+        queue.enqueue(77L, "Tekst do wklejenia")
+
+        // Repeated peeks do not consume the utterance (e.g. when InputConnection is null)
+        val p1 = queue.peek()
+        val p2 = queue.peek()
+        assertNotNull(p1)
+        assertEquals(77L, p1?.id)
+        assertEquals("Tekst do wklejenia", p1?.text)
+        assertFalse(p1?.consumed ?: true)
+        assertEquals(p1, p2)
+
+        // Marking a wrong ID must fail and leave the packet unconsumed
+        assertFalse(queue.markConsumed(999L))
+        assertFalse(queue.peek()?.consumed ?: true)
+
+        // Marking the right ID succeeds once
+        assertTrue(queue.markConsumed(77L))
+        assertTrue(queue.peek()?.consumed ?: false)
+        assertFalse(queue.markConsumed(77L))
+        assertNull(queue.consume())
     }
 
     @Test

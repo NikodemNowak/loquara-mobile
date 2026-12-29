@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct LoquaraApp: App {
     @StateObject private var controller = RecordingController.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showSplash = true
     @State private var markScale: CGFloat = 0.90
     @State private var wordmarkOpacity: Double = 0.0
@@ -31,6 +32,14 @@ struct LoquaraApp: App {
                     withAnimation(.easeInOut(duration: 0.28)) {
                         showSplash = false
                     }
+                }
+                if LoquaraShared.consumePendingControlToggle() {
+                    controller.toggle()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, LoquaraShared.consumePendingControlToggle() {
+                    controller.toggle()
                 }
             }
             .onOpenURL { url in

@@ -176,10 +176,11 @@ fun LoquaraCard(
         Column(
             modifier = Modifier
                 .drawBehind {
+                    val inset = 16.dp.toPx().coerceAtMost(size.width / 2f)
                     drawLine(
                         color = LoquaraColors.SurfaceHighlight,
-                        start = Offset(0f, 0.5.dp.toPx()),
-                        end = Offset(size.width, 0.5.dp.toPx()),
+                        start = Offset(inset, 0.5.dp.toPx()),
+                        end = Offset(size.width - inset, 0.5.dp.toPx()),
                         strokeWidth = 1.dp.toPx(),
                     )
                 }
@@ -302,16 +303,21 @@ fun LoquaraWaveform(
         animationSpec = tween(durationMillis = 80),
         label = "waveformLevel",
     )
-    val infiniteTransition = rememberInfiniteTransition(label = "waveformPhase")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "phase",
-    )
+    val phase = if (isActive) {
+        val infiniteTransition = rememberInfiniteTransition(label = "waveformPhase")
+        val animatedPhase by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2.0).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "phase",
+        )
+        animatedPhase
+    } else {
+        0f
+    }
 
     Canvas(modifier = modifier) {
         val slot = size.width / barCount

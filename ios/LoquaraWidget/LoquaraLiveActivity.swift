@@ -21,15 +21,31 @@ struct LoquaraLiveActivity: Widget {
                         Text("Loquara")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(LoquaraColors.text)
-                        Text(context.state.isRecording ? "REC" : "OK")
+                        if context.state.isRecording {
+                            HStack(spacing: 4) {
+                                Text("REC")
+                                Text(context.attributes.startedAt, style: .timer)
+                                    .monospacedDigit()
+                            }
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(context.state.isRecording ? LoquaraColors.recording : LoquaraColors.success)
+                            .foregroundStyle(LoquaraColors.recording)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill(context.state.isRecording ? LoquaraColors.recordingSoft : LoquaraColors.successSoft)
+                                    .fill(LoquaraColors.recordingSoft)
                             )
+                        } else {
+                            Text("OK")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(LoquaraColors.success)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(LoquaraColors.successSoft)
+                                )
+                        }
                     }
                     Text(context.state.previewText.isEmpty ? context.state.statusText : context.state.previewText)
                         .font(.caption)
@@ -40,6 +56,7 @@ struct LoquaraLiveActivity: Widget {
                 Spacer(minLength: 0)
             }
             .padding(14)
+            .widgetURL(LoquaraShared.urlSchemeStart)
             .activityBackgroundTint(LoquaraColors.bg)
             .activitySystemActionForegroundColor(LoquaraColors.text)
         } dynamicIsland: { context in
@@ -55,9 +72,15 @@ struct LoquaraLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.state.isRecording ? "REC" : "OK")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(context.state.isRecording ? LoquaraColors.recording : LoquaraColors.success)
+                    if context.state.isRecording {
+                        Text(context.attributes.startedAt, style: .timer)
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(LoquaraColors.recording)
+                    } else {
+                        Text("OK")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(LoquaraColors.success)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -80,14 +103,22 @@ struct LoquaraLiveActivity: Widget {
                     size: 13
                 )
             } compactTrailing: {
-                Text(context.state.isRecording ? "REC" : "OK")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(context.state.isRecording ? LoquaraColors.recording : LoquaraColors.success)
+                if context.state.isRecording {
+                    Text(context.attributes.startedAt, style: .timer)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(LoquaraColors.recording)
+                        .frame(maxWidth: 42)
+                } else {
+                    Text("OK")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(LoquaraColors.success)
+                }
             } minimal: {
                 Circle()
                     .fill(context.state.isRecording ? LoquaraColors.recording : LoquaraColors.success)
                     .frame(width: 8, height: 8)
             }
+            .widgetURL(LoquaraShared.urlSchemeStart)
             .keylineTint(context.state.isRecording ? LoquaraColors.recording : LoquaraColors.success)
         }
     }

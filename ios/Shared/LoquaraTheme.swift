@@ -240,7 +240,6 @@ public struct LoquaraWaveform: View {
                     Capsule(style: .continuous)
                         .fill(barColor(for: index))
                         .frame(width: 3.5, height: height)
-                        .animation(.spring(response: 0.16, dampingFraction: 0.72), value: level)
                 }
             }
             .frame(height: 44)

@@ -1,11 +1,20 @@
 package io.loquara.mobile
 
 import android.Manifest
+import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.Icon as AndroidIcon
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -96,6 +105,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +115,7 @@ import io.loquara.mobile.core.DictationStore
 import io.loquara.mobile.core.DictationUiState
 import io.loquara.mobile.core.HistoryEntry
 import io.loquara.mobile.service.DictationService
+import io.loquara.mobile.service.LoquaraTileService
 import io.loquara.mobile.ui.LoquaraCard
 import io.loquara.mobile.ui.LoquaraColors
 import io.loquara.mobile.ui.LoquaraMark
@@ -121,25 +132,34 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#0F0F0F")),
         )
         DictationStore.init(this)
+        val skipSplash = savedInstanceState != null
         setContent {
             LoquaraTheme {
-                LoquaraAppRoot()
+                LoquaraAppRoot(skipSplash = skipSplash)
             }
         }
     }
 }
 
-@Composable
-private fun LoquaraAppRoot() {
-    var showSplash by remember { mutableStateOf(true) }
-    val markScale = remember { Animatable(0.92f) }
-    val markAlpha = remember { Animatable(0f) }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
-    LaunchedEffect(Unit) {
-        markAlpha.animateTo(1f, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
-        markScale.animateTo(1f, animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing))
-        delay(90)
-        showSplash = false
+@Composable
+private fun LoquaraAppRoot(skipSplash: Boolean) {
+    var showSplash by remember { mutableStateOf(!skipSplash) }
+    val markScale = remember { Animatable(if (skipSplash) 1f else 0.92f) }
+    val markAlpha = remember { Animatable(if (skipSplash) 1f else 0f) }
+
+    LaunchedEffect(skipSplash) {
+        if (!skipSplash) {
+            markAlpha.animateTo(1f, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
+            markScale.animateTo(1f, animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing))
+            delay(90)
+            showSplash = false
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(LoquaraColors.Bg)) {
@@ -188,19 +208,26 @@ fun LoquaraMobileScreen() {
     val ctx = LocalContext.current
     val state by DictationStore.state.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
+    var micPermissionPermanentlyDenied by remember { mutableStateOf(false) }
+    var showTileSetupDialog by remember { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
         if (granted[Manifest.permission.RECORD_AUDIO] == true) {
+            micPermissionPermanentlyDenied = false
             DictationService.toggle(ctx)
         } else {
+            val activity = ctx.findActivity()
+            micPermissionPermanentlyDenied = activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
             DictationStore.setError("Brak uprawnienia do mikrofonu")
         }
     }
 
     fun requestRecord() {
         if (DictationService.hasMicPermission(ctx)) {
+            micPermissionPermanentlyDenied = false
             DictationService.toggle(ctx)
             return
         }
@@ -211,6 +238,57 @@ fun LoquaraMobileScreen() {
             }
         }.toTypedArray()
         permLauncher.launch(perms)
+    }
+
+    fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", ctx.packageName, null),
+        )
+        runCatching { ctx.startActivity(intent) }
+    }
+
+    fun openKeyboardSettings() {
+        runCatching { ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+            .onFailure { DictationStore.setError("Nie można otworzyć ustawień klawiatury") }
+    }
+
+    fun requestAddTile() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val sbm = ctx.getSystemService(StatusBarManager::class.java)
+            if (sbm != null) {
+                runCatching {
+                    sbm.requestAddTileService(
+                        ComponentName(ctx, LoquaraTileService::class.java),
+                        ctx.getString(R.string.tile_label),
+                        AndroidIcon.createWithResource(ctx, R.drawable.ic_mic),
+                        ContextCompat.getMainExecutor(ctx),
+                    ) { /* result handled by system UI */ }
+                }.onFailure {
+                    showTileSetupDialog = true
+                }
+                return
+            }
+        }
+        showTileSetupDialog = true
+    }
+
+    if (showTileSetupDialog) {
+        AlertDialog(
+            onDismissRequest = { showTileSetupDialog = false },
+            containerColor = LoquaraColors.SurfaceRaised,
+            titleContentColor = LoquaraColors.TextPrimary,
+            textContentColor = LoquaraColors.TextMuted,
+            title = { Text("Kafelek Szybkich ustawień") },
+            text = {
+                Text("1. Rozwiń pasek powiadomień Androida dwa razy.\n2. Dotknij ikony edycji (ołówek).\n3. Przeciągnij „Loquara Dyktowanie” na górę.")
+            },
+            confirmButton = {
+                TextButton(onClick = { showTileSetupDialog = false }) {
+                    Text("OK", color = LoquaraColors.Accent)
+                }
+            },
+        )
     }
 
     Scaffold(
@@ -234,14 +312,15 @@ fun LoquaraMobileScreen() {
             when (LoquaraTab.entries[selectedTab]) {
                 LoquaraTab.Home -> HomeTab(
                     state = state,
+                    micPermissionPermanentlyDenied = micPermissionPermanentlyDenied && !DictationService.hasMicPermission(ctx),
                     onToggleRecord = {
                         if (state.isRecording) DictationService.toggle(ctx) else requestRecord()
                     },
                     onDownloadModel = { DictationStore.downloadModel(ctx) },
                     onCopyText = { DictationStore.copyToClipboard(ctx, it) },
-                    onOpenKeyboardSettings = {
-                        ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                    },
+                    onOpenKeyboardSettings = { openKeyboardSettings() },
+                    onOpenAppSettings = { openAppSettings() },
+                    onAddTile = { requestAddTile() },
                     onDismissError = { DictationStore.clearError() },
                 )
                 LoquaraTab.History -> HistoryTab(
@@ -259,9 +338,7 @@ fun LoquaraMobileScreen() {
                     state = state,
                     onSelectLanguage = { DictationStore.setLanguage(ctx, it) },
                     onRedownloadModel = { DictationStore.downloadModel(ctx, force = true) },
-                    onOpenKeyboardSettings = {
-                        ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                    },
+                    onOpenKeyboardSettings = { openKeyboardSettings() },
                 )
             }
         }
@@ -398,7 +475,7 @@ private fun LoquaraBottomBar(
                         ) {
                             Icon(
                                 imageVector = tab.icon,
-                                contentDescription = tab.label,
+                                contentDescription = null,
                                 tint = tint,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -419,10 +496,13 @@ private fun LoquaraBottomBar(
 @Composable
 private fun HomeTab(
     state: DictationUiState,
+    micPermissionPermanentlyDenied: Boolean,
     onToggleRecord: () -> Unit,
     onDownloadModel: () -> Unit,
     onCopyText: (String) -> Unit,
     onOpenKeyboardSettings: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onAddTile: () -> Unit,
     onDismissError: () -> Unit,
 ) {
     var copiedLast by remember { mutableStateOf(false) }
@@ -528,13 +608,24 @@ private fun HomeTab(
                                 color = LoquaraColors.Danger,
                             )
                         }
-                        IconButton(onClick = onDismissError, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = onDismissError, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Zamknij błąd",
                                 tint = LoquaraColors.Danger,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
+                        }
+                    }
+                    if (micPermissionPermanentlyDenied) {
+                        OutlinedButton(
+                            onClick = onOpenAppSettings,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, LoquaraColors.Danger.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LoquaraColors.Danger),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Otwórz ustawienia aplikacji")
                         }
                     }
                 }
@@ -614,7 +705,7 @@ private fun HomeTab(
                         if (!copiedLast) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Kopiuj",
+                                contentDescription = "Kopiuj ostatnią transkrypcję",
                                 tint = LoquaraColors.TextFaint,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -680,6 +771,7 @@ private fun HomeTab(
                 LoquaraCard(
                     modifier = Modifier.weight(1f),
                     containerColor = LoquaraColors.Surface,
+                    onClick = onAddTile,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DashboardCustomize,
@@ -798,6 +890,7 @@ private fun HistoryTab(
     onDelete: (Long) -> Unit,
     onClearAll: () -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     var query by remember { mutableStateOf("") }
     var showClearDialog by remember { mutableStateOf(false) }
     var copiedId by remember { mutableLongStateOf(-1L) }
@@ -858,6 +951,8 @@ private fun HistoryTab(
                 }
             },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = LoquaraColors.Surface,
@@ -949,11 +1044,11 @@ private fun HistoryTab(
                             }
                             IconButton(
                                 onClick = { onDelete(item.id) },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Usuń",
+                                    contentDescription = "Usuń transkrypcję",
                                     tint = LoquaraColors.TextFaint,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -972,6 +1067,7 @@ private fun VocabularyTab(
     onAddTerm: (String) -> Unit,
     onRemoveTerm: (String) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     var newTerm by remember { mutableStateOf("") }
 
     fun submitTerm() {
@@ -979,6 +1075,7 @@ private fun VocabularyTab(
         if (cleaned.isNotEmpty()) {
             onAddTerm(cleaned)
             newTerm = ""
+            focusManager.clearFocus()
         }
     }
 
@@ -1097,7 +1194,7 @@ private fun VocabularyTab(
                             )
                             IconButton(
                                 onClick = { onRemoveTerm(term) },
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,

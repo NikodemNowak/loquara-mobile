@@ -2,18 +2,21 @@ import AppIntents
 import Foundation
 
 /// Action Button / Control Center / Lock Screen / Shortcuts intent.
-/// Toggles background recording paired with a Live Activity (Dynamic Island)
-/// so iOS keeps the microphone alive without forcing a jarring full-screen jump.
+///
+/// `openAppWhenRun = true` ensures iOS transitions into an eligible audio
+/// activation context before `AVAudioSession.setActive(true)` is called —
+/// fixing the `com.apple.coreaudio.avfaudio` error that iOS throws when a
+/// plain background AppIntent tries to start microphone recording cold.
 public struct ToggleDictationIntent: AppIntent {
     public static var title: LocalizedStringResource = "Loquara: Dyktowanie"
     public static var description = IntentDescription("Start or stop offline TinyASR voice dictation.")
-    public static var openAppWhenRun: Bool = false
+    public static var openAppWhenRun: Bool = true
 
     public init() {}
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        RecordingController.shared.toggle()
+        RecordingController.shared.handleDeepLink(fromKeyboard: true)
         return .result()
     }
 }

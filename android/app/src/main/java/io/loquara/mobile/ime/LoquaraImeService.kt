@@ -6,6 +6,7 @@ import android.inputmethodservice.InputMethodService
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -14,6 +15,7 @@ import io.loquara.mobile.core.DictationStore
 import io.loquara.mobile.service.DictationService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
@@ -22,14 +24,15 @@ import kotlinx.coroutines.launch
 /**
  * Lightweight voice-input keyboard styled to match desktop Loquara's dark pill aesthetic:
  * - Sleek `#101010` pill container with subtle border and rounded corners
- * - Reactive audio level bar driven by live RMS amplitude
+ * - GPU-only reactive audio level bar driven by live RMS amplitude
  * - Record / Stop toggle in `#ECECEC` (idle) / `#E6979B` on `#382529` (recording)
- * - Auto-commits each completed utterance EXACTLY ONCE via idempotent IDs
+ * - Auto-commits each completed utterance EXACTLY ONCE via peek + markConsumed
  * - One-tap "Klawiatura" switcher returns straight to the user's previous IME
  * - One-tap "Wklej ostatnie" button re-inserts the latest transcript
  */
 class LoquaraImeService : InputMethodService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var stateJob: Job? = null
 
     private object Colors {
         const val CHROME = 0xFF0F0F0F.toInt()
@@ -70,12 +73,23 @@ class LoquaraImeService : InputMethodService() {
         }
     }
 
+    private fun commitWithSmartSpacing(ic: InputConnection?, rawText: String): Boolean {
+        if (ic == null || rawText.isEmpty()) return false
+        val before = runCatching { ic.getTextBeforeCursor(1, 0) }.getOrNull()
+        val needsLeadingSpace = !before.isNullOrEmpty() && !before.last().isWhitespace()
+        val toCommit = if (needsLeadingSpace) " $rawText" else rawText
+        return ic.commitText(toCommit, 1)
+    }
+
     override fun onCreate() {
         super.onCreate()
         DictationStore.init(this)
     }
 
     override fun onCreateInputView(): View {
+        stateJob?.cancel()
+        stateJob = null
+
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -120,7 +134,7 @@ class LoquaraImeService : InputMethodService() {
         statusRow.addView(statusDot)
         statusRow.addView(statusText)
 
-        // Reactive audio level track
+        // Reactive audio level track (GPU-only scaleX animation)
         val levelTrack = FrameLayout(this).apply {
             background = roundedBg(Colors.SURFACE_RAISED, 99f)
             layoutParams = LinearLayout.LayoutParams(
@@ -134,7 +148,13 @@ class LoquaraImeService : InputMethodService() {
 
         val levelFill = View(this).apply {
             background = roundedBg(Colors.RECORDING, 99f)
-            layoutParams = FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.START,
+            )
+            pivotX = 0f
+            scaleX = 0f
         }
         levelTrack.addView(levelFill)
 
@@ -199,7 +219,7 @@ class LoquaraImeService : InputMethodService() {
             isFocusable = true
             setOnClickListener {
                 val last = DictationStore.state.value.lastText
-                if (last.isNotEmpty()) currentInputConnection?.commitText(last, 1)
+                if (last.isNotEmpty()) commitWithSmartSpacing(currentInputConnection, last)
             }
         }
 
@@ -212,7 +232,7 @@ class LoquaraImeService : InputMethodService() {
         pill.addView(actionRow)
         outer.addView(pill)
 
-        scope.launch {
+        stateJob = scope.launch {
             DictationStore.state.collectLatest { st ->
                 when {
                     st.isRecording -> {
@@ -266,23 +286,16 @@ class LoquaraImeService : InputMethodService() {
                 pasteLastBtn.alpha = if (st.lastText.isNotEmpty()) 1f else 0.45f
                 pasteLastBtn.isEnabled = st.lastText.isNotEmpty()
 
-                val trackWidth = levelTrack.width
-                if (trackWidth > 0) {
-                    val targetWidth = if (st.isRecording) {
-                        (trackWidth * st.level.coerceIn(0.06f, 1f)).toInt()
-                    } else {
-                        0
-                    }
-                    levelFill.layoutParams = (levelFill.layoutParams as FrameLayout.LayoutParams).apply {
-                        width = targetWidth
-                    }
-                    levelFill.requestLayout()
-                }
+                levelFill.pivotX = 0f
+                levelFill.scaleX = if (st.isRecording) st.level.coerceIn(0.06f, 1f) else 0f
 
-                // Idempotent commit — guaranteed at most once per utterance ID
-                val text = DictationStore.consumePendingUtterance()
-                if (!text.isNullOrEmpty()) {
-                    currentInputConnection?.commitText("$text ", 1)
+                // Idempotent commit — only mark consumed after commitText succeeds
+                val pending = DictationStore.peekPendingUtterance()
+                if (pending != null && !pending.consumed && pending.text.isNotEmpty()) {
+                    val ic = currentInputConnection
+                    if (commitWithSmartSpacing(ic, pending.text)) {
+                        DictationStore.markPendingUtteranceConsumed(pending.id)
+                    }
                 }
             }
         }
@@ -290,6 +303,8 @@ class LoquaraImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        stateJob?.cancel()
+        stateJob = null
         scope.cancel()
         super.onDestroy()
     }

@@ -8,8 +8,15 @@ public enum LoquaraShared {
     public static let urlSchemeKeyboard = URL(string: "loquara://record/toggle?source=keyboard")!
     public static let stateChangedNotification = "io.loquara.mobile.stateChanged" as CFString
 
+    /// Returns `true` when the App Group container is accessible (can be `false`
+    /// under free Apple ID / Sideloadly re-signing when entitlements are stripped).
+    public static var isAppGroupAvailable: Bool {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) != nil
+    }
+
     private static let defaults = UserDefaults(suiteName: appGroupId) ?? .standard
     private static let pendingKey = "pendingUtterance"
+    private static let pendingControlToggleKey = "pendingControlToggleAt"
     private static let lastTextKey = "lastText"
     private static let recordingKey = "isRecording"
     private static let historyKey = "history"
@@ -81,19 +88,50 @@ public enum LoquaraShared {
         set { defaults.set(newValue, forKey: vocabKey) }
     }
 
+    private static let historyLock = NSLock()
+
+    private static func containerBaseURL() -> URL {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+
+    private static func historyFileURL() -> URL {
+        let dir = containerBaseURL().appendingPathComponent("Loquara", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("history.json", isDirectory: false)
+    }
+
     public static var history: [HistoryItem] {
         get {
-            guard let data = defaults.data(forKey: historyKey),
-                  let items = try? JSONDecoder().decode([HistoryItem].self, from: data) else {
-                return []
+            historyLock.lock()
+            defer { historyLock.unlock() }
+            let url = historyFileURL()
+            if let data = try? Data(contentsOf: url),
+               let items = try? JSONDecoder().decode([HistoryItem].self, from: data) {
+                return items
             }
-            return items
+            // One-time migration from legacy UserDefaults storage
+            if let legacyData = defaults.data(forKey: historyKey),
+               let items = try? JSONDecoder().decode([HistoryItem].self, from: legacyData) {
+                let trimmed = Array(items.prefix(200))
+                if let encoded = try? JSONEncoder().encode(trimmed) {
+                    try? encoded.write(to: url, options: .atomic)
+                }
+                defaults.removeObject(forKey: historyKey)
+                return trimmed
+            }
+            return []
         }
         set {
+            historyLock.lock()
+            defer { historyLock.unlock() }
             let trimmed = Array(newValue.prefix(200))
+            let url = historyFileURL()
             if let data = try? JSONEncoder().encode(trimmed) {
-                defaults.set(data, forKey: historyKey)
+                try? data.write(to: url, options: .atomic)
             }
+            defaults.removeObject(forKey: historyKey)
         }
     }
 
@@ -104,7 +142,26 @@ public enum LoquaraShared {
     }
 
     public static func clearHistory() {
+        historyLock.lock()
+        defer { historyLock.unlock() }
+        try? FileManager.default.removeItem(at: historyFileURL())
         defaults.removeObject(forKey: historyKey)
+    }
+
+    /// Signals the host app (from ControlWidget) to toggle recording once it becomes active.
+    public static func requestPendingControlToggle() {
+        defaults.set(Date().timeIntervalSince1970, forKey: pendingControlToggleKey)
+    }
+
+    /// Returns `true` at most once if a ControlWidget toggle was requested recently.
+    public static func consumePendingControlToggle(maxAge: TimeInterval = 30) -> Bool {
+        guard defaults.object(forKey: pendingControlToggleKey) != nil else {
+            return false
+        }
+        let ts = defaults.double(forKey: pendingControlToggleKey)
+        defaults.removeObject(forKey: pendingControlToggleKey)
+        let age = Date().timeIntervalSince1970 - ts
+        return age >= 0 && age <= maxAge
     }
 
     public static func storeCompletedUtterance(text: String, durationMs: Int, decodeMs: Int) {

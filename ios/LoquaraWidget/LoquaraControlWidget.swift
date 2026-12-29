@@ -22,6 +22,7 @@ struct WidgetToggleDictationIntent: AppIntent {
     static var openAppWhenRun: Bool = true
 
     func perform() async throws -> some IntentResult {
+        LoquaraShared.requestPendingControlToggle()
         return .result()
     }
 }

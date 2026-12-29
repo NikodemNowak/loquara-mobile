@@ -8,6 +8,16 @@ import UIKit
 /// Darwin notification wakes this keyboard and commits the transcript into
 /// the active text field AT MOST ONCE via `LoquaraShared.consumePendingUtterance()`.
 final class KeyboardViewController: UIInputViewController {
+    private final class ObserverBox {
+        weak var controller: KeyboardViewController?
+        init(_ controller: KeyboardViewController) {
+            self.controller = controller
+        }
+    }
+
+    private static let observerLock = NSLock()
+    private static var observerRegistry: [UnsafeMutableRawPointer: ObserverBox] = [:]
+
     private let bgColor = UIColor(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x14 / 255.0, alpha: 1.0)
     private let pillBg = UIColor(red: 0x10 / 255.0, green: 0x10 / 255.0, blue: 0x10 / 255.0, alpha: 0.94)
     private let pillBorder = UIColor.white.withAlphaComponent(0.17)
@@ -19,15 +29,19 @@ final class KeyboardViewController: UIInputViewController {
     private let recordingColor = UIColor(red: 0xE6 / 255.0, green: 0x97 / 255.0, blue: 0x9B / 255.0, alpha: 1.0)
     private let recordingSoft = UIColor(red: 0x38 / 255.0, green: 0x25 / 255.0, blue: 0x29 / 255.0, alpha: 1.0)
     private let successColor = UIColor(red: 0xA8 / 255.0, green: 0xCC / 255.0, blue: 0xB0 / 255.0, alpha: 1.0)
+    private let warningColor = UIColor(red: 0xE0 / 255.0, green: 0xC4 / 255.0, blue: 0x9A / 255.0, alpha: 1.0)
 
     private let statusPill = UIView()
     private let statusDot = UIView()
     private let statusLabel = UILabel()
+    private let fullAccessHintLabel = UILabel()
     private let recordButton = UIButton(type: .system)
     private let pasteLastButton = UIButton(type: .system)
     private let nextKeyboardButton = UIButton(type: .system)
+    private let impactLight = UIImpactFeedbackGenerator(style: .light)
 
     private var temporaryStatusWorkItem: DispatchWorkItem?
+    private var observerToken: UnsafeMutableRawPointer?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -38,16 +52,14 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        nextKeyboardButton.isHidden = !needsInputModeSwitchKey
         refresh()
         insertPendingIfAny()
     }
 
     deinit {
         temporaryStatusWorkItem?.cancel()
-        CFNotificationCenterRemoveEveryObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(self).toOpaque()
-        )
+        unregisterDarwinObserver()
     }
 
     private func setupUI() {
@@ -84,7 +96,14 @@ final class KeyboardViewController: UIInputViewController {
             pillStack.bottomAnchor.constraint(equalTo: statusPill.bottomAnchor, constant: -6),
         ])
 
-        // Main Record / Stop button
+        // Full Access inline warning hint
+        fullAccessHintLabel.text = "Włącz pełny dostęp w Ustawieniach"
+        fullAccessHintLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        fullAccessHintLabel.textColor = warningColor
+        fullAccessHintLabel.textAlignment = .center
+        fullAccessHintLabel.isHidden = hasFullAccess
+
+        // Main Record / Stop button (>=44pt touch target)
         var recConfig = UIButton.Configuration.filled()
         recConfig.cornerStyle = .capsule
         recConfig.contentInsets = NSDirectionalEdgeInsets(top: 13, leading: 28, bottom: 13, trailing: 28)
@@ -96,39 +115,42 @@ final class KeyboardViewController: UIInputViewController {
             return out
         }
         recordButton.configuration = recConfig
+        recordButton.accessibilityLabel = "Dyktuj"
+        recordButton.accessibilityHint = "Otwiera aplikację Loquara i rozpoczyna lub zatrzymuje nagrywanie offline."
         recordButton.addTarget(self, action: #selector(onRecordTapped), for: .touchUpInside)
 
-        // Paste last button
+        // Paste last button (>=44pt touch target, clean UIButton.Configuration border)
         var pasteConfig = UIButton.Configuration.filled()
         pasteConfig.title = "Wklej ostatnie"
         pasteConfig.cornerStyle = .capsule
         pasteConfig.baseBackgroundColor = surfaceRaised
         pasteConfig.baseForegroundColor = textMuted
-        pasteConfig.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        pasteConfig.background.strokeColor = pillBorder
+        pasteConfig.background.strokeWidth = 1
+        pasteConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
         pasteConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = .systemFont(ofSize: 13, weight: .medium)
             return out
         }
         pasteLastButton.configuration = pasteConfig
-        pasteLastButton.layer.borderWidth = 1
-        pasteLastButton.layer.borderColor = pillBorder.cgColor
-        pasteLastButton.layer.cornerRadius = 17
-        pasteLastButton.clipsToBounds = true
+        pasteLastButton.accessibilityLabel = "Wklej ostatnie"
+        pasteLastButton.accessibilityHint = "Wkleja ostatnią transkrypcję w miejscu kursora."
         pasteLastButton.addTarget(self, action: #selector(onPasteLast), for: .touchUpInside)
 
-        // Globe / next keyboard button
+        // Globe / next keyboard button (SF Symbol, >=44pt touch target)
         var globeConfig = UIButton.Configuration.filled()
-        globeConfig.title = "⌨"
+        globeConfig.image = UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
         globeConfig.cornerStyle = .capsule
         globeConfig.baseBackgroundColor = surfaceRaised
         globeConfig.baseForegroundColor = textPrimary
-        globeConfig.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        globeConfig.background.strokeColor = pillBorder
+        globeConfig.background.strokeWidth = 1
+        globeConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
         nextKeyboardButton.configuration = globeConfig
-        nextKeyboardButton.layer.borderWidth = 1
-        nextKeyboardButton.layer.borderColor = pillBorder.cgColor
-        nextKeyboardButton.layer.cornerRadius = 17
-        nextKeyboardButton.clipsToBounds = true
+        nextKeyboardButton.accessibilityLabel = "Następna klawiatura"
+        nextKeyboardButton.accessibilityHint = "Przełącza na kolejną włączoną klawiaturę."
+        nextKeyboardButton.isHidden = !needsInputModeSwitchKey
         nextKeyboardButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
 
         let bottomRow = UIStackView(arrangedSubviews: [nextKeyboardButton, pasteLastButton])
@@ -136,21 +158,34 @@ final class KeyboardViewController: UIInputViewController {
         bottomRow.spacing = 12
         bottomRow.alignment = .center
 
-        let stack = UIStackView(arrangedSubviews: [statusPill, recordButton, bottomRow])
+        let stack = UIStackView(arrangedSubviews: [statusPill, fullAccessHintLabel, recordButton, bottomRow])
         stack.axis = .vertical
-        stack.spacing = 14
+        stack.spacing = 10
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(stack)
+        let heightConstraint = view.heightAnchor.constraint(equalToConstant: 184)
+        heightConstraint.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            view.heightAnchor.constraint(equalToConstant: 176),
+            recordButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            pasteLastButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            nextKeyboardButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            nextKeyboardButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            heightConstraint,
         ])
     }
 
+    private func triggerLightHaptic() {
+        guard hasFullAccess else { return }
+        impactLight.impactOccurred()
+    }
+
     @objc private func onRecordTapped() {
+        triggerLightHaptic()
         let url = LoquaraShared.urlSchemeKeyboard
         if let context = extensionContext {
             context.open(url) { [weak self] opened in
@@ -177,10 +212,24 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func onPasteLast() {
+        triggerLightHaptic()
         let last = LoquaraShared.lastText
         guard !last.isEmpty else { return }
-        textDocumentProxy.insertText(last)
+        insertSmartText(last)
         showTransientStatus("Wklejono ✓", color: successColor)
+    }
+
+    private func insertSmartText(_ rawText: String) {
+        let clean = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if let before = textDocumentProxy.documentContextBeforeInput,
+           let lastChar = before.last,
+           !lastChar.isWhitespace,
+           !lastChar.isNewline {
+            textDocumentProxy.insertText(" " + clean)
+        } else {
+            textDocumentProxy.insertText(clean)
+        }
     }
 
     private func refresh() {
@@ -189,9 +238,15 @@ final class KeyboardViewController: UIInputViewController {
         recConfig.title = rec ? "■  Zatrzymaj" : "●  Dyktuj"
         recConfig.baseBackgroundColor = rec ? recordingColor : accent
         recConfig.baseForegroundColor = accentText
+        recConfig.background.strokeColor = rec ? recordingSoft : .clear
+        recConfig.background.strokeWidth = rec ? 2 : 0
         recordButton.configuration = recConfig
-        recordButton.layer.borderWidth = rec ? 2 : 0
-        recordButton.layer.borderColor = rec ? recordingSoft.cgColor : nil
+        recordButton.accessibilityLabel = rec ? "Zatrzymaj dyktowanie" : "Dyktuj"
+        recordButton.accessibilityHint = rec
+            ? "Otwiera aplikację Loquara i zatrzymuje nagrywanie."
+            : "Otwiera aplikację Loquara i rozpoczyna nagrywanie offline."
+
+        fullAccessHintLabel.isHidden = hasFullAccess
 
         if rec {
             statusLabel.text = "Słucham w tle…"
@@ -216,27 +271,53 @@ final class KeyboardViewController: UIInputViewController {
 
     private func insertPendingIfAny() {
         if let text = LoquaraShared.consumePendingUtterance(), !text.isEmpty {
-            textDocumentProxy.insertText(text + " ")
+            insertSmartText(text)
             showTransientStatus("Wklejono ✓", color: successColor)
         }
     }
 
     private func registerDarwinObserver() {
-        let observer = Unmanaged.passUnretained(self).toOpaque()
+        unregisterDarwinObserver()
+        let token = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+        observerToken = token
+
+        Self.observerLock.lock()
+        Self.observerRegistry[token] = ObserverBox(self)
+        Self.observerLock.unlock()
+
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(),
-            observer,
+            token,
             { _, obs, _, _, _ in
                 guard let obs else { return }
-                let vc = Unmanaged<KeyboardViewController>.fromOpaque(obs).takeUnretainedValue()
-                DispatchQueue.main.async {
+                KeyboardViewController.observerLock.lock()
+                let box = KeyboardViewController.observerRegistry[obs]
+                KeyboardViewController.observerLock.unlock()
+                guard let vc = box?.controller else { return }
+                DispatchQueue.main.async { [weak vc] in
+                    guard let vc else { return }
                     vc.refresh()
-                    vc.insertPendingIfAny()
+                    if vc.view.window != nil {
+                        vc.insertPendingIfAny()
+                    }
                 }
             },
             LoquaraShared.stateChangedNotification,
             nil,
             .deliverImmediately
         )
+    }
+
+    private func unregisterDarwinObserver() {
+        guard let token = observerToken else { return }
+        observerToken = nil
+        CFNotificationCenterRemoveEveryObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            token
+        )
+        Self.observerLock.lock()
+        Self.observerRegistry.removeValue(forKey: token)
+        Self.observerLock.unlock()
+        token.deallocate()
     }
 }
