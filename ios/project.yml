@@ -11,7 +11,8 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     ENABLE_BITCODE: NO
     CODE_SIGNING_ALLOWED: NO
-    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_IDENTITY: ""
+    GENERATE_INFOPLIST_FILE: NO
 
 packages: {}
 
@@ -21,11 +22,10 @@ targets:
     platform: iOS
     sources:
       - path: Loquara
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
       - path: Shared
-    info:
-      path: Loquara/Info.plist
-    entitlements:
-      path: Loquara/Loquara.entitlements
     dependencies:
       - framework: Frameworks/LoquaraCore.xcframework
         embed: false
@@ -38,38 +38,39 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile
         INFOPLIST_FILE: Loquara/Info.plist
         CODE_SIGN_ENTITLEMENTS: Loquara/Loquara.entitlements
+        GENERATE_INFOPLIST_FILE: NO
 
   LoquaraKeyboard:
     type: app-extension
     platform: iOS
     sources:
       - path: LoquaraKeyboard
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
       - path: Shared/LoquaraShared.swift
       - path: Shared/LoquaraActivityAttributes.swift
-    info:
-      path: LoquaraKeyboard/Info.plist
-    entitlements:
-      path: LoquaraKeyboard/LoquaraKeyboard.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.keyboard
         INFOPLIST_FILE: LoquaraKeyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: LoquaraKeyboard/LoquaraKeyboard.entitlements
+        GENERATE_INFOPLIST_FILE: NO
 
   LoquaraWidget:
     type: app-extension
     platform: iOS
     sources:
       - path: LoquaraWidget
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
       - path: Shared/LoquaraShared.swift
       - path: Shared/LoquaraActivityAttributes.swift
       - path: Shared/LoquaraTheme.swift
-    info:
-      path: LoquaraWidget/Info.plist
-    entitlements:
-      path: LoquaraWidget/LoquaraWidget.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.widget
         INFOPLIST_FILE: LoquaraWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: LoquaraWidget/LoquaraWidget.entitlements
+        GENERATE_INFOPLIST_FILE: NO
