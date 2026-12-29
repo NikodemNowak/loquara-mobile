@@ -34,11 +34,9 @@ jobs:
           cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build \
             --release -p loquara-core
 
-      - name: Generate Gradle Wrapper, Test & Build APK
+      - name: Test & Build APK
         working-directory: android
         run: |
-          gradle wrapper --gradle-version 8.11.1
-          chmod +x gradlew
           ./gradlew testReleaseUnitTest assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@v4

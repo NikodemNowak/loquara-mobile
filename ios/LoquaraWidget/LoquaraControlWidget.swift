@@ -7,22 +7,11 @@ import WidgetKit
 struct LoquaraControlWidget: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "io.loquara.mobile.recordcontrol") {
-            ControlWidgetButton(action: WidgetToggleDictationIntent()) {
+            ControlWidgetButton(action: ToggleDictationIntent()) {
                 Label("Loquara Dyktowanie", systemImage: "mic.fill")
             }
         }
         .displayName("Loquara")
         .description("Rozpocznij lub zatrzymaj dyktowanie offline (TinyASR).")
-    }
-}
-
-@available(iOS 18.0, *)
-struct WidgetToggleDictationIntent: AppIntent {
-    static var title: LocalizedStringResource = "Loquara: Dyktowanie"
-    static var openAppWhenRun: Bool = true
-
-    func perform() async throws -> some IntentResult {
-        LoquaraShared.requestPendingControlToggle()
-        return .result()
     }
 }

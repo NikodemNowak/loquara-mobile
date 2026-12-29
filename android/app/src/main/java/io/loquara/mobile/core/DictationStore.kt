@@ -33,7 +33,16 @@ data class UtterancePacket(
     val id: Long,
     val text: String,
     val consumed: Boolean = false,
-)
+    val createdAtMs: Long = System.currentTimeMillis(),
+) {
+    /** A transcript may only be auto-inserted shortly after it was dictated, never hours later. */
+    fun isInsertable(nowMs: Long = System.currentTimeMillis()): Boolean =
+        !consumed && (nowMs - createdAtMs) in 0..MAX_INSERT_AGE_MS
+
+    companion object {
+        const val MAX_INSERT_AGE_MS = 2 * 60 * 1000L
+    }
+}
 
 /**
  * Pure-Kotlin, thread-safe queue enforcing at-most-once consumption per utterance ID.
@@ -149,10 +158,9 @@ object DictationStore {
             if (appContext != null) return
             val ctx = context.applicationContext
             appContext = ctx
-            val modelDir = modelDir(ctx)
-            val installed = runCatching {
-                LoquaraCore.isInstalled(LoquaraCore.MODEL_KEY, modelDir.absolutePath)
-            }.getOrDefault(false)
+            // Cheap check only: hashing and loading ~40 MiB must not block the main thread.
+            val filesPresent = File(modelDir(ctx), LoquaraCore.WEIGHTS_FILE).isFile &&
+                File(modelDir(ctx), LoquaraCore.VAD_FILE).isFile
             val lang = loadLanguage(ctx)
             val history = loadHistory(ctx)
             val vocab = loadVocab(ctx)
@@ -160,14 +168,34 @@ object DictationStore {
             nextId.set(maxOf(System.currentTimeMillis(), maxExistingId))
             _state.update {
                 it.copy(
-                    modelInstalled = installed,
+                    modelInstalled = filesPresent,
                     language = lang,
                     history = history,
                     vocabulary = vocab,
-                )
+                ).withLatestFrom(history)
             }
-            if (installed) ensureEngineLoaded(ctx)
+            if (filesPresent) {
+                Thread {
+                    val valid = runCatching {
+                        LoquaraCore.isInstalled(LoquaraCore.MODEL_KEY, modelDir(ctx).absolutePath)
+                    }.getOrDefault(false)
+                    if (valid) {
+                        ensureEngineLoaded(ctx)
+                    } else if (!isDownloading.get()) {
+                        _state.update { it.copy(modelInstalled = false) }
+                    }
+                }.start()
+            }
         }
+    }
+
+    private fun DictationUiState.withLatestFrom(history: List<HistoryEntry>): DictationUiState {
+        val latest = history.firstOrNull()
+        return copy(
+            lastText = latest?.text.orEmpty(),
+            lastDurationMs = latest?.durationMs ?: 0L,
+            lastDecodeMs = latest?.decodeMs ?: 0L,
+        )
     }
 
     fun modelDir(context: Context): File = File(context.filesDir, "models/${LoquaraCore.MODEL_KEY}")
@@ -180,14 +208,21 @@ object DictationStore {
         val vad = File(dir, LoquaraCore.VAD_FILE)
         if (!asr.isFile || !vad.isFile) return null
         return runCatching {
-            LoquaraCore.load(asr.absolutePath, vad.absolutePath, threads = 0).also { loaded ->
-                loaded.setLanguage(_state.value.language)
-                loaded.setContext(_state.value.vocabulary)
-                engine = loaded
-            }
+            LoquaraCore.load(asr.absolutePath, vad.absolutePath, threads = 0).also { engine = it }
         }.onFailure { err ->
             _state.update { it.copy(error = err.message ?: "Nie udało się załadować modelu") }
         }.getOrNull()
+    }
+
+    /**
+     * Language and vocabulary are applied here, on the decoding thread. Pushing them from the
+     * main thread would wait for a running transcription and freeze the UI.
+     */
+    fun transcribe(engine: LoquaraCore, pcm: FloatArray): String {
+        val snapshot = _state.value
+        engine.setLanguage(snapshot.language)
+        engine.setContext(snapshot.vocabulary)
+        return engine.transcribe(pcm, beam = 0)
     }
 
     fun downloadModel(context: Context, force: Boolean = false) {
@@ -205,8 +240,20 @@ object DictationStore {
             val dir = modelDir(ctx)
             try {
                 runCatching {
-                    LoquaraCore.download(LoquaraCore.MODEL_KEY, dir.absolutePath)
-                    _state.update { it.copy(downloadProgress = 0.85f, downloadStatus = "Ładowanie silnika…") }
+                    var lastPercent = -1
+                    LoquaraCore.download(LoquaraCore.MODEL_KEY, dir.absolutePath) { downloaded, total ->
+                        val percent = if (total > 0L) (downloaded * 100 / total).toInt().coerceIn(0, 100) else 0
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            _state.update {
+                                it.copy(
+                                    downloadProgress = percent / 100f,
+                                    downloadStatus = "Pobieranie TinyASR… $percent%",
+                                )
+                            }
+                        }
+                    }
+                    _state.update { it.copy(downloadProgress = 1f, downloadStatus = "Ładowanie silnika…") }
                     if (force) {
                         synchronized(this) {
                             engine?.close()
@@ -246,7 +293,6 @@ object DictationStore {
         if (normalized !in DictationHelpers.SUPPORTED_LANGUAGES) return
         synchronized(storeLock) {
             saveLanguage(context, normalized)
-            engine?.setLanguage(normalized)
             _state.update { it.copy(language = normalized) }
         }
     }
@@ -280,7 +326,7 @@ object DictationStore {
     fun recordResult(context: Context, text: String, durationMs: Long, decodeMs: Long) {
         val clean = text.trim()
         if (clean.isEmpty()) {
-            _state.update { it.copy(isTranscribing = false, isRecording = false, level = 0f) }
+            setError("Nie wykryto mowy. Spróbuj ponownie.")
             return
         }
         synchronized(storeLock) {
@@ -329,14 +375,15 @@ object DictationStore {
         synchronized(storeLock) {
             val updated = _state.value.history.filterNot { it.id == id }
             saveHistory(context, updated)
-            _state.update { it.copy(history = updated) }
+            _state.update { it.copy(history = updated).withLatestFrom(updated) }
         }
     }
 
     fun clearHistory(context: Context) {
         synchronized(storeLock) {
             saveHistory(context, emptyList())
-            _state.update { it.copy(history = emptyList()) }
+            utteranceQueue.clear()
+            _state.update { it.copy(history = emptyList(), pendingUtterance = null).withLatestFrom(emptyList()) }
         }
     }
 
@@ -350,7 +397,6 @@ object DictationStore {
             val next = DictationHelpers.mergeVocabTerms(_state.value.vocabulary, rawTerm)
             if (next === _state.value.vocabulary) return
             saveVocab(context, next)
-            engine?.setContext(next)
             _state.update { it.copy(vocabulary = next) }
         }
     }
@@ -359,7 +405,6 @@ object DictationStore {
         synchronized(storeLock) {
             val next = _state.value.vocabulary.filterNot { it == term }
             saveVocab(context, next)
-            engine?.setContext(next)
             _state.update { it.copy(vocabulary = next) }
         }
     }

@@ -55,12 +55,48 @@ private final class AudioCaptureBuffer: @unchecked Sendable {
     }
 }
 
+/// Resamples whatever the microphone delivers to 16 kHz mono. Used only on the
+/// audio tap's thread; the converter follows format changes (e.g. AirPods).
+private final class TapResampler: @unchecked Sendable {
+    private let target: AVAudioFormat
+    private var converter: AVAudioConverter?
+
+    init(target: AVAudioFormat) {
+        self.target = target
+    }
+
+    func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard buffer.format.sampleRate > 0 else { return nil }
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: target)
+        }
+        guard let converter else { return nil }
+        let ratio = target.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
+        var error: NSError?
+        var provided = false
+        let status = converter.convert(to: out, error: &error) { _, outStatus in
+            if provided {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+        return status == .error ? nil : out
+    }
+}
+
 @MainActor
 public final class RecordingController: ObservableObject {
     public static let shared = RecordingController()
 
     @Published public var isRecording = false
     @Published public var isTranscribing = false
+    /// Waiting for the permission prompt or the audio session.
+    @Published public var isStarting = false
     @Published public var modelInstalled = LoquaraCoreBridge.isModelInstalled()
     @Published public var isDownloading = false
     @Published public var downloadProgress: Double?
@@ -73,7 +109,6 @@ public final class RecordingController: ObservableObject {
     @Published public var language = LoquaraShared.language
     @Published public var error: String?
     @Published public var level: Float = 0
-    @Published public var launchedFromKeyboard = false
     @Published public var recordingElapsed: TimeInterval = 0
     @Published public var showQuickOverlay = false
     @Published public var quickOverlayResult: String?
@@ -96,7 +131,46 @@ public final class RecordingController: ObservableObject {
         impactMedium.prepare()
         impactLight.prepare()
         notificationHaptic.prepare()
+        clearStateOfPreviousRun()
         registerAudioObservers()
+        registerRemoteControl()
+    }
+
+    /// If iOS killed the app mid-recording, the keyboard and the Dynamic Island
+    /// would otherwise show "recording" forever.
+    private func clearStateOfPreviousRun() {
+        LoquaraShared.isTranscribing = false
+        LoquaraShared.isRecording = false
+        let stale = Activity<LoquaraActivityAttributes>.activities
+        guard !stale.isEmpty else { return }
+        Task {
+            for activity in stale {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+    }
+
+    private func registerRemoteControl() {
+        let center = NotificationCenter.default
+        for name in [LoquaraShared.toggleRequested, UIApplication.didBecomeActiveNotification] {
+            audioObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.processPendingToggle()
+                }
+            })
+        }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            nil,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    RecordingController.shared.stopAndTranscribe()
+                }
+            },
+            LoquaraShared.stopRequestedNotification,
+            nil,
+            .deliverImmediately
+        )
     }
 
     deinit {
@@ -133,8 +207,10 @@ public final class RecordingController: ObservableObject {
                   let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
                   reason == .oldDeviceUnavailable else { return }
             Task { @MainActor [weak self] in
-                guard let self, self.isRecording else { return }
-                self.stopAndTranscribe()
+                // Usually the engine reports the change itself; this covers the rest.
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard let self, self.isRecording, !self.audioEngine.isRunning else { return }
+                self.resumeCapture()
             }
         }
 
@@ -145,7 +221,7 @@ public final class RecordingController: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isRecording else { return }
-                self.stopAndTranscribe()
+                self.resumeCapture()
             }
         }
 
@@ -164,18 +240,28 @@ public final class RecordingController: ObservableObject {
         return String(format: "%02d:%02d", m, s)
     }
 
-    public func handleDeepLink(fromKeyboard: Bool) {
-        launchedFromKeyboard = fromKeyboard
-        if fromKeyboard {
-            showQuickOverlay = true
-            quickOverlayResult = nil
+    public func handleDeepLink(_ url: URL) {
+        guard url.scheme == "loquara", url.host == "record" else { return }
+        if url.path == "/stop" {
+            stopAndTranscribe()
+        } else if url.path == "/toggle" {
+            LoquaraShared.requestPendingToggle()
+            processPendingToggle()
         }
+    }
+
+    /// iOS refuses the microphone until the app is active, so a request that
+    /// arrives earlier waits for `didBecomeActive`.
+    public func processPendingToggle() {
+        guard UIApplication.shared.applicationState == .active,
+              LoquaraShared.consumePendingToggle() else { return }
+        showQuickOverlay = true
+        quickOverlayResult = nil
         toggle()
     }
 
     public func dismissQuickOverlay() {
         showQuickOverlay = false
-        launchedFromKeyboard = false
         quickOverlayResult = nil
     }
 
@@ -196,7 +282,7 @@ public final class RecordingController: ObservableObject {
     }
 
     public func startRecording() {
-        guard !isRecording, !isTranscribing else { return }
+        guard !isRecording, !isTranscribing, !isStarting else { return }
         guard modelInstalled else {
             error = "Pobierz najpierw model TinyASR (~32 MiB)."
             notificationHaptic.notificationOccurred(.warning)
@@ -213,8 +299,10 @@ public final class RecordingController: ObservableObject {
             error = "Brak dostępu do mikrofonu. Włącz uprawnienie w Ustawieniach."
             notificationHaptic.notificationOccurred(.error)
         case .undetermined:
+            isStarting = true
             Task { @MainActor in
                 let granted = await AVAudioApplication.requestRecordPermission()
+                self.isStarting = false
                 if granted {
                     self.micPermissionDenied = false
                     self.beginAudioCapture()
@@ -230,81 +318,100 @@ public final class RecordingController: ObservableObject {
     }
 
     private func beginAudioCapture() {
-        guard !isRecording, !isTranscribing else { return }
+        guard !isRecording, !isTranscribing, !isStarting else { return }
+        isStarting = true
+        quickOverlayResult = nil
+        bridge.preload()
+        Task { @MainActor in
+            defer { self.isStarting = false }
+            do {
+                try await self.activateAudioSession()
+                self.captureBuffer.reset(keepingCapacity: true)
+                try self.startEngine()
+                self.isRecording = true
+                self.startElapsedTimer()
+                LoquaraShared.isRecording = true
+                self.impactMedium.impactOccurred()
+                self.startLiveActivity()
+            } catch {
+                self.audioEngine.inputNode.removeTap(onBus: 0)
+                self.audioEngine.stop()
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                self.error = "Nie udało się uruchomić mikrofonu. Spróbuj ponownie. (\(error.localizedDescription))"
+                self.notificationHaptic.notificationOccurred(.error)
+            }
+        }
+    }
+
+    /// Right after an Action Button launch another audio session (Siri, a call
+    /// that just ended) may still be closing, so a failed activation is retried.
+    private func activateAudioSession() async throws {
+        let session = AVAudioSession.sharedInstance()
+        let attempts = 4
+        for attempt in 1...attempts {
+            do {
+                try session.setCategory(
+                    .playAndRecord,
+                    mode: .measurement,
+                    options: [.duckOthers, .allowBluetooth, .defaultToSpeaker]
+                )
+                try session.setActive(true, options: [])
+                return
+            } catch {
+                if attempt == attempts { throw error }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
+    }
+
+    private func startEngine() throws {
+        let input = audioEngine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw NSError(domain: "LoquaraAudio", code: 10, userInfo: [
+                NSLocalizedDescriptionKey: "Mikrofon nie jest gotowy"
+            ])
+        }
+        let captureBuffer = self.captureBuffer
+        let resampler = TapResampler(target: targetFormat)
+
+        input.removeTap(onBus: 0)
+        // `format: nil` follows the hardware; a stale explicit format raises an
+        // Objective-C exception that Swift cannot catch.
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            guard let outBuf = resampler.convert(buffer),
+                  let chan = outBuf.floatChannelData?[0] else { return }
+            let count = Int(outBuf.frameLength)
+            guard count > 0 else { return }
+
+            let (scaledRms, hitLimit) = captureBuffer.append(pointer: chan, count: count)
+            if let scaled = scaledRms {
+                Task { @MainActor [weak self] in
+                    if let self, self.isRecording {
+                        self.level = scaled
+                    }
+                }
+            }
+            if hitLimit {
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRecording else { return }
+                    self.stopAndTranscribe()
+                }
+            }
+        }
+        audioEngine.prepare()
+        try audioEngine.start()
+    }
+
+    /// Connecting or removing headphones stops the engine. Continue on the new
+    /// microphone and keep what was already said.
+    private func resumeCapture() {
+        guard isRecording else { return }
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(
-                .playAndRecord,
-                mode: .measurement,
-                options: [.duckOthers, .allowBluetooth, .defaultToSpeaker]
-            )
-            try session.setActive(true, options: [])
-
-            let input = audioEngine.inputNode
-            let inputFormat = input.outputFormat(forBus: 0)
-            guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-                throw NSError(domain: "LoquaraAudio", code: 10, userInfo: [
-                    NSLocalizedDescriptionKey: "Mikrofon nie jest gotowy. Sprawdź uprawnienia w Ustawieniach."
-                ])
-            }
-            let converter = AVAudioConverter(from: inputFormat, to: targetFormat)
-            let captureBuffer = self.captureBuffer
-            let targetFormat = self.targetFormat
-            captureBuffer.reset(keepingCapacity: true)
-
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-                guard let converter else { return }
-                let ratio = 16_000.0 / inputFormat.sampleRate
-                let cap = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-                guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap) else { return }
-                var err: NSError?
-                var provided = false
-                let status = converter.convert(to: outBuf, error: &err) { _, outStatus in
-                    if provided {
-                        outStatus.pointee = .noDataNow
-                        return nil
-                    }
-                    provided = true
-                    outStatus.pointee = .haveData
-                    return buffer
-                }
-                guard status != .error, let chan = outBuf.floatChannelData?[0] else { return }
-                let count = Int(outBuf.frameLength)
-                guard count > 0 else { return }
-
-                let (scaledRms, hitLimit) = captureBuffer.append(pointer: chan, count: count)
-                if let scaled = scaledRms {
-                    Task { @MainActor [weak self] in
-                        if let self, self.isRecording {
-                            self.level = scaled
-                        }
-                    }
-                }
-                if hitLimit {
-                    Task { @MainActor [weak self] in
-                        guard let self, self.isRecording else { return }
-                        self.error = "Osiągnięto maksymalny czas nagrania (10 min) — transkrybuję."
-                        self.stopAndTranscribe()
-                    }
-                }
-            }
-
-            audioEngine.prepare()
-            try audioEngine.start()
-            isRecording = true
-            quickOverlayResult = nil
-            startElapsedTimer()
-            LoquaraShared.isRecording = true
-            impactMedium.impactOccurred()
-            startLiveActivity()
+            audioEngine.stop()
+            try startEngine()
         } catch {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            stopElapsedTimer()
-            self.error = error.localizedDescription
-            self.isRecording = false
-            LoquaraShared.isRecording = false
-            notificationHaptic.notificationOccurred(.error)
+            stopAndTranscribe()
         }
     }
 
@@ -354,6 +461,7 @@ public final class RecordingController: ObservableObject {
         isRecording = false
         isTranscribing = true
         level = 0
+        LoquaraShared.isTranscribing = true
         LoquaraShared.isRecording = false
         impactLight.impactOccurred()
         updateLiveActivity(isRecording: false, status: "Dekodowanie TinyASR…")
@@ -379,6 +487,7 @@ public final class RecordingController: ObservableObject {
                 let text = try await bridge.transcribe(samples: captured, beam: 0)
                 let decodeMs = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
                 let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                LoquaraShared.isTranscribing = false
                 if !clean.isEmpty {
                     UIPasteboard.general.string = clean
                     LoquaraShared.storeCompletedUtterance(text: clean, durationMs: durationMs, decodeMs: decodeMs)
@@ -390,8 +499,9 @@ public final class RecordingController: ObservableObject {
                         self.quickOverlayResult = clean
                     }
                     self.notificationHaptic.notificationOccurred(.success)
-                } else if self.showQuickOverlay {
-                    self.quickOverlayResult = ""
+                } else {
+                    self.error = "Nie wykryto mowy. Spróbuj ponownie."
+                    self.notificationHaptic.notificationOccurred(.warning)
                 }
                 self.isTranscribing = false
                 self.endLiveActivity(
@@ -400,6 +510,7 @@ public final class RecordingController: ObservableObject {
                 )
             } catch {
                 self.error = error.localizedDescription
+                LoquaraShared.isTranscribing = false
                 self.isTranscribing = false
                 self.notificationHaptic.notificationOccurred(.error)
                 self.endLiveActivity(finalText: "Błąd dekodowania", preview: "")

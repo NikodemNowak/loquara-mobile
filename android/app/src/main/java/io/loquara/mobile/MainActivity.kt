@@ -96,6 +96,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,6 +126,23 @@ import io.loquara.mobile.ui.LoquaraWaveform
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val ACTION_START_DICTATION = "io.loquara.mobile.action.START_DICTATION"
+
+        /** Opens the app and starts recording there, asking for the permission when needed. */
+        fun startDictationIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).setAction(ACTION_START_DICTATION)
+    }
+
+    /** True until the screen has handled a request from the tile or the keyboard. */
+    private var startRequested by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_START_DICTATION) startRequested = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -132,10 +150,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#0F0F0F")),
         )
         DictationStore.init(this)
-        val skipSplash = savedInstanceState != null
+        if (savedInstanceState == null && intent?.action == ACTION_START_DICTATION) startRequested = true
+        val skipSplash = savedInstanceState != null || startRequested
         setContent {
             LoquaraTheme {
-                LoquaraAppRoot(skipSplash = skipSplash)
+                LoquaraAppRoot(
+                    skipSplash = skipSplash,
+                    startRequested = startRequested,
+                    onStartHandled = { startRequested = false },
+                )
             }
         }
     }
@@ -148,7 +171,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-private fun LoquaraAppRoot(skipSplash: Boolean) {
+private fun LoquaraAppRoot(
+    skipSplash: Boolean,
+    startRequested: Boolean,
+    onStartHandled: () -> Unit,
+) {
     var showSplash by remember { mutableStateOf(!skipSplash) }
     val markScale = remember { Animatable(if (skipSplash) 1f else 0.92f) }
     val markAlpha = remember { Animatable(if (skipSplash) 1f else 0f) }
@@ -163,7 +190,7 @@ private fun LoquaraAppRoot(skipSplash: Boolean) {
     }
 
     Box(modifier = Modifier.fillMaxSize().background(LoquaraColors.Bg)) {
-        LoquaraMobileScreen()
+        LoquaraMobileScreen(startRequested, onStartHandled)
 
         AnimatedVisibility(
             visible = showSplash,
@@ -204,10 +231,10 @@ private enum class LoquaraTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun LoquaraMobileScreen() {
+fun LoquaraMobileScreen(startRequested: Boolean = false, onStartHandled: () -> Unit = {}) {
     val ctx = LocalContext.current
     val state by DictationStore.state.collectAsState()
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var micPermissionPermanentlyDenied by remember { mutableStateOf(false) }
     var showTileSetupDialog by remember { mutableStateOf(false) }
 
@@ -238,6 +265,14 @@ fun LoquaraMobileScreen() {
             }
         }.toTypedArray()
         permLauncher.launch(perms)
+    }
+
+    LaunchedEffect(startRequested) {
+        if (!startRequested) return@LaunchedEffect
+        selectedTab = 0
+        onStartHandled()
+        // Without a model the home tab already shows the download card.
+        if (state.modelInstalled && !state.isRecording) requestRecord()
     }
 
     fun openAppSettings() {
@@ -1400,7 +1435,7 @@ private fun SettingsTab(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "v0.1.0",
+                            text = "v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelSmall,
                             color = LoquaraColors.TextFaint,
                         )

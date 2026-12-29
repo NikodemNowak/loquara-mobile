@@ -167,9 +167,23 @@ Java_io_loquara_mobile_core_LoquaraCore_nativeIsInstalled(
     return ok == 1 ? JNI_TRUE : JNI_FALSE;
 }
 
+typedef struct {
+    JNIEnv *env;
+    jobject listener;
+    jmethodID on_progress;
+} progress_ctx;
+
+/* Runs on the thread that called nativeDownload, so `env` stays valid. */
+static void report_progress(void *user, uint64_t downloaded, uint64_t total) {
+    progress_ctx *ctx = (progress_ctx *)user;
+    JNIEnv *env = ctx->env;
+    (*env)->CallVoidMethod(env, ctx->listener, ctx->on_progress, (jlong)downloaded, (jlong)total);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_io_loquara_mobile_core_LoquaraCore_nativeDownload(
-    JNIEnv *env, jobject thiz, jstring key, jstring destDir
+    JNIEnv *env, jobject thiz, jstring key, jstring destDir, jobject listener
 ) {
     (void)thiz;
     if (!key || !destDir) {
@@ -187,8 +201,17 @@ Java_io_loquara_mobile_core_LoquaraCore_nativeDownload(
         throw_runtime(env, "failed to read destination directory string");
         return JNI_FALSE;
     }
+    progress_ctx ctx = { env, listener, NULL };
+    if (listener) {
+        jclass cls = (*env)->GetObjectClass(env, listener);
+        ctx.on_progress = (*env)->GetMethodID(env, cls, "onProgress", "(JJ)V");
+        (*env)->DeleteLocalRef(env, cls);
+        if (!ctx.on_progress) (*env)->ExceptionClear(env);
+    }
     char err[512] = {0};
-    int ok = loquara_model_download(k, d, NULL, NULL, err, sizeof(err));
+    int ok = loquara_model_download(
+        k, d, ctx.on_progress ? report_progress : NULL, &ctx, err, sizeof(err)
+    );
     (*env)->ReleaseStringUTFChars(env, key, k);
     (*env)->ReleaseStringUTFChars(env, destDir, d);
     if (ok != 1) {

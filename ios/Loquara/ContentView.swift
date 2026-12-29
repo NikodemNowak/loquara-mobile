@@ -253,6 +253,16 @@ private struct HomeTabView: View {
                     .foregroundStyle(LoquaraColors.danger)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
+                Button {
+                    controller.error = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(LoquaraColors.danger)
+                        .frame(width: 44, height: 44)
+                }
+                .padding(-12)
+                .accessibilityLabel("Zamknij komunikat")
             }
             if controller.micPermissionDenied {
                 Button {
@@ -329,7 +339,7 @@ private struct HomeTabView: View {
                     )
                     .foregroundStyle(LoquaraColors.accentText)
                 }
-                .disabled(!controller.modelInstalled || controller.isTranscribing)
+                .disabled(!controller.modelInstalled || controller.isTranscribing || controller.isStarting)
                 .opacity((!controller.modelInstalled || controller.isTranscribing) ? 0.55 : 1.0)
                 .scaleEffect(controller.isRecording ? 0.97 : 1.0)
                 .animation(.spring(response: 0.28, dampingFraction: 0.7), value: controller.isRecording)
@@ -594,7 +604,7 @@ private struct QuickDictationOverlay: View {
 
                     Text(
                         controller.isRecording
-                            ? "Nagrywam lokalnie — wróć do aplikacji (przesuń pasek na dole) lub naciśnij Stop tutaj"
+                            ? "Możesz wrócić do poprzedniej aplikacji — nagrywam dalej. Zakończ przyciskiem „Zatrzymaj” na klawiaturze albo tutaj."
                             : "Dekodowanie lokalne TinyASR…"
                     )
                     .font(.system(size: 13))
@@ -695,8 +705,17 @@ private struct QuickDictationOverlay: View {
                                 .background(LoquaraColors.accent, in: Capsule())
                         }
                     }
+                } else if controller.error == nil {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(LoquaraColors.muted)
+                        Text("Uruchamiam mikrofon…")
+                            .font(.system(size: 14))
+                            .foregroundStyle(LoquaraColors.muted)
+                    }
+                    .padding(.vertical, 10)
                 } else {
-                    Text(controller.error ?? "Nie wykryto mowy. Spróbuj ponownie.")
+                    Text(controller.error ?? "")
                         .font(.system(size: 14))
                         .foregroundStyle(LoquaraColors.muted)
                         .multilineTextAlignment(.center)
@@ -1412,6 +1431,8 @@ private struct SettingsTabView: View {
             Text(value)
                 .font(.caption.monospaced())
                 .foregroundStyle(LoquaraColors.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 }

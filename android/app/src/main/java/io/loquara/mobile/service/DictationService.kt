@@ -50,7 +50,16 @@ class DictationService : Service() {
                 Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
 
+        /**
+         * Without the permission or the model the service could not enter the foreground, and
+         * Android kills an app whose startForegroundService() is not followed by startForeground().
+         * Callers send the user to the app instead.
+         */
+        fun canStart(context: Context): Boolean =
+            hasMicPermission(context) && DictationStore.state.value.modelInstalled
+
         fun toggle(context: Context) {
+            if (DictationStore.state.value.isTranscribing) return
             val intent = Intent(context, DictationService::class.java).apply { action = ACTION_TOGGLE }
             if (DictationStore.state.value.isRecording) {
                 context.startService(intent)
@@ -76,9 +85,9 @@ class DictationService : Service() {
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         if (recording && (
+                // A notification sound (CAN_DUCK) must not cut the user off mid-sentence.
                 change == AudioManager.AUDIOFOCUS_LOSS ||
-                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
-                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                 )
         ) {
             mainHandler.post {
@@ -345,7 +354,7 @@ class DictationService : Service() {
                     DictationStore.setError("Model TinyASR nie jest pobrany")
                 } else {
                     val t0 = System.nanoTime()
-                    runCatching { engine.transcribe(pcm, beam = 0) }
+                    runCatching { DictationStore.transcribe(engine, pcm) }
                         .onSuccess { text ->
                             val decodeMs = (System.nanoTime() - t0) / 1_000_000L
                             DictationStore.recordResult(this, text, durationMs, decodeMs)
@@ -355,10 +364,12 @@ class DictationService : Service() {
                         }
                 }
             } finally {
-                transcribing = false
-                if (generation.get() == sessionGen) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                mainHandler.post {
+                    transcribing = false
+                    if (generation.get() == sessionGen) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
             }
         }.start()

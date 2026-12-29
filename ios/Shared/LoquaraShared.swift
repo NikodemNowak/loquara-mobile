@@ -3,22 +3,58 @@ import Foundation
 /// Shared state across Loquara main app, Keyboard Extension, and WidgetKit.
 /// Uses an App Group container plus Darwin notifications for instant updates.
 public enum LoquaraShared {
-    public static let appGroupId = "group.io.loquara.mobile"
-    public static let urlSchemeStart = URL(string: "loquara://record/toggle")!
+    private static let declaredAppGroupId = "group.io.loquara.mobile"
+
+    /// Sideloading tools may register the group under a team-specific name, which
+    /// makes the declared one inaccessible. The provisioning profile has the real one.
+    public static let appGroupId: String = {
+        if isAccessible(declaredAppGroupId) { return declaredAppGroupId }
+        return provisionedAppGroups()
+            .filter { $0.lowercased().contains("loquara") }
+            .sorted()
+            .first(where: isAccessible) ?? declaredAppGroupId
+    }()
+
+    private static func isAccessible(_ groupId: String) -> Bool {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupId) != nil
+    }
+
+    private static func provisionedAppGroups() -> [String] {
+        // The profile is a signed container with a plain XML plist inside.
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                  from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil
+              ) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any]
+        else { return [] }
+        return entitlements["com.apple.security.application-groups"] as? [String] ?? []
+    }
+
+    public static let urlSchemeStop = URL(string: "loquara://record/stop")!
+    public static let urlSchemeOpen = URL(string: "loquara://open")!
     public static let urlSchemeKeyboard = URL(string: "loquara://record/toggle?source=keyboard")!
     public static let stateChangedNotification = "io.loquara.mobile.stateChanged" as CFString
+    /// Posted by the keyboard. The app keeps running in the background while it
+    /// records, so it can stop and transcribe without being opened.
+    public static let stopRequestedNotification = "io.loquara.mobile.stopRequested" as CFString
+    /// In-process: an App Intent left a pending toggle.
+    public static let toggleRequested = Notification.Name("io.loquara.mobile.toggleRequested")
 
     /// Returns `true` when the App Group container is accessible (can be `false`
     /// under free Apple ID / Sideloadly re-signing when entitlements are stripped).
     public static var isAppGroupAvailable: Bool {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) != nil
+        isAccessible(appGroupId)
     }
 
     private static let defaults = UserDefaults(suiteName: appGroupId) ?? .standard
     private static let pendingKey = "pendingUtterance"
-    private static let pendingControlToggleKey = "pendingControlToggleAt"
+    private static let pendingToggleKey = "pendingToggleAt"
     private static let lastTextKey = "lastText"
     private static let recordingKey = "isRecording"
+    private static let transcribingKey = "isTranscribing"
     private static let historyKey = "history"
     private static let vocabKey = "vocabulary"
     private static let languageKey = "language"
@@ -63,6 +99,14 @@ public enum LoquaraShared {
         get { defaults.bool(forKey: recordingKey) }
         set {
             defaults.set(newValue, forKey: recordingKey)
+            notifyStateChanged()
+        }
+    }
+
+    public static var isTranscribing: Bool {
+        get { defaults.bool(forKey: transcribingKey) }
+        set {
+            defaults.set(newValue, forKey: transcribingKey)
             notifyStateChanged()
         }
     }
@@ -148,18 +192,18 @@ public enum LoquaraShared {
         defaults.removeObject(forKey: historyKey)
     }
 
-    /// Signals the host app (from ControlWidget) to toggle recording once it becomes active.
-    public static func requestPendingControlToggle() {
-        defaults.set(Date().timeIntervalSince1970, forKey: pendingControlToggleKey)
+    /// Asks the app to toggle recording as soon as it is active.
+    public static func requestPendingToggle() {
+        defaults.set(Date().timeIntervalSince1970, forKey: pendingToggleKey)
     }
 
-    /// Returns `true` at most once if a ControlWidget toggle was requested recently.
-    public static func consumePendingControlToggle(maxAge: TimeInterval = 30) -> Bool {
-        guard defaults.object(forKey: pendingControlToggleKey) != nil else {
+    /// Returns `true` at most once per request, and only if it is recent.
+    public static func consumePendingToggle(maxAge: TimeInterval = 30) -> Bool {
+        guard defaults.object(forKey: pendingToggleKey) != nil else {
             return false
         }
-        let ts = defaults.double(forKey: pendingControlToggleKey)
-        defaults.removeObject(forKey: pendingControlToggleKey)
+        let ts = defaults.double(forKey: pendingToggleKey)
+        defaults.removeObject(forKey: pendingToggleKey)
         let age = Date().timeIntervalSince1970 - ts
         return age >= 0 && age <= maxAge
     }
@@ -179,10 +223,13 @@ public enum LoquaraShared {
     }
 
     /// Consumes the pending utterance AT MOST ONCE (prevents duplicate paste).
-    public static func consumePendingUtterance() -> String? {
+    /// Older transcripts stay available under "Wklej ostatnie" but are never
+    /// inserted by themselves into an unrelated text field.
+    public static func consumePendingUtterance(maxAge: TimeInterval = 300) -> String? {
         guard let data = defaults.data(forKey: pendingKey),
               var packet = try? JSONDecoder().decode(UtterancePacket.self, from: data),
-              !packet.consumed else {
+              !packet.consumed,
+              (0...maxAge).contains(Date().timeIntervalSince(packet.createdAt)) else {
             return nil
         }
         packet.consumed = true
@@ -193,9 +240,17 @@ public enum LoquaraShared {
     }
 
     public static func notifyStateChanged() {
+        postDarwin(stateChangedNotification)
+    }
+
+    public static func requestStop() {
+        postDarwin(stopRequestedNotification)
+    }
+
+    private static func postDarwin(_ name: CFString) {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(stateChangedNotification),
+            CFNotificationName(name),
             nil, nil, true
         )
     }

@@ -12,22 +12,24 @@ android {
         applicationId = "io.loquara.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            // Phones only need arm64; emulator builds pass -PloquaraAbis=x86_64.
+            abiFilters += (providers.gradleProperty("loquaraAbis").orNull ?: "arm64-v8a").split(",")
         }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                arguments += listOf("-DANDROID_STL=none", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
             }
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Debug-signed by default so CI APKs install cleanly on any phone without secrets.
             signingConfig = signingConfigs.getByName("debug")
@@ -43,6 +45,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     externalNativeBuild {
         cmake {

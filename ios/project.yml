@@ -69,6 +69,7 @@ targets:
       - path: Shared/LoquaraShared.swift
       - path: Shared/LoquaraActivityAttributes.swift
       - path: Shared/LoquaraTheme.swift
+      - path: Shared/ToggleDictationIntent.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.widget

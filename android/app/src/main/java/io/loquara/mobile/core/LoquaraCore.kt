@@ -1,5 +1,10 @@
 package io.loquara.mobile.core
 
+/** Called from native code on the downloading thread. */
+fun interface DownloadProgressListener {
+    fun onProgress(downloaded: Long, total: Long)
+}
+
 class LoquaraCore private constructor(private var handle: Long) : AutoCloseable {
     companion object {
         init {
@@ -17,8 +22,8 @@ class LoquaraCore private constructor(private var handle: Long) : AutoCloseable 
         fun isInstalled(key: String, destDir: String): Boolean =
             nativeIsInstalled(key, destDir)
 
-        fun download(key: String, destDir: String): Boolean =
-            nativeDownload(key, destDir)
+        fun download(key: String, destDir: String, listener: DownloadProgressListener? = null): Boolean =
+            nativeDownload(key, destDir, listener)
 
         @JvmStatic external fun nativeVersion(): Int
         @JvmStatic private external fun nativeLoad(asrPath: String, vadPath: String, threads: Int): Long
@@ -27,7 +32,11 @@ class LoquaraCore private constructor(private var handle: Long) : AutoCloseable 
         @JvmStatic private external fun nativeSetContext(handle: Long, termsCsv: String)
         @JvmStatic private external fun nativeTranscribe(handle: Long, samples: FloatArray, beam: Int): String
         @JvmStatic private external fun nativeIsInstalled(key: String, destDir: String): Boolean
-        @JvmStatic private external fun nativeDownload(key: String, destDir: String): Boolean
+        @JvmStatic private external fun nativeDownload(
+            key: String,
+            destDir: String,
+            listener: DownloadProgressListener?,
+        ): Boolean
     }
 
     @Synchronized

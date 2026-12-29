@@ -3,7 +3,6 @@ import SwiftUI
 @main
 struct LoquaraApp: App {
     @StateObject private var controller = RecordingController.shared
-    @Environment(\.scenePhase) private var scenePhase
     @State private var showSplash = true
     @State private var markScale: CGFloat = 0.90
     @State private var wordmarkOpacity: Double = 0.0
@@ -15,7 +14,7 @@ struct LoquaraApp: App {
                     .environmentObject(controller)
                     .preferredColorScheme(.dark)
 
-                if showSplash {
+                if showSplash, !controller.showQuickOverlay {
                     splashView
                         .transition(.opacity)
                         .zIndex(10)
@@ -33,20 +32,10 @@ struct LoquaraApp: App {
                         showSplash = false
                     }
                 }
-                if LoquaraShared.consumePendingControlToggle() {
-                    controller.toggle()
-                }
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active, LoquaraShared.consumePendingControlToggle() {
-                    controller.toggle()
-                }
+                controller.processPendingToggle()
             }
             .onOpenURL { url in
-                guard url.scheme == "loquara" else { return }
-                let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-                let source = components?.queryItems?.first(where: { $0.name == "source" })?.value
-                controller.handleDeepLink(fromKeyboard: source == "keyboard")
+                controller.handleDeepLink(url)
             }
         }
     }

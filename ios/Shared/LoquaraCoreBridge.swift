@@ -64,9 +64,10 @@ public final class LoquaraCoreBridge {
         }
     }
 
-    public func ensureLoaded() throws {
-        try queue.sync {
-            try self.ensureLoadedLocked()
+    /// Loads the model in the background so the first transcription does not wait for it.
+    public func preload() {
+        queue.async {
+            try? self.ensureLoadedLocked()
         }
     }
 

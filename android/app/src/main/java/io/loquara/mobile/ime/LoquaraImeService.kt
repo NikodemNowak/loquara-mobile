@@ -2,14 +2,21 @@ package io.loquara.mobile.ime
 
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.loquara.mobile.MainActivity
 import io.loquara.mobile.core.DictationHelpers
 import io.loquara.mobile.core.DictationStore
 import io.loquara.mobile.service.DictationService
@@ -84,6 +91,53 @@ class LoquaraImeService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         DictationStore.init(this)
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        // Dictation finished while the keyboard was hidden: no state change will follow.
+        commitPending()
+    }
+
+    private fun isPasswordField(): Boolean {
+        val type = currentInputEditorInfo?.inputType ?: return false
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        return when (type and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_TEXT ->
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+    }
+
+    /** Marks the transcript consumed only after commitText succeeds, so it lands exactly once. */
+    private fun commitPending() {
+        val pending = DictationStore.peekPendingUtterance() ?: return
+        if (!pending.isInsertable() || !isInputViewShown || isPasswordField()) return
+        if (commitWithSmartSpacing(currentInputConnection, pending.text)) {
+            DictationStore.markPendingUtteranceConsumed(pending.id)
+        }
+    }
+
+    private fun onMicTapped() {
+        val recording = DictationStore.state.value.isRecording
+        if (!recording && !DictationService.canStart(this)) {
+            startActivity(
+                MainActivity.startDictationIntent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        runCatching { DictationService.toggle(this) }
+            .onFailure { DictationStore.setError(it.message ?: "Nie można uruchomić mikrofonu") }
+    }
+
+    private fun returnToKeyboard() {
+        val switched = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && switchToPreviousInputMethod()
+        if (!switched) {
+            getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -176,7 +230,7 @@ class LoquaraImeService : InputMethodService() {
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                DictationService.toggle(this@LoquaraImeService)
+                onMicTapped()
             }
         }
 
@@ -197,13 +251,14 @@ class LoquaraImeService : InputMethodService() {
             setTextColor(Colors.TEXT)
             gravity = Gravity.CENTER
             background = roundedBg(Colors.SURFACE_RAISED, 99f, Colors.SURFACE_BORDER)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            minHeight = dp(48)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
             }
             isClickable = true
             isFocusable = true
-            setOnClickListener { switchToPreviousInputMethod() }
+            setOnClickListener { returnToKeyboard() }
         }
 
         val pasteLastBtn = TextView(this).apply {
@@ -213,8 +268,11 @@ class LoquaraImeService : InputMethodService() {
             setTextColor(Colors.TEXT)
             gravity = Gravity.CENTER
             background = roundedBg(Colors.SURFACE_RAISED, 99f, Colors.SURFACE_BORDER)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            minHeight = dp(48)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -223,8 +281,22 @@ class LoquaraImeService : InputMethodService() {
             }
         }
 
+        val deleteBtn = TextView(this).apply {
+            text = "⌫"
+            contentDescription = "Usuń znak"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextColor(Colors.TEXT)
+            gravity = Gravity.CENTER
+            background = roundedBg(Colors.SURFACE_RAISED, 99f, Colors.SURFACE_BORDER)
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(48))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }
+        }
+
         actionRow.addView(backBtn)
         actionRow.addView(pasteLastBtn)
+        actionRow.addView(deleteBtn)
 
         pill.addView(statusRow)
         pill.addView(levelTrack)
@@ -254,7 +326,7 @@ class LoquaraImeService : InputMethodService() {
                     st.error != null -> {
                         statusDot.background = roundedBg(Colors.DANGER, 99f)
                         statusText.setTextColor(Colors.DANGER)
-                        statusText.text = "Błąd: ${st.error}"
+                        statusText.text = st.error
                         micBtn.text = "●  Dyktuj"
                         micBtn.setTextColor(Colors.ON_ACCENT)
                         micBtn.background = roundedBg(Colors.ACCENT, 99f)
@@ -263,8 +335,8 @@ class LoquaraImeService : InputMethodService() {
                         statusDot.background = roundedBg(Colors.WARNING, 99f)
                         statusText.setTextColor(Colors.MUTED)
                         statusText.text = "Pobierz model TinyASR w aplikacji"
-                        micBtn.text = "Model niedostępny"
-                        micBtn.setTextColor(Colors.FAINT)
+                        micBtn.text = "Otwórz Loquara"
+                        micBtn.setTextColor(Colors.TEXT)
                         micBtn.background = roundedBg(Colors.SURFACE_RAISED, 99f, Colors.SURFACE_BORDER)
                     }
                     else -> {
@@ -282,21 +354,14 @@ class LoquaraImeService : InputMethodService() {
                     }
                 }
 
-                micBtn.isEnabled = st.modelInstalled && !st.isTranscribing
+                micBtn.isEnabled = !st.isTranscribing
                 pasteLastBtn.alpha = if (st.lastText.isNotEmpty()) 1f else 0.45f
                 pasteLastBtn.isEnabled = st.lastText.isNotEmpty()
 
                 levelFill.pivotX = 0f
                 levelFill.scaleX = if (st.isRecording) st.level.coerceIn(0.06f, 1f) else 0f
 
-                // Idempotent commit — only mark consumed after commitText succeeds
-                val pending = DictationStore.peekPendingUtterance()
-                if (pending != null && !pending.consumed && pending.text.isNotEmpty()) {
-                    val ic = currentInputConnection
-                    if (commitWithSmartSpacing(ic, pending.text)) {
-                        DictationStore.markPendingUtteranceConsumed(pending.id)
-                    }
-                }
+                commitPending()
             }
         }
         return outer

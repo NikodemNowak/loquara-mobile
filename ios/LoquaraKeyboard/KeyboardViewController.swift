@@ -4,7 +4,9 @@ import UIKit
 ///
 /// iOS forbids microphone access inside keyboard extensions, so tapping the
 /// mic trigger opens the main app via `loquara://record/toggle` (or the user
-/// presses Action Button / Control Center widget). When decoding finishes,
+/// presses Action Button / Control Center widget). The app keeps recording in
+/// the background, so stopping only needs a Darwin notification and the user
+/// stays in the current app. When decoding finishes,
 /// Darwin notification wakes this keyboard and commits the transcript into
 /// the active text field AT MOST ONCE via `LoquaraShared.consumePendingUtterance()`.
 final class KeyboardViewController: UIInputViewController {
@@ -38,6 +40,7 @@ final class KeyboardViewController: UIInputViewController {
     private let recordButton = UIButton(type: .system)
     private let pasteLastButton = UIButton(type: .system)
     private let nextKeyboardButton = UIButton(type: .system)
+    private let deleteButton = UIButton(type: .system)
     private let impactLight = UIImpactFeedbackGenerator(style: .light)
 
     private var temporaryStatusWorkItem: DispatchWorkItem?
@@ -153,7 +156,13 @@ final class KeyboardViewController: UIInputViewController {
         nextKeyboardButton.isHidden = !needsInputModeSwitchKey
         nextKeyboardButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
 
-        let bottomRow = UIStackView(arrangedSubviews: [nextKeyboardButton, pasteLastButton])
+        var deleteConfig = globeConfig
+        deleteConfig.image = UIImage(systemName: "delete.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+        deleteButton.configuration = deleteConfig
+        deleteButton.accessibilityLabel = "Usuń znak"
+        deleteButton.addTarget(self, action: #selector(onDelete), for: .touchUpInside)
+
+        let bottomRow = UIStackView(arrangedSubviews: [nextKeyboardButton, pasteLastButton, deleteButton])
         bottomRow.axis = .horizontal
         bottomRow.spacing = 12
         bottomRow.alignment = .center
@@ -173,6 +182,8 @@ final class KeyboardViewController: UIInputViewController {
             stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             recordButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
             pasteLastButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            deleteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            deleteButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             nextKeyboardButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             nextKeyboardButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             heightConstraint,
@@ -186,7 +197,23 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func onRecordTapped() {
         triggerLightHaptic()
-        let url = LoquaraShared.urlSchemeKeyboard
+        guard LoquaraShared.isRecording else {
+            openApp(LoquaraShared.urlSchemeKeyboard)
+            return
+        }
+        LoquaraShared.requestStop()
+        // No reaction means the app is not running any more: open it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, LoquaraShared.isRecording else { return }
+            self.openApp(LoquaraShared.urlSchemeStop)
+        }
+    }
+
+    @objc private func onDelete() {
+        textDocumentProxy.deleteBackward()
+    }
+
+    private func openApp(_ url: URL) {
         if let context = extensionContext {
             context.open(url) { [weak self] opened in
                 if !opened {
@@ -213,8 +240,15 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func onPasteLast() {
         triggerLightHaptic()
-        let last = LoquaraShared.lastText
-        guard !last.isEmpty else { return }
+        var last = LoquaraShared.lastText
+        if last.isEmpty, !LoquaraShared.isAppGroupAvailable {
+            // Without a shared container the clipboard is the only link to the app.
+            last = UIPasteboard.general.string ?? ""
+        }
+        guard !last.isEmpty else {
+            showTransientStatus("Brak transkrypcji", color: warningColor)
+            return
+        }
         insertSmartText(last)
         showTransientStatus("Wklejono ✓", color: successColor)
     }
@@ -234,6 +268,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func refresh() {
         let rec = LoquaraShared.isRecording
+        let transcribing = !rec && LoquaraShared.isTranscribing
         var recConfig = recordButton.configuration ?? UIButton.Configuration.filled()
         recConfig.title = rec ? "■  Zatrzymaj" : "●  Dyktuj"
         recConfig.baseBackgroundColor = rec ? recordingColor : accent
@@ -241,9 +276,10 @@ final class KeyboardViewController: UIInputViewController {
         recConfig.background.strokeColor = rec ? recordingSoft : .clear
         recConfig.background.strokeWidth = rec ? 2 : 0
         recordButton.configuration = recConfig
+        recordButton.isEnabled = !transcribing
         recordButton.accessibilityLabel = rec ? "Zatrzymaj dyktowanie" : "Dyktuj"
         recordButton.accessibilityHint = rec
-            ? "Otwiera aplikację Loquara i zatrzymuje nagrywanie."
+            ? "Kończy nagrywanie i wstawia tekst w miejscu kursora."
             : "Otwiera aplikację Loquara i rozpoczyna nagrywanie offline."
 
         fullAccessHintLabel.isHidden = hasFullAccess
@@ -251,6 +287,9 @@ final class KeyboardViewController: UIInputViewController {
         if rec {
             statusLabel.text = "Słucham w tle…"
             statusDot.backgroundColor = recordingColor
+        } else if transcribing {
+            statusLabel.text = "Dekodowanie…"
+            statusDot.backgroundColor = warningColor
         } else {
             statusLabel.text = "Loquara · TinyASR"
             statusDot.backgroundColor = successColor

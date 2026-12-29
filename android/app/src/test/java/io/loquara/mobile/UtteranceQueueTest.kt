@@ -2,6 +2,7 @@ package io.loquara.mobile
 
 import io.loquara.mobile.core.DictationHelpers
 import io.loquara.mobile.core.HistoryEntry
+import io.loquara.mobile.core.UtterancePacket
 import io.loquara.mobile.core.UtteranceQueue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +76,16 @@ class UtteranceQueueTest {
         assertTrue(queue.peek()?.consumed ?: false)
         assertFalse(queue.markConsumed(77L))
         assertNull(queue.consume())
+    }
+
+    @Test
+    fun oldOrConsumedUtterancesAreNotInsertable() {
+        val packet = UtterancePacket(id = 1L, text = "Tekst", createdAtMs = 1_000L)
+        assertTrue(packet.isInsertable(nowMs = 1_000L))
+        assertTrue(packet.isInsertable(nowMs = 1_000L + UtterancePacket.MAX_INSERT_AGE_MS))
+        assertFalse(packet.isInsertable(nowMs = 1_001L + UtterancePacket.MAX_INSERT_AGE_MS))
+        assertFalse("A clock moved backwards must not insert", packet.isInsertable(nowMs = 0L))
+        assertFalse(packet.copy(consumed = true).isInsertable(nowMs = 1_000L))
     }
 
     @Test

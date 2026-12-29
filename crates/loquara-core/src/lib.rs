@@ -14,9 +14,11 @@ use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs;
 use std::io::{Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::ptr;
 use std::slice;
+use std::time::Duration;
 
 use flate2::read::GzDecoder;
 use serde::Serialize;
@@ -24,6 +26,8 @@ use sha2::{Digest, Sha256};
 
 pub const WEIGHTS_FILE: &str = "model.tzf";
 pub const VAD_FILE: &str = "silero_vad.onnx";
+/// Written after a full SHA-256 check so app launches do not re-hash ~40 MiB.
+const VERIFIED_FILE: &str = "verified";
 pub const HF_MODELS_BASE: &str =
     "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models";
 
@@ -218,12 +222,33 @@ fn is_file_valid(path: &Path, expected_len: u64, expected_sha256: &str) -> bool 
         && file_sha256(path).is_ok_and(|h| h == expected_sha256)
 }
 
+fn verified_stamp(pack: &ModelPack) -> String {
+    format!("{} {}", pack.asr_sha256, pack.vad_sha256)
+}
+
+/// Cheap when the pack was already verified (sizes + stamp); otherwise hashes
+/// both files once and records the stamp.
 pub fn is_pack_installed(key: &str, dest_dir: &Path) -> bool {
     let Some(pack) = find_pack(key) else {
         return false;
     };
-    is_file_valid(&dest_dir.join(WEIGHTS_FILE), pack.asr_raw_bytes, pack.asr_sha256)
-        && is_file_valid(&dest_dir.join(VAD_FILE), pack.vad_raw_bytes, pack.vad_sha256)
+    let asr = dest_dir.join(WEIGHTS_FILE);
+    let vad = dest_dir.join(VAD_FILE);
+    let has_len = |path: &Path, len: u64| fs::metadata(path).is_ok_and(|m| m.len() == len);
+    if !has_len(&asr, pack.asr_raw_bytes) || !has_len(&vad, pack.vad_raw_bytes) {
+        return false;
+    }
+    let stamp_path = dest_dir.join(VERIFIED_FILE);
+    let stamp = verified_stamp(pack);
+    if fs::read_to_string(&stamp_path).is_ok_and(|s| s == stamp) {
+        return true;
+    }
+    let valid = is_file_valid(&asr, pack.asr_raw_bytes, pack.asr_sha256)
+        && is_file_valid(&vad, pack.vad_raw_bytes, pack.vad_sha256);
+    if valid {
+        let _ = fs::write(&stamp_path, stamp);
+    }
+    valid
 }
 
 fn remove_if_exists(path: &Path) -> Result<(), String> {
@@ -245,6 +270,7 @@ pub fn remove_pack(key: &str, dest_dir: &Path) -> Result<(), String> {
         vad.clone(),
         vad.with_extension("gz.part"),
         vad.with_extension("part"),
+        dest_dir.join(VERIFIED_FILE),
     ] {
         remove_if_exists(&path)?;
     }
@@ -262,7 +288,12 @@ fn fetch_gunzip_verify(
     let tmp_raw = dest.with_extension("part");
 
     let result = (|| -> Result<(), String> {
-        let resp = ureq::get(url)
+        // Without a read timeout a dropped mobile connection would hang forever.
+        let resp = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(20))
+            .timeout_read(Duration::from_secs(30))
+            .build()
+            .get(url)
             .call()
             .map_err(|e| format!("network error fetching {url}: {e}"))?;
         let mut reader = resp.into_reader();
@@ -279,7 +310,7 @@ fn fetch_gunzip_verify(
         drop(gz_file);
 
         let gz_in = fs::File::open(&tmp_gz).map_err(|e| format!("open gz: {e}"))?;
-        let mut decoder = GzDecoder::new(gz_in);
+        let mut decoder = GzDecoder::new(gz_in).take(expected_raw_bytes + 1);
         let mut raw_out = fs::File::create(&tmp_raw).map_err(|e| format!("create raw: {e}"))?;
         std::io::copy(&mut decoder, &mut raw_out).map_err(|e| format!("gunzip: {e}"))?;
         drop(raw_out);
@@ -306,6 +337,7 @@ pub fn download_pack(
 ) -> Result<(), String> {
     let pack = find_pack(key).ok_or_else(|| format!("unknown model pack: {key}"))?;
     fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir {}: {e}", dest_dir.display()))?;
+    remove_if_exists(&dest_dir.join(VERIFIED_FILE))?;
     let total = pack.asr_gz_bytes + pack.vad_gz_bytes;
     let mut done = 0_u64;
     on_progress(0, total);
@@ -334,6 +366,7 @@ pub fn download_pack(
         })?;
     }
 
+    let _ = fs::write(dest_dir.join(VERIFIED_FILE), verified_stamp(pack));
     on_progress(total, total);
     Ok(())
 }
@@ -342,12 +375,28 @@ pub fn download_pack(
 // C-ABI Exports (Swift XCFramework & Android JNI)
 // ---------------------------------------------------------------------------
 
+/// A panic must not cross the C ABI: it would abort the whole app.
+fn guard<T>(what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        let reason = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_owned());
+        Err(format!("{what}: internal error: {reason}"))
+    })
+}
+
 unsafe fn write_err(err: *mut c_char, err_len: usize, msg: &str) {
     if err.is_null() || err_len == 0 {
         return;
     }
     let bytes = msg.as_bytes();
-    let copy_len = bytes.len().min(err_len - 1);
+    // Truncate on a character boundary: callers decode this as UTF-8.
+    let mut copy_len = bytes.len().min(err_len - 1);
+    while !msg.is_char_boundary(copy_len) {
+        copy_len -= 1;
+    }
     unsafe {
         ptr::copy_nonoverlapping(bytes.as_ptr(), err as *mut u8, copy_len);
         *err.add(copy_len) = 0;
@@ -394,7 +443,7 @@ pub unsafe extern "C" fn loquara_engine_load(
         unsafe { write_err(err, err_len, "asr_path or vad_path is null/invalid UTF-8") };
         return ptr::null_mut();
     };
-    match LoquaraEngine::load(Path::new(asr), Path::new(vad), threads) {
+    match guard("load", || LoquaraEngine::load(Path::new(asr), Path::new(vad), threads)) {
         Ok(engine) => Box::into_raw(Box::new(engine)),
         Err(msg) => {
             unsafe { write_err(err, err_len, &msg) };
@@ -477,7 +526,8 @@ pub unsafe extern "C" fn loquara_engine_transcribe(
     } else {
         unsafe { slice::from_raw_parts(samples, num_samples) }
     };
-    match unsafe { (*engine).transcribe(slice, beam) } {
+    let engine = unsafe { &*engine };
+    match guard("transcribe", || engine.transcribe(slice, beam)) {
         Ok(text) => string_to_c(text),
         Err(msg) => {
             unsafe { write_err(err, err_len, &msg) };
@@ -508,10 +558,12 @@ pub unsafe extern "C" fn loquara_model_download(
         unsafe { write_err(err, err_len, "model_key or dest_dir is null/invalid UTF-8") };
         return 0;
     };
-    match download_pack(key, Path::new(dir), |done, total| {
-        if let Some(cb) = progress_cb {
-            unsafe { cb(user, done, total) };
-        }
+    match guard("download", || {
+        download_pack(key, Path::new(dir), |done, total| {
+            if let Some(cb) = progress_cb {
+                unsafe { cb(user, done, total) };
+            }
+        })
     }) {
         Ok(()) => 1,
         Err(msg) => {
@@ -687,15 +739,44 @@ mod tests {
         for f in [&asr, &vad, &asr_part, &vad_part] {
             fs::write(f, b"tmp").unwrap();
         }
+        fs::write(dir.join(VERIFIED_FILE), b"stale").unwrap();
+        assert!(!is_pack_installed("tinyasr-pl", &dir));
         assert!(remove_pack("unknown-pack", &dir).is_err());
         remove_pack("tinyasr-pl", &dir).unwrap();
         for f in [&asr, &vad, &asr_part, &vad_part] {
             assert!(!f.exists(), "expected {} to be removed", f.display());
         }
+        assert!(!dir.join(VERIFIED_FILE).exists());
         // Idempotent when already removed
         remove_pack("tinyasr-pl", &dir).unwrap();
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verified_stamp_never_hides_truncated_files() {
+        let dir = make_temp_dir("stamp");
+        let pack = find_pack("tinyasr-pl").unwrap();
+        fs::write(dir.join(VERIFIED_FILE), verified_stamp(pack)).unwrap();
+        assert!(!is_pack_installed(pack.key, &dir));
+        fs::write(dir.join(WEIGHTS_FILE), b"short").unwrap();
+        fs::write(dir.join(VAD_FILE), b"short").unwrap();
+        assert!(!is_pack_installed(pack.key, &dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guard_turns_panics_into_errors() {
+        let err = guard::<()>("transcribe", || panic!("boom")).unwrap_err();
+        assert_eq!(err, "transcribe: internal error: boom");
+        assert_eq!(guard("ok", || Ok(7)), Ok(7));
+    }
+
+    #[test]
+    fn write_err_truncates_on_char_boundary() {
+        let mut buf = [0x7f_u8; 4];
+        unsafe { write_err(buf.as_mut_ptr() as *mut c_char, buf.len(), "aąż") };
+        assert_eq!(CStr::from_bytes_until_nul(&buf).unwrap().to_str().unwrap(), "aą");
     }
 
     #[test]

@@ -61,6 +61,16 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :NSExtension" "$APP/PlugIns/LoquaraKeyboard.appex/Info.plist"
           echo "=== Widget NSExtension ==="
           /usr/libexec/PlistBuddy -c "Print :NSExtension" "$APP/PlugIns/LoquaraWidget.appex/Info.plist"
+          # Sideloadly requests only the entitlements it finds in the binaries.
+          # Without them the keyboard and the app cannot share the App Group.
+          for EXT in LoquaraKeyboard LoquaraWidget; do
+            codesign --force --sign - --entitlements "$EXT/$EXT.entitlements" "$APP/PlugIns/$EXT.appex"
+          done
+          codesign --force --sign - --entitlements Loquara/Loquara.entitlements "$APP"
+          for BUNDLE in "$APP" "$APP"/PlugIns/*.appex; do
+            codesign -d --entitlements - --xml "$BUNDLE" 2>/dev/null | grep "group.io.loquara.mobile" >/dev/null \
+              || { echo "::error::App Group entitlement missing in $BUNDLE"; exit 1; }
+          done
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qr Loquara-unsigned.ipa Payload

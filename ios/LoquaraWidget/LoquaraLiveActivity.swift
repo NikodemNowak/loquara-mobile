@@ -56,7 +56,7 @@ struct LoquaraLiveActivity: Widget {
                 Spacer(minLength: 0)
             }
             .padding(14)
-            .widgetURL(LoquaraShared.urlSchemeStart)
+            .widgetURL(context.state.isRecording ? LoquaraShared.urlSchemeStop : LoquaraShared.urlSchemeOpen)
             .activityBackgroundTint(LoquaraColors.bg)
             .activitySystemActionForegroundColor(LoquaraColors.text)
         } dynamicIsland: { context in
@@ -118,7 +118,7 @@ struct LoquaraLiveActivity: Widget {
                     .fill(context.state.isRecording ? LoquaraColors.recording : LoquaraColors.success)
                     .frame(width: 8, height: 8)
             }
-            .widgetURL(LoquaraShared.urlSchemeStart)
+            .widgetURL(context.state.isRecording ? LoquaraShared.urlSchemeStop : LoquaraShared.urlSchemeOpen)
             .keylineTint(context.state.isRecording ? LoquaraColors.recording : LoquaraColors.success)
         }
     }
