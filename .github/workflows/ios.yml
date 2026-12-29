@@ -1,0 +1,56 @@
+name: Build iOS Unsigned IPA (Sideloadly)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Build loquara-core for iOS (aarch64-apple-ios)
+        run: |
+          cargo test -p loquara-core
+          cargo build --release --target aarch64-apple-ios -p loquara-core
+          rm -rf ios/Frameworks/LoquaraCore.xcframework
+          mkdir -p ios/Frameworks
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/libloquara_core.a \
+            -headers crates/loquara-core/include \
+            -output ios/Frameworks/LoquaraCore.xcframework
+
+      - name: Generate Xcode project & build unsigned app
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild build \
+            -project Loquara.xcodeproj \
+            -scheme Loquara \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA for Sideloadly
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Loquara.app Payload/
+          zip -qr Loquara-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Loquara-iOS-Unsigned-IPA
+          path: ios/Loquara-unsigned.ipa

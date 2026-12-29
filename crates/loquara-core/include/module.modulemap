@@ -1,0 +1,4 @@
+module LoquaraCore {
+    header "loquara_core.h"
+    export *
+}

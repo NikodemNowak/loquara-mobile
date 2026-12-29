@@ -1,0 +1,11 @@
+/target/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+ios/build/
+ios/Payload/
+ios/Frameworks/
+ios/*.ipa
+ios/*.xcodeproj
+.DS_Store

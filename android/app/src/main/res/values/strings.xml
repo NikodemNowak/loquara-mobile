@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Loquara</string>
+    <string name="tile_label">Loquara Dyktowanie</string>
+    <string name="ime_name">Loquara Voice</string>
+    <string name="ime_subtype_pl">Polski (Głos)</string>
+    <string name="notif_listening_title">Loquara słucha…</string>
+    <string name="notif_listening_body">Naciśnij Stop, aby transkrybować offline.</string>
+    <string name="action_stop">Stop</string>
+</resources>

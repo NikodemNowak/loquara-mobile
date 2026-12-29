@@ -1,0 +1,392 @@
+package io.loquara.mobile.core
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
+
+data class HistoryEntry(
+    val id: Long,
+    val timestampMs: Long,
+    val durationMs: Long,
+    val decodeMs: Long,
+    val text: String,
+)
+
+/**
+ * Idempotent utterance packet — prevents the Superwhisper duplicate-paste bug
+ * by guaranteeing every completed transcript is committed into an input field
+ * at most once.
+ */
+data class UtterancePacket(
+    val id: Long,
+    val text: String,
+    val consumed: Boolean = false,
+)
+
+/**
+ * Pure-Kotlin, thread-safe queue enforcing at-most-once consumption per utterance ID.
+ */
+class UtteranceQueue {
+    @Volatile
+    private var current: UtterancePacket? = null
+
+    @Synchronized
+    fun enqueue(id: Long, text: String): UtterancePacket? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val packet = UtterancePacket(id = id, text = clean, consumed = false)
+        current = packet
+        return packet
+    }
+
+    @Synchronized
+    fun consume(): String? {
+        val pending = current ?: return null
+        if (pending.consumed) return null
+        current = pending.copy(consumed = true)
+        return pending.text
+    }
+
+    @Synchronized
+    fun peek(): UtterancePacket? = current
+
+    @Synchronized
+    fun clear() {
+        current = null
+    }
+}
+
+/**
+ * Pure-Kotlin helpers used by both UI and unit tests.
+ */
+object DictationHelpers {
+    val SUPPORTED_LANGUAGES = listOf("pl", "cs", "sk")
+
+    fun normalizeVocabTerm(raw: String): String =
+        raw.trim().replace(Regex("\\s+"), " ")
+
+    fun mergeVocabTerms(existing: List<String>, rawTerm: String): List<String> {
+        val normalized = normalizeVocabTerm(rawTerm)
+        if (normalized.isEmpty()) return existing
+        if (existing.any { it.equals(normalized, ignoreCase = true) }) return existing
+        return existing + normalized
+    }
+
+    fun filterHistory(items: List<HistoryEntry>, query: String): List<HistoryEntry> {
+        val q = query.trim()
+        if (q.isEmpty()) return items
+        return items.filter { it.text.contains(q, ignoreCase = true) }
+    }
+
+    fun formatDurationSeconds(durationMs: Long): String {
+        val seconds = durationMs.coerceAtLeast(0L) / 1000.0
+        return String.format(Locale.US, "%.1f s", seconds)
+    }
+
+    fun formatRealtimeMultiplier(durationMs: Long, decodeMs: Long): String? {
+        if (durationMs <= 0L || decodeMs <= 0L) return null
+        val ratio = (durationMs.toDouble() / decodeMs.toDouble()).roundToInt().coerceAtLeast(1)
+        return "${ratio}× RT"
+    }
+}
+
+data class DictationUiState(
+    val isRecording: Boolean = false,
+    val isTranscribing: Boolean = false,
+    val modelInstalled: Boolean = false,
+    val isDownloadingModel: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadStatus: String? = null,
+    val language: String = "pl",
+    val level: Float = 0f,
+    val lastText: String = "",
+    val lastDecodeMs: Long = 0L,
+    val lastDurationMs: Long = 0L,
+    val error: String? = null,
+    val pendingUtterance: UtterancePacket? = null,
+    val history: List<HistoryEntry> = emptyList(),
+    val vocabulary: List<String> = emptyList(),
+)
+
+object DictationStore {
+    private val nextId = AtomicLong(System.currentTimeMillis())
+    private val fileLock = Any()
+    private val utteranceQueue = UtteranceQueue()
+    private val _state = MutableStateFlow(DictationUiState())
+    val state: StateFlow<DictationUiState> = _state.asStateFlow()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    var engine: LoquaraCore? = null
+        private set
+
+    fun init(context: Context) {
+        if (appContext != null) return
+        synchronized(this) {
+            if (appContext != null) return
+            val ctx = context.applicationContext
+            appContext = ctx
+            val modelDir = modelDir(ctx)
+            val installed = runCatching {
+                LoquaraCore.isInstalled(LoquaraCore.MODEL_KEY, modelDir.absolutePath)
+            }.getOrDefault(false)
+            val lang = loadLanguage(ctx)
+            val history = loadHistory(ctx)
+            val vocab = loadVocab(ctx)
+            _state.update {
+                it.copy(
+                    modelInstalled = installed,
+                    language = lang,
+                    history = history,
+                    vocabulary = vocab,
+                )
+            }
+            if (installed) ensureEngineLoaded(ctx)
+        }
+    }
+
+    fun modelDir(context: Context): File = File(context.filesDir, "models/${LoquaraCore.MODEL_KEY}")
+
+    @Synchronized
+    fun ensureEngineLoaded(context: Context): LoquaraCore? {
+        engine?.let { return it }
+        val dir = modelDir(context)
+        val asr = File(dir, LoquaraCore.WEIGHTS_FILE)
+        val vad = File(dir, LoquaraCore.VAD_FILE)
+        if (!asr.isFile || !vad.isFile) return null
+        return runCatching {
+            LoquaraCore.load(asr.absolutePath, vad.absolutePath, threads = 0).also { loaded ->
+                loaded.setLanguage(_state.value.language)
+                loaded.setContext(_state.value.vocabulary)
+                engine = loaded
+            }
+        }.onFailure { err ->
+            _state.update { it.copy(error = err.message ?: "Nie udało się załadować modelu") }
+        }.getOrNull()
+    }
+
+    fun downloadModel(context: Context, force: Boolean = false) {
+        if (_state.value.isDownloadingModel) return
+        val ctx = context.applicationContext
+        _state.update {
+            it.copy(
+                isDownloadingModel = true,
+                downloadProgress = 0f,
+                downloadStatus = if (force) "Weryfikacja modelu…" else "Pobieranie TinyASR (~32 MiB)…",
+                error = null,
+            )
+        }
+        Thread {
+            val dir = modelDir(ctx)
+            runCatching {
+                LoquaraCore.download(LoquaraCore.MODEL_KEY, dir.absolutePath)
+                _state.update { it.copy(downloadProgress = 0.85f, downloadStatus = "Ładowanie silnika…") }
+                if (force) {
+                    synchronized(this) {
+                        engine?.close()
+                        engine = null
+                    }
+                }
+                ensureEngineLoaded(ctx)
+                    ?: error("Pliki modelu nie są gotowe po pobraniu")
+            }.onSuccess {
+                _state.update {
+                    it.copy(
+                        isDownloadingModel = false,
+                        downloadProgress = 1f,
+                        downloadStatus = null,
+                        modelInstalled = true,
+                        error = null,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isDownloadingModel = false,
+                        downloadProgress = 0f,
+                        downloadStatus = null,
+                        error = err.message ?: "Błąd pobierania modelu",
+                    )
+                }
+            }
+        }.start()
+    }
+
+    fun setLanguage(context: Context, code: String) {
+        val normalized = code.lowercase(Locale.ROOT)
+        if (normalized !in DictationHelpers.SUPPORTED_LANGUAGES) return
+        saveLanguage(context, normalized)
+        engine?.setLanguage(normalized)
+        _state.update { it.copy(language = normalized) }
+    }
+
+    fun setRecording(recording: Boolean) {
+        _state.update {
+            it.copy(
+                isRecording = recording,
+                level = if (recording) it.level else 0f,
+                error = null,
+            )
+        }
+    }
+
+    fun setTranscribing(transcribing: Boolean) {
+        _state.update { it.copy(isTranscribing = transcribing, level = 0f) }
+    }
+
+    fun setLevel(rms: Float) {
+        _state.update { it.copy(level = rms.coerceIn(0f, 1f)) }
+    }
+
+    fun setError(message: String) {
+        _state.update { it.copy(isRecording = false, isTranscribing = false, level = 0f, error = message) }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    fun recordResult(context: Context, text: String, durationMs: Long, decodeMs: Long) {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            _state.update { it.copy(isTranscribing = false, isRecording = false, level = 0f) }
+            return
+        }
+        val id = nextId.incrementAndGet()
+        val entry = HistoryEntry(id, System.currentTimeMillis(), durationMs, decodeMs, clean)
+        copyToClipboard(context, clean)
+        val packet = utteranceQueue.enqueue(id, clean)
+        val updatedHistory = (listOf(entry) + _state.value.history).take(200)
+        saveHistory(context, updatedHistory)
+        _state.update {
+            it.copy(
+                isRecording = false,
+                isTranscribing = false,
+                level = 0f,
+                lastText = clean,
+                lastDurationMs = durationMs,
+                lastDecodeMs = decodeMs,
+                pendingUtterance = packet,
+                history = updatedHistory,
+                error = null,
+            )
+        }
+    }
+
+    /** Returns text exactly once per utterance ID, preventing duplicate pastes. */
+    fun consumePendingUtterance(): String? {
+        val text = utteranceQueue.consume() ?: return null
+        val snapshot = utteranceQueue.peek()
+        _state.update { it.copy(pendingUtterance = snapshot) }
+        return text
+    }
+
+    fun deleteHistoryItem(context: Context, id: Long) {
+        val updated = _state.value.history.filterNot { it.id == id }
+        saveHistory(context, updated)
+        _state.update { it.copy(history = updated) }
+    }
+
+    fun clearHistory(context: Context) {
+        saveHistory(context, emptyList())
+        _state.update { it.copy(history = emptyList()) }
+    }
+
+    fun copyToClipboard(context: Context, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Loquara", text))
+    }
+
+    fun addVocabTerm(context: Context, rawTerm: String) {
+        val next = DictationHelpers.mergeVocabTerms(_state.value.vocabulary, rawTerm)
+        if (next === _state.value.vocabulary) return
+        saveVocab(context, next)
+        engine?.setContext(next)
+        _state.update { it.copy(vocabulary = next) }
+    }
+
+    fun removeVocabTerm(context: Context, term: String) {
+        val next = _state.value.vocabulary.filterNot { it == term }
+        saveVocab(context, next)
+        engine?.setContext(next)
+        _state.update { it.copy(vocabulary = next) }
+    }
+
+    private fun saveHistory(context: Context, items: List<HistoryEntry>) {
+        synchronized(fileLock) {
+            val arr = JSONArray()
+            items.forEach {
+                arr.put(
+                    JSONObject()
+                        .put("id", it.id)
+                        .put("timestampMs", it.timestampMs)
+                        .put("durationMs", it.durationMs)
+                        .put("decodeMs", it.decodeMs)
+                        .put("text", it.text)
+                )
+            }
+            File(context.filesDir, "history.json").writeText(arr.toString())
+        }
+    }
+
+    private fun loadHistory(context: Context): List<HistoryEntry> = synchronized(fileLock) {
+        runCatching {
+            val f = File(context.filesDir, "history.json")
+            if (!f.isFile) return emptyList()
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                HistoryEntry(
+                    id = o.getLong("id"),
+                    timestampMs = o.getLong("timestampMs"),
+                    durationMs = o.getLong("durationMs"),
+                    decodeMs = o.optLong("decodeMs", 0L),
+                    text = o.getString("text"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveVocab(context: Context, terms: List<String>) {
+        synchronized(fileLock) {
+            File(context.filesDir, "vocabulary.json").writeText(JSONArray(terms).toString())
+        }
+    }
+
+    private fun loadVocab(context: Context): List<String> = synchronized(fileLock) {
+        runCatching {
+            val f = File(context.filesDir, "vocabulary.json")
+            if (!f.isFile) return emptyList()
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).map { arr.getString(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveLanguage(context: Context, code: String) {
+        synchronized(fileLock) {
+            val obj = JSONObject().put("language", code)
+            File(context.filesDir, "settings.json").writeText(obj.toString())
+        }
+    }
+
+    private fun loadLanguage(context: Context): String = synchronized(fileLock) {
+        runCatching {
+            val f = File(context.filesDir, "settings.json")
+            if (!f.isFile) return "pl"
+            val lang = JSONObject(f.readText()).optString("language", "pl")
+            if (lang in DictationHelpers.SUPPORTED_LANGUAGES) lang else "pl"
+        }.getOrDefault("pl")
+    }
+}

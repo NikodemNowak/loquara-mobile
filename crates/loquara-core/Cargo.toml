@@ -1,0 +1,18 @@
+[package]
+name = "loquara-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Shared cross-platform offline speech-to-text core for Loquara Mobile (powered by Telegram TinyASR)."
+
+[lib]
+name = "loquara_core"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", version = "0.1.0" }
+ureq = { version = "2", features = ["tls"] }
