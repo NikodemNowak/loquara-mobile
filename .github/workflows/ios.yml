@@ -3,6 +3,12 @@ name: Build iOS Unsigned IPA (Sideloadly)
 on:
   push:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "ios/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/ios.yml"
   workflow_dispatch:
 
 jobs:
