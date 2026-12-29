@@ -38,6 +38,13 @@
         </dict>
     </array>
     <key>UILaunchScreen</key>
-    <dict/>
+    <dict>
+        <key>UIColorName</key>
+        <string>LaunchBg</string>
+        <key>UIImageName</key>
+        <string>LoquaraMark</string>
+        <key>UIImageRespectsSafeAreaInsets</key>
+        <true/>
+    </dict>
 </dict>
 </plist>

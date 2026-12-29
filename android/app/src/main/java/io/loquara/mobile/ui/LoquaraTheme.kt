@@ -32,10 +32,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +52,7 @@ object LoquaraColors {
     val Chrome = Color(0xFF0F0F0F)
     val Surface = Color(0xFF1D1D1D)
     val SurfaceBorder = Color(0x17FFFFFF)
+    val SurfaceHighlight = Color(0x0DFFFFFF)
     val SurfaceRaised = Color(0xFF242424)
     val SurfaceActive = Color(0xFF323232)
     val TextPrimary = Color(0xFFF4F4F4)
@@ -57,6 +60,8 @@ object LoquaraColors {
     val TextFaint = Color(0xFF8F8F8F)
     val Accent = Color(0xFFECECEC)
     val OnAccent = Color(0xFF141414)
+    val MarkPrimary = Color(0xFFEEEEF0)
+    val MarkSecondary = Color(0xFFC6C0DB)
     val Recording = Color(0xFFE6979B)
     val RecordingSoft = Color(0xFF382529)
     val Danger = Color(0xFFF29EA6)
@@ -169,7 +174,16 @@ fun LoquaraCard(
         border = BorderStroke(1.dp, borderColor),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .drawBehind {
+                    drawLine(
+                        color = LoquaraColors.SurfaceHighlight,
+                        start = Offset(0f, 0.5.dp.toPx()),
+                        end = Offset(size.width, 0.5.dp.toPx()),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             content = content,
         )
@@ -212,31 +226,62 @@ fun LoquaraPillBadge(
 }
 
 /**
- * Minimal rounded-bar waveform brand icon matching desktop Loquara.
+ * Official desktop Loquara two-fold interlocking ribbon mark (app-icon.svg, 32x32 viewBox).
  */
 @Composable
 fun LoquaraMark(
     modifier: Modifier = Modifier,
     size: Dp = 24.dp,
-    color: Color = LoquaraColors.Accent,
+    color: Color = LoquaraColors.MarkPrimary,
+    secondaryColor: Color = LoquaraColors.MarkSecondary,
 ) {
-    val barHeights = floatArrayOf(0.36f, 0.72f, 1.0f, 0.64f, 0.36f)
     Canvas(modifier = modifier.size(size)) {
-        val barCount = barHeights.size
-        val slot = this.size.width / barCount
-        val barWidth = slot * 0.56f
-        val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
-        for (i in 0 until barCount) {
-            val h = this.size.height * barHeights[i]
-            val x = i * slot + (slot - barWidth) / 2f
-            val y = (this.size.height - h) / 2f
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(x, y),
-                size = Size(barWidth, h),
-                cornerRadius = corner,
+        val s = minOf(this.size.width, this.size.height) / 32f
+        val ox = (this.size.width - 32f * s) / 2f
+        val oy = (this.size.height - 32f * s) / 2f
+
+        val fold1 = Path().apply {
+            moveTo(ox + 5f * s, oy + 17.5f * s)
+            cubicTo(
+                ox + 5f * s, oy + 9.8f * s,
+                ox + 9.5f * s, oy + 5f * s,
+                ox + 17f * s, oy + 5f * s,
             )
+            lineTo(ox + 27f * s, oy + 5f * s)
+            lineTo(ox + 27f * s, oy + 11f * s)
+            lineTo(ox + 17f * s, oy + 11f * s)
+            cubicTo(
+                ox + 13.4f * s, oy + 11f * s,
+                ox + 11f * s, oy + 13.3f * s,
+                ox + 11f * s, oy + 17.5f * s,
+            )
+            lineTo(ox + 11f * s, oy + 21f * s)
+            lineTo(ox + 5f * s, oy + 21f * s)
+            close()
         }
+
+        val fold2 = Path().apply {
+            moveTo(ox + 27f * s, oy + 14.5f * s)
+            cubicTo(
+                ox + 27f * s, oy + 22.2f * s,
+                ox + 22.5f * s, oy + 27f * s,
+                ox + 15f * s, oy + 27f * s,
+            )
+            lineTo(ox + 5f * s, oy + 27f * s)
+            lineTo(ox + 5f * s, oy + 21f * s)
+            lineTo(ox + 15f * s, oy + 21f * s)
+            cubicTo(
+                ox + 18.6f * s, oy + 21f * s,
+                ox + 21f * s, oy + 18.7f * s,
+                ox + 21f * s, oy + 14.5f * s,
+            )
+            lineTo(ox + 21f * s, oy + 11f * s)
+            lineTo(ox + 27f * s, oy + 11f * s)
+            close()
+        }
+
+        drawPath(path = fold1, color = color)
+        drawPath(path = fold2, color = secondaryColor)
     }
 }
 

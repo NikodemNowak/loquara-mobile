@@ -38,6 +38,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile
         INFOPLIST_FILE: Loquara/Info.plist
         CODE_SIGN_ENTITLEMENTS: Loquara/Loquara.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
 
   LoquaraKeyboard:

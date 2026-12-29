@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -89,6 +90,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -121,7 +123,54 @@ class MainActivity : ComponentActivity() {
         DictationStore.init(this)
         setContent {
             LoquaraTheme {
-                LoquaraMobileScreen()
+                LoquaraAppRoot()
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoquaraAppRoot() {
+    var showSplash by remember { mutableStateOf(true) }
+    val markScale = remember { Animatable(0.92f) }
+    val markAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        markAlpha.animateTo(1f, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        markScale.animateTo(1f, animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing))
+        delay(90)
+        showSplash = false
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(LoquaraColors.Bg)) {
+        LoquaraMobileScreen()
+
+        AnimatedVisibility(
+            visible = showSplash,
+            enter = fadeIn(tween(0)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LoquaraColors.Bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .scale(markScale.value)
+                        .alpha(markAlpha.value),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    LoquaraMark(size = 56.dp)
+                    Text(
+                        text = "Loquara",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LoquaraColors.TextPrimary,
+                    )
+                }
             }
         }
     }
@@ -275,7 +324,7 @@ private fun LoquaraHeader(state: DictationUiState) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    LoquaraMark(size = 22.dp, color = LoquaraColors.Accent)
+                    LoquaraMark(size = 24.dp)
                     Text(
                         text = "Loquara",
                         style = MaterialTheme.typography.headlineSmall,
@@ -1240,7 +1289,7 @@ private fun SettingsTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        LoquaraMark(size = 18.dp, color = LoquaraColors.TextMuted)
+                        LoquaraMark(size = 18.dp, color = LoquaraColors.TextMuted, secondaryColor = LoquaraColors.TextFaint)
                         Text("Loquara Mobile", style = MaterialTheme.typography.titleSmall)
                     }
                     Row(

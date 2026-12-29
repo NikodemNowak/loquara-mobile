@@ -1,5 +1,23 @@
+import AppIntents
 import SwiftUI
 import UIKit
+
+// MARK: - Live Keyboard Detection
+
+private enum LoquaraKeyboardStatus {
+    static func isEnabled() -> Bool {
+        let bundleId = (Bundle.main.bundleIdentifier ?? "io.loquara.mobile").lowercased()
+        let modes = UITextInputMode.activeInputModes
+        return modes.contains { mode in
+            let desc = String(describing: mode).lowercased()
+            let lang = (mode.primaryLanguage ?? "").lowercased()
+            return desc.contains(bundleId)
+                || desc.contains("io.loquara")
+                || desc.contains("loquarakeyboard")
+                || lang.contains("loquara")
+        }
+    }
+}
 
 struct ContentView: View {
     @EnvironmentObject var controller: RecordingController
@@ -34,21 +52,30 @@ struct ContentView: View {
     }
 
     var body: some View {
-        TabView {
-            HomeTabView()
-                .tabItem { Label("Dyktowanie", systemImage: "mic.fill") }
+        ZStack {
+            TabView {
+                HomeTabView()
+                    .tabItem { Label("Dyktowanie", systemImage: "mic.fill") }
 
-            HistoryTabView()
-                .tabItem { Label("Historia", systemImage: "clock.fill") }
+                HistoryTabView()
+                    .tabItem { Label("Historia", systemImage: "clock.fill") }
 
-            VocabularyTabView()
-                .tabItem { Label("Słownik", systemImage: "text.book.closed.fill") }
+                VocabularyTabView()
+                    .tabItem { Label("Słownik", systemImage: "text.book.closed.fill") }
 
-            SettingsTabView()
-                .tabItem { Label("Ustawienia", systemImage: "slider.horizontal.3") }
+                SettingsTabView()
+                    .tabItem { Label("Ustawienia", systemImage: "slider.horizontal.3") }
+            }
+            .tint(LoquaraColors.accent)
+            .background(LoquaraColors.bg.ignoresSafeArea())
+
+            if controller.showQuickOverlay {
+                QuickDictationOverlay()
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(5)
+            }
         }
-        .tint(LoquaraColors.accent)
-        .background(LoquaraColors.bg.ignoresSafeArea())
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: controller.showQuickOverlay)
     }
 }
 
@@ -56,8 +83,11 @@ struct ContentView: View {
 
 private struct HomeTabView: View {
     @EnvironmentObject var controller: RecordingController
+    @Environment(\.scenePhase) private var scenePhase
     @State private var copiedFeedback = false
     @State private var pulseRing = false
+    @State private var showSetupSheet = false
+    @State private var keyboardActive = LoquaraKeyboardStatus.isEnabled()
 
     private var statusInfo: (text: String, color: Color, pulsing: Bool) {
         if controller.isRecording {
@@ -96,7 +126,7 @@ private struct HomeTabView: View {
                             latestTranscriptCard
                         }
 
-                        quickGuidesSection
+                        setupBannerCard
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
@@ -104,16 +134,37 @@ private struct HomeTabView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showSetupSheet) {
+                SetupSheetView()
+            }
+            .onAppear {
+                keyboardActive = LoquaraKeyboardStatus.isEnabled()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    keyboardActive = LoquaraKeyboardStatus.isEnabled()
+                }
+            }
         }
     }
 
     private var headerBar: some View {
-        HStack {
-            HStack(spacing: 10) {
-                LoquaraMark(color: controller.isRecording ? LoquaraColors.recording : LoquaraColors.accent, size: 22)
-                Text("Loquara")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(LoquaraColors.text)
+        HStack(alignment: .center) {
+            HStack(spacing: 11) {
+                LoquaraMark(
+                    color: controller.isRecording ? LoquaraColors.recording : LoquaraColors.markPrimary,
+                    secondaryColor: controller.isRecording ? LoquaraColors.recording.opacity(0.65) : LoquaraColors.lavender,
+                    size: 26
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Loquara")
+                        .font(.system(size: 28, weight: .medium))
+                        .tracking(-0.7)
+                        .foregroundStyle(LoquaraColors.text)
+                    Text("Dyktowanie offline · \(controller.language.uppercased())")
+                        .font(.system(size: 13))
+                        .foregroundStyle(LoquaraColors.muted)
+                }
             }
             Spacer()
             LoquaraStatusPill(
@@ -133,10 +184,10 @@ private struct HomeTabView: View {
                     .foregroundStyle(LoquaraColors.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Model TinyASR (PL / CS / SK)")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(LoquaraColors.text)
                     Text("~32 MiB · 100% offline na CPU iPhone'a")
-                        .font(.caption)
+                        .font(.system(size: 13))
                         .foregroundStyle(LoquaraColors.muted)
                 }
                 Spacer()
@@ -147,7 +198,7 @@ private struct HomeTabView: View {
                     ProgressView()
                         .tint(LoquaraColors.accent)
                     Text("Pobieranie i weryfikacja modelu…")
-                        .font(.caption)
+                        .font(.system(size: 13))
                         .foregroundStyle(LoquaraColors.muted)
                 }
                 .padding(.vertical, 4)
@@ -156,7 +207,7 @@ private struct HomeTabView: View {
                     controller.downloadModel()
                 } label: {
                     Text("Pobierz model (~32 MiB)")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(LoquaraColors.accentText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -172,7 +223,7 @@ private struct HomeTabView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(LoquaraColors.danger)
             Text(message)
-                .font(.caption)
+                .font(.system(size: 13))
                 .foregroundStyle(LoquaraColors.danger)
                 .multilineTextAlignment(.leading)
             Spacer()
@@ -186,7 +237,7 @@ private struct HomeTabView: View {
     }
 
     private var heroRecorderSection: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
             ZStack {
                 if controller.isRecording {
                     Circle()
@@ -224,7 +275,7 @@ private struct HomeTabView: View {
                                 .font(.system(size: 38, weight: .semibold))
                         }
                         Text(buttonTitle)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.system(size: 14, weight: .semibold))
                     }
                     .frame(width: 154, height: 154)
                     .background(
@@ -254,11 +305,25 @@ private struct HomeTabView: View {
             .padding(.horizontal, 16)
             .accessibilityLabel("Poziom głośności mikrofonu")
 
-            Text(controller.isRecording ? "Dotknij, aby zatrzymać i transkrybować" : "Język: \(controller.language.uppercased()) · Offline CPU")
-                .font(.caption)
-                .foregroundStyle(LoquaraColors.faint)
+            if controller.isRecording {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(LoquaraColors.recording)
+                        .frame(width: 6, height: 6)
+                    Text(RecordingController.formatElapsed(controller.recordingElapsed))
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(LoquaraColors.text)
+                    Text("· Dotknij, aby zatrzymać")
+                        .font(.system(size: 13))
+                        .foregroundStyle(LoquaraColors.faint)
+                }
+            } else {
+                Text("Dotknij, aby rozpocząć · 100% lokalnie na CPU")
+                    .font(.system(size: 13))
+                    .foregroundStyle(LoquaraColors.faint)
+            }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
     }
 
     private var buttonTitle: String {
@@ -275,7 +340,7 @@ private struct HomeTabView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Ostatnia transkrypcja")
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(LoquaraColors.muted)
                 Spacer()
                 if copiedFeedback {
@@ -297,7 +362,7 @@ private struct HomeTabView: View {
             }
 
             Text(controller.lastText)
-                .font(.body)
+                .font(.system(size: 14))
                 .foregroundStyle(LoquaraColors.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -308,7 +373,7 @@ private struct HomeTabView: View {
                     speedChip("\(controller.lastDecodeMs) ms")
                     if let mult = controller.lastRealtimeMultiplier {
                         Text("\(mult)× RT")
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
                             .foregroundStyle(LoquaraColors.success)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -346,41 +411,464 @@ private struct HomeTabView: View {
             .background(LoquaraColors.surfaceRaised, in: Capsule())
     }
 
-    private var quickGuidesSection: some View {
-        VStack(spacing: 10) {
-            quickGuideCard(
-                icon: "button.vertical.right.press.fill",
-                title: "Przycisk Czynności (Action Button)",
-                subtitle: "Przypisz „Loquara: Dyktowanie”, aby dyktować bez otwierania aplikacji."
-            )
-            quickGuideCard(
-                icon: "keyboard.fill",
-                title: "Klawiatura Loquara Voice",
-                subtitle: "Włącz ją w Ustawieniach → Klawiatura, by wklejać tekst jednym dotknięciem."
-            )
+    private var setupBannerCard: some View {
+        Button {
+            showSetupSheet = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "slider.horizontal.below.rectangle")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(LoquaraColors.accent)
+                    .frame(width: 34, height: 34)
+                    .background(LoquaraColors.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Text("Konfiguracja")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(LoquaraColors.text)
+                        keyboardBadge(active: keyboardActive)
+                    }
+                    Text("Klawiatura Voice, pełny dostęp, Action Button i Skróty")
+                        .font(.system(size: 12))
+                        .foregroundStyle(LoquaraColors.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(LoquaraColors.faint)
+            }
+            .loquaraCard(padding: 14, cornerRadius: 15)
         }
+        .buttonStyle(.plain)
+    }
+}
+
+private func keyboardBadge(active: Bool) -> some View {
+    Text(active ? "Aktywna ✓" : "Wymaga włączenia")
+        .font(.system(size: 10, weight: .semibold))
+        .foregroundStyle(active ? LoquaraColors.success : LoquaraColors.warning)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(active ? LoquaraColors.successSoft : LoquaraColors.warning.opacity(0.14))
+        )
+}
+
+// MARK: - Smart "Opened from Keyboard" Quick-Dictation Overlay
+
+private struct QuickDictationOverlay: View {
+    @EnvironmentObject var controller: RecordingController
+    @State private var copied = false
+
+    private var hasCompletedResult: Bool {
+        !controller.isRecording && !controller.isTranscribing && controller.quickOverlayResult != nil
     }
 
-    private func quickGuideCard(icon: String, title: String, subtitle: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(.subheadline)
-                .foregroundStyle(LoquaraColors.accent)
-                .frame(width: 28, height: 28)
-                .background(LoquaraColors.surfaceRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private var completedText: String {
+        controller.quickOverlayResult ?? ""
+    }
 
-            VStack(alignment: .leading, spacing: 3) {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.68)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    if !controller.isRecording && !controller.isTranscribing {
+                        controller.dismissQuickOverlay()
+                    }
+                }
+
+            VStack(spacing: 18) {
+                // Header pill (matches desktop RecorderOverlay.css)
+                HStack(spacing: 10) {
+                    LoquaraMark(
+                        color: controller.isRecording ? LoquaraColors.recording : LoquaraColors.markPrimary,
+                        secondaryColor: controller.isRecording ? LoquaraColors.recording.opacity(0.65) : LoquaraColors.lavender,
+                        size: 20
+                    )
+
+                    Text("Loquara")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(LoquaraColors.text)
+
+                    Spacer()
+
+                    if controller.isRecording {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(LoquaraColors.recording)
+                                .frame(width: 7, height: 7)
+                            Text(RecordingController.formatElapsed(controller.recordingElapsed))
+                                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(LoquaraColors.recording)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(LoquaraColors.recordingSoft, in: Capsule())
+                    } else if controller.isTranscribing {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .tint(LoquaraColors.warning)
+                                .scaleEffect(0.75)
+                            Text("TinyASR…")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(LoquaraColors.warning)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(LoquaraColors.warning.opacity(0.14), in: Capsule())
+                    } else if hasCompletedResult && !completedText.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("\(controller.lastDecodeMs) ms")
+                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        }
+                        .foregroundStyle(LoquaraColors.success)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(LoquaraColors.successSoft, in: Capsule())
+                    }
+                }
+
+                // Body
+                if controller.isRecording || controller.isTranscribing {
+                    LoquaraWaveform(
+                        level: controller.level,
+                        isRecording: controller.isRecording,
+                        isTranscribing: controller.isTranscribing,
+                        barCount: 23
+                    )
+                    .padding(.vertical, 4)
+
+                    Text(
+                        controller.isRecording
+                            ? "Nagrywam lokalnie — wróć do aplikacji (przesuń pasek na dole) lub naciśnij Stop tutaj"
+                            : "Dekodowanie lokalne TinyASR…"
+                    )
+                    .font(.system(size: 13))
+                    .foregroundStyle(LoquaraColors.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    if controller.isRecording {
+                        HStack(spacing: 12) {
+                            Button {
+                                controller.cancelRecording()
+                            } label: {
+                                Text("Anuluj")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(LoquaraColors.muted)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(LoquaraColors.surfaceRaised, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(LoquaraColors.pillBorder, lineWidth: 1)
+                                    )
+                            }
+
+                            Button {
+                                controller.stopAndTranscribe()
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "stop.fill")
+                                        .font(.system(size: 12, weight: .bold))
+                                    Text("Stop")
+                                        .font(.system(size: 14, weight: .semibold))
+                                }
+                                .foregroundStyle(LoquaraColors.accentText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(LoquaraColors.recording, in: Capsule())
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                } else if hasCompletedResult && !completedText.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Gotowe ✓ · \(controller.lastDecodeMs) ms · tekst skopiowany do schowka")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(LoquaraColors.success)
+
+                        Text(completedText)
+                            .font(.system(size: 14))
+                            .foregroundStyle(LoquaraColors.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(LoquaraColors.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(LoquaraColors.surfaceBorder, lineWidth: 1)
+                            )
+
+                        Text("Wróć do aplikacji — klawiatura wklei automatycznie")
+                            .font(.system(size: 12))
+                            .foregroundStyle(LoquaraColors.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            controller.copyToClipboard(completedText)
+                            copied = true
+                            Task {
+                                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                                await MainActor.run { copied = false }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 12))
+                                Text(copied ? "Skopiowano" : "Kopiuj")
+                                    .font(.system(size: 14, weight: .medium))
+                            }
+                            .foregroundStyle(LoquaraColors.text)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(LoquaraColors.surfaceRaised, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(LoquaraColors.pillBorder, lineWidth: 1)
+                            )
+                        }
+
+                        Button {
+                            controller.dismissQuickOverlay()
+                        } label: {
+                            Text("Zamknij")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(LoquaraColors.accentText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(LoquaraColors.accent, in: Capsule())
+                        }
+                    }
+                } else {
+                    Text(controller.error ?? "Nie wykryto mowy. Spróbuj ponownie.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(LoquaraColors.muted)
+                        .multilineTextAlignment(.center)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            controller.startRecording()
+                        } label: {
+                            Text("Nagraj ponownie")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(LoquaraColors.text)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(LoquaraColors.surfaceRaised, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(LoquaraColors.pillBorder, lineWidth: 1)
+                                )
+                        }
+
+                        Button {
+                            controller.dismissQuickOverlay()
+                        } label: {
+                            Text("Zamknij")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(LoquaraColors.accentText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(LoquaraColors.accent, in: Capsule())
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(LoquaraColors.pillBg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.14), .clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 1
+                    )
+                    .padding(0.5)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(LoquaraColors.pillBorder, lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.55), radius: 28, x: 0, y: 14)
+            .padding(.horizontal, 20)
+        }
+    }
+}
+
+// MARK: - Konfiguracja (Setup Sheet)
+
+private struct SetupSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var keyboardActive = LoquaraKeyboardStatus.isEnabled()
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                LoquaraColors.bg.ignoresSafeArea()
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        // Header intro
+                        HStack(spacing: 12) {
+                            LoquaraMark(size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Konfiguracja")
+                                    .font(.system(size: 28, weight: .medium))
+                                    .tracking(-0.7)
+                                    .foregroundStyle(LoquaraColors.text)
+                                Text("Klawiatura Voice, pełny dostęp i szybki start")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(LoquaraColors.muted)
+                            }
+                        }
+                        .padding(.bottom, 2)
+
+                        // Keyboard live status card
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Text("KLAWIATURA LOQUARA")
+                                    .font(.caption2.weight(.semibold))
+                                    .tracking(0.6)
+                                    .foregroundStyle(LoquaraColors.faint)
+                                Spacer()
+                                keyboardBadge(active: keyboardActive)
+                            }
+
+                            setupStepRow(
+                                number: "1",
+                                title: "Dodaj klawiaturę",
+                                detail: "Ustawienia → Ogólne → Klawiatura → Klawiatury → Dodaj nową klawiaturę → Loquara"
+                            )
+
+                            setupStepRow(
+                                number: "2",
+                                title: "Zezwól na pełny dostęp (Allow Full Access)",
+                                detail: "Loquara Voice → Zezwól na pełny dostęp. Jest używany wyłącznie do odczytu gotowego tekstu ze wspólnego App Group — zero internetu i zero telemetrii."
+                            )
+
+                            Button {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "gearshape.fill")
+                                        .font(.system(size: 13))
+                                    Text("Otwórz Ustawienia")
+                                        .font(.system(size: 14, weight: .semibold))
+                                }
+                                .foregroundStyle(LoquaraColors.accentText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(LoquaraColors.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .padding(.top, 2)
+                        }
+                        .loquaraCard()
+
+                        // Action Button & Shortcuts
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("ACTION BUTTON & SKRÓTY")
+                                .font(.caption2.weight(.semibold))
+                                .tracking(0.6)
+                                .foregroundStyle(LoquaraColors.faint)
+
+                            setupStepRow(
+                                number: "3",
+                                title: "Przycisk czynności (Action Button)",
+                                detail: "Ustawienia → Przycisk czynności → Skrót → Loquara: Dyktowanie"
+                            )
+
+                            setupStepRow(
+                                number: "4",
+                                title: "Centrum sterowania (iOS 18)",
+                                detail: "Rozsuń Centrum sterowania → „+” → Dodaj kontrolkę → wybierz „Loquara”."
+                            )
+
+                            if #available(iOS 16.0, *) {
+                                ShortcutsLink()
+                                    .shortcutsLinkStyle(.darkOutline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, 4)
+                            }
+                        }
+                        .loquaraCard()
+
+                        // Sideloadly tip
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(LoquaraColors.lavender)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Wskazówka Sideloadly")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(LoquaraColors.text)
+                                Text("Podczas instalacji z darmowym Apple ID zachowaj włączoną opcję PlugIns, aby rozszerzenia klawiatury i widgetu zostały poprawnie podpisane.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(LoquaraColors.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .loquaraCard(padding: 14, cornerRadius: 14)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Gotowe") {
+                        dismiss()
+                    }
+                    .foregroundStyle(LoquaraColors.accent)
+                }
+            }
+            .onAppear {
+                keyboardActive = LoquaraKeyboardStatus.isEnabled()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    keyboardActive = LoquaraKeyboardStatus.isEnabled()
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func setupStepRow(number: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(number)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(LoquaraColors.accentText)
+                .frame(width: 22, height: 22)
+                .background(LoquaraColors.accent, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(LoquaraColors.text)
-                Text(subtitle)
-                    .font(.caption)
+                Text(detail)
+                    .font(.system(size: 13))
                     .foregroundStyle(LoquaraColors.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .loquaraCard(padding: 13, cornerRadius: 14)
     }
 }
 
@@ -409,7 +897,7 @@ private struct HistoryTabView: View {
                             .font(.largeTitle)
                             .foregroundStyle(LoquaraColors.faint)
                         Text(query.isEmpty ? "Brak nagrań w historii" : "Brak wyników dla „\(query)”")
-                            .font(.subheadline)
+                            .font(.system(size: 14))
                             .foregroundStyle(LoquaraColors.muted)
                     }
                     .padding()
@@ -463,7 +951,7 @@ private struct HistoryTabView: View {
     private func historyRow(_ item: LoquaraShared.HistoryItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(item.text)
-                .font(.body)
+                .font(.system(size: 14))
                 .foregroundStyle(LoquaraColors.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -477,7 +965,7 @@ private struct HistoryTabView: View {
 
                 if let mult = item.realtimeMultiplier {
                     Text("\(mult)× RT")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(LoquaraColors.success)
                 }
 
@@ -489,7 +977,7 @@ private struct HistoryTabView: View {
                         .foregroundStyle(LoquaraColors.success)
                 } else {
                     Text(item.createdAt, style: .time)
-                        .font(.caption2)
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(LoquaraColors.faint)
                 }
             }
@@ -533,10 +1021,10 @@ private struct VocabularyTabView: View {
                             .foregroundStyle(LoquaraColors.success)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Context biasing · 0 ms narzutu")
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(LoquaraColors.text)
                             Text("Dodaj nazwy własne, akronimy i terminy branżowe. TinyASR wzmacnia je podczas dekodowania bez spowalniania.")
-                                .font(.caption)
+                                .font(.system(size: 13))
                                 .foregroundStyle(LoquaraColors.muted)
                         }
                         Spacer(minLength: 0)
@@ -546,6 +1034,7 @@ private struct VocabularyTabView: View {
 
                     HStack(spacing: 10) {
                         TextField("Nowe słowo lub nazwa własna", text: $newTerm)
+                            .font(.system(size: 14))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .foregroundStyle(LoquaraColors.text)
@@ -564,7 +1053,7 @@ private struct VocabularyTabView: View {
                             submitTerm()
                         } label: {
                             Text("Dodaj")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(LoquaraColors.accentText)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 11)
@@ -582,7 +1071,7 @@ private struct VocabularyTabView: View {
                                 .font(.largeTitle)
                                 .foregroundStyle(LoquaraColors.faint)
                             Text("Słownik jest pusty")
-                                .font(.subheadline)
+                                .font(.system(size: 14))
                                 .foregroundStyle(LoquaraColors.muted)
                         }
                         Spacer()
@@ -591,7 +1080,7 @@ private struct VocabularyTabView: View {
                             ForEach(controller.vocabulary, id: \.self) { term in
                                 HStack {
                                     Text(term)
-                                        .font(.body)
+                                        .font(.system(size: 14))
                                         .foregroundStyle(LoquaraColors.text)
                                     Spacer()
                                     Image(systemName: "waveform")
@@ -635,6 +1124,9 @@ private struct VocabularyTabView: View {
 
 private struct SettingsTabView: View {
     @EnvironmentObject var controller: RecordingController
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showSetupSheet = false
+    @State private var keyboardActive = LoquaraKeyboardStatus.isEnabled()
 
     private let languages: [(code: String, label: String)] = [
         ("pl", "Polski (PL)"),
@@ -677,10 +1169,10 @@ private struct SettingsTabView: View {
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("TinyASR PL / CS / SK · ~32 MiB")
-                                    .font(.subheadline.weight(.medium))
+                                    .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(LoquaraColors.text)
                                 Text("Działa w 100% lokalnie na CPU iPhone'a z Silero VAD.")
-                                    .font(.caption)
+                                    .font(.system(size: 13))
                                     .foregroundStyle(LoquaraColors.muted)
                             }
 
@@ -695,7 +1187,7 @@ private struct SettingsTabView: View {
                                         Image(systemName: controller.modelInstalled ? "arrow.clockwise" : "arrow.down.circle.fill")
                                     }
                                     Text(controller.isDownloading ? "Pobieranie…" : (controller.modelInstalled ? "Pobierz ponownie" : "Pobierz model"))
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.system(size: 14, weight: .semibold))
                                 }
                                 .foregroundStyle(LoquaraColors.text)
                                 .frame(maxWidth: .infinity)
@@ -710,25 +1202,56 @@ private struct SettingsTabView: View {
                         }
                         .loquaraCard()
 
-                        // Instrukcja konfiguracji
+                        // Konfiguracja (Klawiatura, Full Access, Action Button, Shortcuts)
                         VStack(alignment: .leading, spacing: 14) {
-                            sectionHeader("Konfiguracja szybkiego dostępu")
+                            HStack {
+                                sectionHeader("Konfiguracja szybkiego dostępu")
+                                Spacer()
+                                keyboardBadge(active: keyboardActive)
+                            }
 
                             setupStep(
                                 number: "1",
+                                title: "Klawiatura Loquara Voice",
+                                description: "Ustawienia → Ogólne → Klawiatura → Klawiatury → Dodaj „Loquara” i włącz pełny dostęp (tylko App Group)."
+                            )
+                            setupStep(
+                                number: "2",
                                 title: "Action Button",
                                 description: "Ustawienia → Przycisk czynności → Skrót → wybierz „Loquara: Dyktowanie”."
                             )
                             setupStep(
-                                number: "2",
+                                number: "3",
                                 title: "Centrum sterowania (iOS 18)",
                                 description: "Rozsuń Centrum sterowania → „+” → Dodaj kontrolkę → wybierz „Loquara”."
                             )
-                            setupStep(
-                                number: "3",
-                                title: "Klawiatura Loquara Voice",
-                                description: "Ustawienia → Ogólne → Klawiatura → Klawiatury → Dodaj „Loquara Voice” i włącz pełny dostęp."
-                            )
+
+                            if #available(iOS 16.0, *) {
+                                ShortcutsLink()
+                                    .shortcutsLinkStyle(.darkOutline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, 2)
+                            }
+
+                            Button {
+                                showSetupSheet = true
+                            } label: {
+                                HStack {
+                                    Text("Pełna instrukcja konfiguracji")
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(LoquaraColors.text)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(LoquaraColors.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(LoquaraColors.surfaceBorder, lineWidth: 1)
+                                )
+                            }
                         }
                         .loquaraCard()
 
@@ -736,7 +1259,7 @@ private struct SettingsTabView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             sectionHeader("O aplikacji")
                             infoRow("Wersja", value: appVersion)
-                            infoRow("Instalacja", value: "Sideloadly / AltStore")
+                            infoRow("Instalacja", value: "Sideloadly (zachowaj PlugIns)")
                             infoRow("App Group", value: LoquaraShared.appGroupId)
                         }
                         .loquaraCard()
@@ -746,6 +1269,17 @@ private struct SettingsTabView: View {
                 }
             }
             .navigationTitle("Ustawienia")
+            .sheet(isPresented: $showSetupSheet) {
+                SetupSheetView()
+            }
+            .onAppear {
+                keyboardActive = LoquaraKeyboardStatus.isEnabled()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    keyboardActive = LoquaraKeyboardStatus.isEnabled()
+                }
+            }
         }
     }
 
@@ -765,16 +1299,16 @@ private struct SettingsTabView: View {
     private func setupStep(number: String, title: String, description: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text(number)
-                .font(.caption.weight(.bold))
+                .font(.caption.weight(.bold).monospacedDigit())
                 .foregroundStyle(LoquaraColors.accentText)
                 .frame(width: 22, height: 22)
                 .background(LoquaraColors.accent, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(LoquaraColors.text)
                 Text(description)
-                    .font(.caption)
+                    .font(.system(size: 13))
                     .foregroundStyle(LoquaraColors.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -785,7 +1319,7 @@ private struct SettingsTabView: View {
     private func infoRow(_ label: String, value: String) -> some View {
         HStack {
             Text(label)
-                .font(.subheadline)
+                .font(.system(size: 13))
                 .foregroundStyle(LoquaraColors.muted)
             Spacer()
             Text(value)

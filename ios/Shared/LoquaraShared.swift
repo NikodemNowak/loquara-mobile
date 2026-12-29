@@ -5,6 +5,7 @@ import Foundation
 public enum LoquaraShared {
     public static let appGroupId = "group.io.loquara.mobile"
     public static let urlSchemeStart = URL(string: "loquara://record/toggle")!
+    public static let urlSchemeKeyboard = URL(string: "loquara://record/toggle?source=keyboard")!
     public static let stateChangedNotification = "io.loquara.mobile.stateChanged" as CFString
 
     private static let defaults = UserDefaults(suiteName: appGroupId) ?? .standard

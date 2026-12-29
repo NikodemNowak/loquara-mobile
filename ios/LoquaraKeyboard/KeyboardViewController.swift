@@ -151,7 +151,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func onRecordTapped() {
-        let url = LoquaraShared.urlSchemeStart
+        let url = LoquaraShared.urlSchemeKeyboard
         if let context = extensionContext {
             context.open(url) { [weak self] opened in
                 if !opened {

@@ -19,12 +19,18 @@ public final class RecordingController: ObservableObject {
     @Published public var language = LoquaraShared.language
     @Published public var error: String?
     @Published public var level: Float = 0
+    @Published public var launchedFromKeyboard = false
+    @Published public var recordingElapsed: TimeInterval = 0
+    @Published public var showQuickOverlay = false
+    @Published public var quickOverlayResult: String?
 
     private let bridge = LoquaraCoreBridge()
     private let audioEngine = AVAudioEngine()
     private var samples: [Float] = []
     private let sampleLock = NSLock()
     private var currentActivity: Activity<LoquaraActivityAttributes>?
+    private var elapsedTimer: Timer?
+    private var recordingStartedAt: Date?
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
     private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
@@ -40,6 +46,28 @@ public final class RecordingController: ObservableObject {
     public var lastRealtimeMultiplier: Int? {
         guard lastDurationMs > 0, lastDecodeMs > 0 else { return nil }
         return max(1, Int((Double(lastDurationMs) / Double(lastDecodeMs)).rounded()))
+    }
+
+    public static func formatElapsed(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let m = total / 60
+        let s = total % 60
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    public func handleDeepLink(fromKeyboard: Bool) {
+        launchedFromKeyboard = fromKeyboard
+        if fromKeyboard {
+            showQuickOverlay = true
+            quickOverlayResult = nil
+        }
+        toggle()
+    }
+
+    public func dismissQuickOverlay() {
+        showQuickOverlay = false
+        launchedFromKeyboard = false
+        quickOverlayResult = nil
     }
 
     public func toggle() {
@@ -119,16 +147,49 @@ public final class RecordingController: ObservableObject {
             audioEngine.prepare()
             try audioEngine.start()
             isRecording = true
+            quickOverlayResult = nil
+            startElapsedTimer()
             LoquaraShared.isRecording = true
             impactMedium.impactOccurred()
             startLiveActivity()
         } catch {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            stopElapsedTimer()
             self.error = error.localizedDescription
             self.isRecording = false
             LoquaraShared.isRecording = false
             notificationHaptic.notificationOccurred(.error)
         }
+    }
+
+    public func cancelRecording() {
+        guard isRecording else {
+            dismissQuickOverlay()
+            return
+        }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        audioEngine.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+
+        stopElapsedTimer()
+        isRecording = false
+        isTranscribing = false
+        level = 0
+        LoquaraShared.isRecording = false
+
+        sampleLock.lock()
+        samples.removeAll(keepingCapacity: false)
+        sampleLock.unlock()
+
+        if let existing = currentActivity {
+            Task {
+                await existing.end(nil, dismissalPolicy: .immediate)
+            }
+            currentActivity = nil
+        }
+
+        impactLight.impactOccurred()
+        dismissQuickOverlay()
     }
 
     public func stopAndTranscribe() {
@@ -137,6 +198,7 @@ public final class RecordingController: ObservableObject {
         audioEngine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
 
+        stopElapsedTimer()
         isRecording = false
         isTranscribing = true
         level = 0
@@ -166,7 +228,12 @@ public final class RecordingController: ObservableObject {
                     self.lastDurationMs = durationMs
                     self.lastDecodeMs = decodeMs
                     self.history = LoquaraShared.history
+                    if self.showQuickOverlay {
+                        self.quickOverlayResult = clean
+                    }
                     self.notificationHaptic.notificationOccurred(.success)
+                } else if self.showQuickOverlay {
+                    self.quickOverlayResult = ""
                 }
                 self.isTranscribing = false
                 self.endLiveActivity(
@@ -180,6 +247,26 @@ public final class RecordingController: ObservableObject {
                 self.endLiveActivity(finalText: "Błąd dekodowania", preview: "")
             }
         }
+    }
+
+    private func startElapsedTimer() {
+        stopElapsedTimer()
+        let started = Date()
+        recordingStartedAt = started
+        recordingElapsed = 0
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isRecording, let start = self.recordingStartedAt else { return }
+                self.recordingElapsed = Date().timeIntervalSince(start)
+            }
+        }
+    }
+
+    private func stopElapsedTimer() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        recordingStartedAt = nil
+        recordingElapsed = 0
     }
 
     public func downloadModel() {

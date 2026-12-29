@@ -25,6 +25,9 @@ public enum LoquaraColors {
 
     public static let accent = Color(hex: 0xECECEC)
     public static let accentText = Color(hex: 0x141414)
+    public static let markPrimary = Color(hex: 0xEEEEF0)
+    public static let lavender = Color(hex: 0xC6C0DB)
+    public static let cardHighlight = Color.white.opacity(0.06)
 
     public static let recording = Color(hex: 0xE6979B)
     public static let recordingSoft = Color(hex: 0x382529)
@@ -58,6 +61,18 @@ public struct LoquaraCardModifier: ViewModifier {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [LoquaraColors.cardHighlight, .clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 1
+                    )
+                    .padding(0.5)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(LoquaraColors.surfaceBorder, lineWidth: 1)
             )
     }
@@ -69,29 +84,80 @@ public extension View {
     }
 }
 
-/// Clean 5-bar waveform brand icon matching desktop Loquara.
+/// Top-left interlocking ribbon fold from desktop Loquara (`app-icon.svg`, viewBox 32×32).
+private struct LoquaraFoldTopLeft: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let s = side / 32.0
+        let ox = (rect.width - side) / 2.0
+        let oy = (rect.height - side) / 2.0
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: ox + x * s, y: oy + y * s)
+        }
+
+        var path = Path()
+        path.move(to: p(5, 17.5))
+        path.addCurve(to: p(17, 5), control1: p(5, 9.8), control2: p(9.5, 5))
+        path.addLine(to: p(27, 5))
+        path.addLine(to: p(27, 11))
+        path.addLine(to: p(17, 11))
+        path.addCurve(to: p(11, 17.5), control1: p(13.4, 11), control2: p(11, 13.3))
+        path.addLine(to: p(11, 21))
+        path.addLine(to: p(5, 21))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Bottom-right interlocking ribbon fold from desktop Loquara (`app-icon.svg`, viewBox 32×32).
+private struct LoquaraFoldBottomRight: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let s = side / 32.0
+        let ox = (rect.width - side) / 2.0
+        let oy = (rect.height - side) / 2.0
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: ox + x * s, y: oy + y * s)
+        }
+
+        var path = Path()
+        path.move(to: p(27, 14.5))
+        path.addCurve(to: p(15, 27), control1: p(27, 22.2), control2: p(22.5, 27))
+        path.addLine(to: p(5, 27))
+        path.addLine(to: p(5, 21))
+        path.addLine(to: p(15, 21))
+        path.addCurve(to: p(21, 14.5), control1: p(18.6, 21), control2: p(21, 18.7))
+        path.addLine(to: p(21, 11))
+        path.addLine(to: p(27, 11))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Real Loquara two-fold ribbon brand mark matching desktop `app-icon.svg`.
 public struct LoquaraMark: View {
     public var color: Color
+    public var secondaryColor: Color
     public var size: CGFloat
 
-    public init(color: Color = LoquaraColors.accent, size: CGFloat = 20) {
+    public init(
+        color: Color = LoquaraColors.markPrimary,
+        secondaryColor: Color = LoquaraColors.lavender,
+        size: CGFloat = 20
+    ) {
         self.color = color
+        self.secondaryColor = secondaryColor
         self.size = size
     }
 
-    private let ratios: [CGFloat] = [0.34, 0.68, 1.0, 0.62, 0.30]
-
     public var body: some View {
-        let barWidth = max(1.8, size * 0.125)
-        let spacing = max(1.6, size * 0.105)
-        HStack(alignment: .center, spacing: spacing) {
-            ForEach(0..<ratios.count, id: \.self) { index in
-                Capsule(style: .continuous)
-                    .fill(color)
-                    .frame(width: barWidth, height: max(barWidth, size * ratios[index]))
-            }
+        ZStack {
+            LoquaraFoldTopLeft()
+                .fill(color)
+            LoquaraFoldBottomRight()
+                .fill(secondaryColor)
         }
-        .frame(height: size)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
