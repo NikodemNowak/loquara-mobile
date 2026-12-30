@@ -13,7 +13,7 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-latest
+    runs-on: xcode-27
     env:
       # The C code of the core otherwise targets the newest iOS.
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
@@ -23,6 +23,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      # The code uses interfaces of iOS 27, behind availability checks.
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Install xcodegen
         run: brew install xcodegen
