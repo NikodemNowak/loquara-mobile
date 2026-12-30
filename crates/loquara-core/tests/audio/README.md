@@ -1,5 +1,6 @@
 Short clips from [FLEURS](https://huggingface.co/datasets/google/fleurs) (Google, CC BY 4.0),
-converted to 16-bit PCM and adjusted in volume.
+converted to 16-bit PCM and adjusted in volume. The `.txt` files have the same texts for
+`examples/benchmark.rs`.
 
 | File | Text |
 |---|---|
