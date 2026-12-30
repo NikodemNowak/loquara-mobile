@@ -51,4 +51,13 @@ protocol SpeechCore: Sendable {
 
     /// With several `languages` the spoken one is detected.
     func transcribe(_ samples: [Float], languages: [String], vocabulary: [String]) throws -> Transcript
+
+    /// The same while somebody speaks. Loads the model.
+    func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream
+}
+
+extension SpeechCore {
+    func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream {
+        SegmentStream(core: self, languages: languages, vocabulary: vocabulary)
+    }
 }

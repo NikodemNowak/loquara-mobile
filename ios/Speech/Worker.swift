@@ -8,6 +8,10 @@ final class Worker: Sendable {
         queue = DispatchQueue(label: "io.loquara.\(name)", qos: .userInitiated)
     }
 
+    func async(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
+    }
+
     func run<Output: Sendable>(_ work: @escaping @Sendable () -> Output) async -> Output {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: work()) }
