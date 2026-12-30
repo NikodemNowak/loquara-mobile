@@ -17,6 +17,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -227,7 +229,8 @@ fun AnywhereSetup() {
         stringResource(R.string.anywhere_android_keyboard_body),
         stringResource(
             if (enabled) R.string.anywhere_android_keyboard_switch else R.string.anywhere_android_keyboard_enable
-        )
+        ),
+        state = stringResource(if (enabled) R.string.anywhere_on else R.string.anywhere_off)
     ) {
         if (enabled) {
             context.getSystemService(InputMethodManager::class.java).showInputMethodPicker()
@@ -244,9 +247,12 @@ fun AnywhereSetup() {
 }
 
 @Composable
-private fun Way(title: String, body: String, action: String?, onAction: () -> Unit) {
+private fun Way(title: String, body: String, action: String?, state: String? = null, onAction: () -> Unit) {
     Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            if (state != null) Text(state, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (action != null) Button(onClick = onAction) { Text(action) }
     }

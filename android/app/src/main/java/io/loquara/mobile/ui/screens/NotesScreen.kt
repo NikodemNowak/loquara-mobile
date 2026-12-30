@@ -208,7 +208,7 @@ private fun Dock(app: LoquaraApp, navigator: Navigator, onDictate: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         LanguageSwitch(app, Modifier.weight(1f), onManage = { navigator.open(Screen.Languages) })
+        // Not in the middle: after a note is copied, Android shows its clipboard preview there.
         RecordControl(stringResource(R.string.record_start), onDictate)
-        Box(Modifier.weight(1f))
     }
 }

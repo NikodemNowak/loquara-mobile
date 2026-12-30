@@ -79,7 +79,6 @@
     <string name="keyboard_space">Spacja</string>
     <string name="keyboard_enter">Nowy wiersz</string>
     <string name="keyboard_switch">Poprzednia klawiatura</string>
-    <string name="keyboard_open_app">Otwórz Loquara</string>
     <string name="notification_channel">Dyktowanie</string>
     <string name="notification_listening">Loquara słucha</string>
     <string name="notification_body">Tekst trafi do schowka i do notatek.</string>

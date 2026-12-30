@@ -59,7 +59,11 @@ class DictationEndToEndTest {
         picture("app-english")
 
         speak("pl.wav")
+        // The system clipboard preview slides in and must not cover the button.
+        Thread.sleep(1_500)
+        picture("clipboard-preview")
         tapDescription(R.string.record_start)
+        waitUntil { app.dictation.state.value.phase == Phase.Recording }
         Thread.sleep(SPEECH_MS)
         picture("recording")
         tap(R.string.record_finish)

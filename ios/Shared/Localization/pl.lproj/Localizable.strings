@@ -77,7 +77,6 @@
 "keyboard_space" = "Spacja";
 "keyboard_enter" = "Nowy wiersz";
 "keyboard_switch" = "Poprzednia klawiatura";
-"keyboard_open_app" = "Otwórz Loquara";
 "keyboard_ios_full_access" = "Aby tu dyktować, zezwól Loquara na pełny dostęp w Ustawieniach.";
 "keyboard_ios_return" = "Wróć do swojej aplikacji i mów.";
 "keyboard_ios_next" = "Następna klawiatura";
