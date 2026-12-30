@@ -127,7 +127,7 @@ final class KeyboardViewController: UIInputViewController {
         pasteConfig.title = "Wklej ostatnie"
         pasteConfig.cornerStyle = .capsule
         pasteConfig.baseBackgroundColor = surfaceRaised
-        pasteConfig.baseForegroundColor = textMuted
+        pasteConfig.baseForegroundColor = textPrimary
         pasteConfig.background.strokeColor = pillBorder
         pasteConfig.background.strokeWidth = 1
         pasteConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
