@@ -1,6 +1,6 @@
 set -x
 O=qa/out; mkdir -p $O; A=io.loquara.mobile; S="xcrun simctl"
-APP=ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
+APP=ios/build/Build/Products/Release-iphonesimulator/Loquara.app
 $S bootstatus $UDID -b >/dev/null
 $S install $UDID $APP
 $S get_app_container $UDID $A groups | tee $O/groups.txt

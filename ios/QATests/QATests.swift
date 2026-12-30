@@ -39,23 +39,33 @@ final class QATests: XCTestCase {
         print("QA: not found \(labels)"); return false
     }
 
-    /// Follows the app's own setup instructions.
     func test1bEnableKeyboard() {
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        app.launch(); sleep(2)
-        app.staticTexts["Konfiguracja"].firstMatch.tap(); sleep(2)
-        app.buttons["Otwórz Ustawienia"].firstMatch.tap()
-        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10)); sleep(3); snap("settings_app_page")
-        XCTAssertTrue(tapText(settings, ["Keyboards", "Klawiatury"])); snap("settings_keyboards")
-        for i in 0..<2 {
-            let sw = settings.switches.element(boundBy: i)
-            if sw.waitForExistence(timeout: 3), (sw.value as? String) != "1" {
-                sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); sleep(2)
-                if settings.alerts.buttons["Allow"].exists { settings.alerts.buttons["Allow"].tap(); sleep(1) }
-            }
-        }
-        snap("settings_keyboards_on")
-        app.activate(); sleep(2); snap("setup_after")
+        let st = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        st.launch(); sleep(3)
+        XCTAssertTrue(tapText(st, ["General"]))
+        XCTAssertTrue(tapText(st, ["Keyboard"]))
+        XCTAssertTrue(tapText(st, ["Keyboards"])); snap("keyboards")
+        XCTAssertTrue(tapText(st, ["Add New Keyboard...", "Add New Keyboard…"])); snap("add_keyboard")
+        let any = st.descendants(matching: .any)
+        let row = any.matching(NSPredicate(format: "label BEGINSWITH 'Loquara'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5)); if row.exists { row.tap() }; sleep(3); snap("added")
+        let row2 = any.matching(NSPredicate(format: "label CONTAINS 'Loquara'")).firstMatch
+        if row2.waitForExistence(timeout: 5) { row2.tap() }; sleep(2)
+        let sw = st.switches.firstMatch
+        XCTAssertTrue(sw.waitForExistence(timeout: 5))
+        if sw.exists { sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); sleep(2); if st.alerts.buttons["Allow"].exists { st.alerts.buttons["Allow"].tap() } }
+        sleep(2); snap("full_access")
+    }
+
+    func test2bIntentColdLaunch() {
+        app.terminate(); sleep(1)
+        app.launchArguments = ["-qaIntent"]; app.launch()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 8), "intent on cold launch did not start recording")
+        sleep(8); snap("cold_intent_recording")
+        XCUIDevice.shared.press(.home); sleep(3); snap("live_activity"); app.activate(); sleep(1)
+        if app.buttons["Stop"].exists { app.buttons["Stop"].tap() }
+        sleep(3); snap("cold_intent_result")
+        XCTAssertTrue(app.buttons["Kopiuj"].exists, "no transcript"); app.launchArguments = []
     }
 
     func test2HomeRecord() {
