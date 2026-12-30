@@ -60,6 +60,7 @@ def step(f):
     except Exception as e: check(f.__name__+' raised',False,repr(e))
 
 def install():
+    r=subprocess.run(['adb','emu','avd','hostmicon'],capture_output=True,text=True); p('hostmicon',r.stdout,r.stderr)
     subprocess.run('adb install -r android/app/build/outputs/apk/release/app-release.apk',shell=True,check=True)
     sh('logcat -G 16M; logcat -c; settings put global window_animation_scale 0; settings put global transition_animation_scale 0')
     p(sh(f'am start -W -n {PKG}/.MainActivity')); until(lambda:find('Ustawienia',True),60); shot('first_run')
@@ -77,6 +78,7 @@ def permission_and_record():
     tap('While using the app'); time.sleep(3); 
     if find('Allow',True): tap('Allow',True)
     ok=until(lambda:find('Mów teraz'),15); check('recording starts after permission',bool(ok))
+    p(subprocess.run('pactl list short source-outputs; pactl list short sources; pactl list short sink-inputs',shell=True,capture_output=True,text=True).stdout)
     play(); shot('recording'); tap('Zatrzymaj',True)
     ok=until(lambda:find('Warszawie'),20); check('transcript shown',bool(ok),ok and ok['text']); shot('result')
 def silence():
@@ -92,13 +94,13 @@ def tabs():
 def tile_background():
     sh('input keyevent HOME'); time.sleep(12)
     tile(); time.sleep(4); sh('cmd statusbar collapse')
-    ok=fg(); check('tile starts recording from background',ok or bool(find('Mów teraz')),'direct service='+str(ok)); shot('tile_recording')
+    ok=fg(); check('tile starts recording from background',ok); check('tile keeps the current app in front',PKG not in sh('dumpsys activity activities | grep -m1 topResumed')); shot('tile_recording')
     sh('cmd statusbar expand-notifications'); time.sleep(2); shot('notification'); sh('cmd statusbar collapse'); play()
     tile_stop(); check('tile stops service',bool(until(lambda:not fg(),20)))
 def tile_cold():
     sh('input keyevent HOME'); sh(f'am force-stop {PKG}'); time.sleep(2)
     tile(); time.sleep(6); sh('cmd statusbar collapse')
-    ok=fg(); check('tile works from killed process',(ok or bool(find('Mów teraz'))) and not crashes(),'direct service='+str(ok)+crashes()[:800]); shot('tile_cold')
+    ok=fg(); check('tile works from killed process',ok and not crashes(),'direct service='+str(ok)+crashes()[:800]); shot('tile_cold')
     tile_stop(); until(lambda:not fg(),20)
 def ime():
     # An old in-app transcript must not leak: wait for expiry only via a killed process (queue is in memory)
