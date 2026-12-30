@@ -14,10 +14,48 @@ final class QATests: XCTestCase {
     func test1Tabs() {
         app.launch(); sleep(2); snap("home")
         for tab in ["Historia", "Słownik", "Ustawienia"] {
-            app.tabBars.buttons[tab].tap(); sleep(1); snap("tab_" + tab)
+            app.tabBars.buttons[tab].tap(); sleep(3); snap("tab_" + tab)
         }
         app.tabBars.buttons["Dyktowanie"].tap()
         app.staticTexts["Konfiguracja"].firstMatch.tap(); sleep(1); snap("setup")
+    }
+
+    func test0UrlAloneDoesNotRecord() {
+        app.launch(); sleep(3)
+        XCUIDevice.shared.system.open(URL(string: "loquara://record/toggle")!); sleep(3)
+        let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if sb.buttons["Open"].exists { sb.buttons["Open"].tap(); sleep(3) }
+        snap("foreign_url"); XCTAssertFalse(app.buttons["Stop"].exists, "foreign URL started the microphone")
+    }
+
+    func tapText(_ a: XCUIApplication, _ labels: [String]) -> Bool {
+        for _ in 0..<4 {
+            for l in labels {
+                let e = a.descendants(matching: .any).matching(NSPredicate(format: "label == %@", l)).firstMatch
+                if e.waitForExistence(timeout: 2), e.isHittable { e.tap(); sleep(2); return true }
+            }
+            a.swipeUp()
+        }
+        print("QA: not found \(labels)"); return false
+    }
+
+    /// Follows the app's own setup instructions.
+    func test1bEnableKeyboard() {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        app.launch(); sleep(2)
+        app.staticTexts["Konfiguracja"].firstMatch.tap(); sleep(2)
+        app.buttons["Otwórz Ustawienia"].firstMatch.tap()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10)); sleep(3); snap("settings_app_page")
+        XCTAssertTrue(tapText(settings, ["Keyboards", "Klawiatury"])); snap("settings_keyboards")
+        for i in 0..<2 {
+            let sw = settings.switches.element(boundBy: i)
+            if sw.waitForExistence(timeout: 3), (sw.value as? String) != "1" {
+                sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); sleep(2)
+                if settings.alerts.buttons["Allow"].exists { settings.alerts.buttons["Allow"].tap(); sleep(1) }
+            }
+        }
+        snap("settings_keyboards_on")
+        app.activate(); sleep(2); snap("setup_after")
     }
 
     func test2HomeRecord() {
