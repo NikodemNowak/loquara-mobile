@@ -141,5 +141,5 @@ def stress():
 def big_font():
     sh('settings put system font_scale 1.5'); sh(f'am force-stop {PKG}'); sh(f'am start -n {PKG}/.MainActivity'); until(lambda:find('Dyktuj'),30); shot('font150'); sh('settings put system font_scale 1.0')
 for f in (install,tile_without_model_and_permission,download,permission_and_record,silence,tabs,tile_background,tile_cold,ime,ime_hidden_commit,revoked,foreign_intent,stress,big_font): step(f)
-open(OUT+'/logcat.txt','w').write(sh('logcat -d | grep -iE "loquara|AndroidRuntime|TileServ|ForegroundServ|ANR|BAL_BLOCK|FATAL"')); open(OUT+'/crash.txt','w').write(sh('logcat -b crash -d'))
+open(OUT+'/logcat.txt','w').write('\n'.join(l for l in sh('logcat -d').splitlines() if re.search('loquara|AndroidRuntime|TileServ|ForegroundServ|ANR|BAL_BLOCK|FATAL',l,re.I))); open(OUT+'/crash.txt','w').write(sh('logcat -b crash -d'))
 p('FAILED:',fails or 'none'); raise SystemExit(1 if fails else 0)
