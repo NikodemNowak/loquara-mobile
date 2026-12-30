@@ -1,6 +1,7 @@
 #ifndef LOQUARA_CORE_H
 #define LOQUARA_CORE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -8,104 +9,88 @@
 extern "C" {
 #endif
 
-typedef struct loquara_engine loquara_engine;
+/*
+ * Conventions
+ * - All text is UTF-8. Lists are separated by '\n'.
+ * - `root` is the directory that holds the language packs.
+ * - Functions taking `err` write a NUL-terminated English reason there on failure; it may be NULL.
+ * - Returned strings must be freed with loquara_string_free().
+ * - Handles are thread-safe. Calls on one handle run one after another.
+ */
 
-/** Returns the loquara-core API version (currently 1). */
-uint32_t loquara_core_version(void);
+/** A recognizer. Keeps one language pack in memory at a time. */
+typedef struct loquara_recognizer loquara_recognizer;
 
-/** Frees a UTF-8 string returned by any loquara_* function. Safe on NULL. */
+/** Version of this interface (2). */
+uint32_t loquara_api_version(void);
+
+/** Safe on NULL. */
 void loquara_string_free(char *s);
 
-/**
- * Loads TinyASR model files from disk (model.tzf and silero_vad.onnx).
- * `threads` = 0 picks an optimal default (up to 4 performance cores).
- * Returns NULL on error; if `err` is non-NULL, writes a NUL-terminated reason.
- */
-loquara_engine *loquara_engine_load(
-    const char *asr_path,
-    const char *vad_path,
-    uint32_t threads,
-    char *err,
-    size_t err_len
-);
-
-/** Frees a loaded engine. Safe on NULL. */
-void loquara_engine_free(loquara_engine *engine);
+/* ---- Language packs ---------------------------------------------------------------------- */
 
 /**
- * Returns the active language code (e.g. "pl") as a newly allocated UTF-8
- * string (free with loquara_string_free). Returns NULL if `engine` is NULL.
+ * JSON: {"languages": [{"code", "tag", "pack"}], "packs": [{"key", "languages", "downloadBytes"}],
+ * "sharedDownloadBytes"}. `code` is what the functions below take, `tag` is a BCP 47 tag for
+ * display names, `pack` is the one to download for the language.
  */
-char *loquara_engine_get_language(const loquara_engine *engine);
+char *loquara_catalogue_json(void);
 
-/**
- * Returns the languages supported by the loaded model as a JSON array of
- * strings (e.g. ["pl","cs","sk"]). Free with loquara_string_free.
- * Returns NULL if `engine` is NULL.
- */
-char *loquara_engine_langs_json(const loquara_engine *engine);
+/** Keys of the complete, verified packs. The first call after a download may take a moment. */
+char *loquara_installed_packs(const char *root);
 
-/** Sets the default language code (e.g. "pl", "en", "cs", "sk"). */
-void loquara_engine_set_language(loquara_engine *engine, const char *lang);
+enum {
+    LOQUARA_OK = 0,
+    LOQUARA_FAILED = 1,
+    LOQUARA_CANCELLED = 2,
+    LOQUARA_NETWORK = 3,
+    LOQUARA_STORAGE = 4,
+};
 
-/**
- * Sets comma-separated vocabulary terms used for TinyASR native BPE context
- * biasing (zero measurable latency penalty). Pass NULL or "" to clear.
- */
-void loquara_engine_set_context(loquara_engine *engine, const char *terms_csv);
+/** Called on the downloading thread. Return false to cancel. */
+typedef bool (*loquara_progress)(void *user, uint64_t done, uint64_t total);
 
-/**
- * Transcribes 16 kHz mono float32 PCM samples in [-1, 1] with automatic
- * bounded gain normalization (+24 dB max, -50 dBFS floor).
- * `beam` = 0 uses default (4); `beam` = 1 is greedy (fastest for previews).
- * Returns a newly allocated UTF-8 string (free with loquara_string_free).
- */
-char *loquara_engine_transcribe(
-    loquara_engine *engine,
-    const float *samples,
-    size_t num_samples,
-    uint32_t beam,
-    char *err,
-    size_t err_len
-);
-
-/**
- * Returns the built-in model catalogue as a JSON array of objects:
- * [{ "key", "display", "languages", "asrRemote", "asrGzBytes", "asrRawBytes",
- *    "asrSha256", "vadRemote", "vadGzBytes", "vadRawBytes", "vadSha256" }, ...]
- */
-char *loquara_models_catalogue_json(void);
-
-/**
- * Downloads, decompresses (.gz -> raw), and SHA-256 verifies a model pack
- * into `dest_dir` (creates `model.tzf` and `silero_vad.onnx`).
- * `progress_cb(user, downloaded, total)` is optional (may be NULL).
- * Returns 1 on success, 0 on failure (reason written into `err`).
- */
-typedef void (*loquara_progress_cb)(void *user, uint64_t downloaded, uint64_t total);
-
-int loquara_model_download(
-    const char *model_key,
-    const char *dest_dir,
-    loquara_progress_cb progress_cb,
+/** Blocks until the pack is downloaded and verified. Returns one of the codes above. */
+int32_t loquara_pack_download(
+    const char *root,
+    const char *pack,
+    loquara_progress on_progress,
     void *user,
     char *err,
     size_t err_len
 );
 
-/**
- * Checks whether `dest_dir` contains valid unpacked model files for `model_key`.
- * Returns 1 if ready, 0 otherwise.
- */
-int loquara_model_is_installed(const char *model_key, const char *dest_dir);
+/** Call loquara_unload() first if the pack may be in use. */
+int32_t loquara_pack_remove(const char *root, const char *pack, char *err, size_t err_len);
+
+/* ---- Recognition ------------------------------------------------------------------------- */
+
+/** `threads` = 0 picks a number that suits the device. Loads nothing yet. */
+loquara_recognizer *loquara_open(const char *root, uint32_t threads);
+void loquara_close(loquara_recognizer *recognizer);
+
+/** Loads what the first recognition in `languages` will need. */
+bool loquara_preload(
+    const loquara_recognizer *recognizer,
+    const char *languages,
+    char *err,
+    size_t err_len
+);
+
+/** Frees the loaded language pack; the next recognition loads it again. */
+void loquara_unload(const loquara_recognizer *recognizer);
 
 /**
- * Removes unpacked model files (and any stale .part download files) for
- * `model_key` from `dest_dir`. Returns 1 on success, 0 on failure.
+ * Recognizes 16 kHz mono samples in [-1, 1]. With several `languages` the spoken one is detected.
+ * `vocabulary` lists names and terms to prefer; it may be NULL.
+ * Returns JSON {"text", "language"}, both empty when nothing was said, or NULL on failure.
  */
-int loquara_model_remove(
-    const char *model_key,
-    const char *dest_dir,
+char *loquara_transcribe(
+    const loquara_recognizer *recognizer,
+    const float *samples,
+    size_t count,
+    const char *languages,
+    const char *vocabulary,
     char *err,
     size_t err_len
 );
@@ -114,4 +99,4 @@ int loquara_model_remove(
 }
 #endif
 
-#endif /* LOQUARA_CORE_H */
+#endif

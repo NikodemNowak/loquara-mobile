@@ -1,47 +1,58 @@
-//! End-to-end check against the real model. Not part of the default run:
+//! Checks against the real models. They download up to 80 MB, so they only run on request:
 //!
-//! LOQUARA_MODEL_DIR=<dir> LOQUARA_AUDIO=<16 kHz mono f32le file> \
-//!   cargo test --release -p loquara-core --test real_model -- --ignored --nocapture
+//! ```sh
+//! LOQUARA_MODELS=<dir> cargo test --release --test real_model -- --ignored --nocapture
+//! ```
 
 use std::path::PathBuf;
-use std::time::Instant;
 
-use loquara_core::{LoquaraEngine, VAD_FILE, WEIGHTS_FILE, download_pack, is_pack_installed};
+use loquara_core::recognizer::{Recognizer, Transcript};
+use loquara_core::store;
+
+/// 16-bit mono 16 kHz WAV with a plain 44-byte header.
+fn wav(name: &str) -> Vec<f32> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/audio")
+        .join(name);
+    std::fs::read(path).unwrap()[44..]
+        .chunks_exact(2)
+        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0)
+        .collect()
+}
 
 #[test]
-#[ignore = "downloads ~32 MiB and needs an audio file"]
-fn transcribes_audio_repeatedly() {
-    let dir = PathBuf::from(std::env::var("LOQUARA_MODEL_DIR").expect("LOQUARA_MODEL_DIR"));
-    let raw = std::fs::read(std::env::var("LOQUARA_AUDIO").expect("LOQUARA_AUDIO")).unwrap();
-    let samples: Vec<f32> = raw
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect();
-
-    if !is_pack_installed("tinyasr-pl", &dir) {
-        download_pack("tinyasr-pl", &dir, |_, _| {}).unwrap();
+#[ignore = "downloads the models"]
+fn recognizes_and_switches_languages() {
+    let root = PathBuf::from(std::env::var("LOQUARA_MODELS").expect("LOQUARA_MODELS"));
+    for pack in ["pl-cs-sk", "en-es-it-pt"] {
+        store::download(&root, pack, |_, _| true).unwrap();
     }
-    let t = Instant::now();
-    assert!(is_pack_installed("tinyasr-pl", &dir));
-    println!("installed check: {:?}", t.elapsed());
+    assert_eq!(store::installed(&root).len(), 2);
 
-    let t = Instant::now();
-    let mut engine = LoquaraEngine::load(&dir.join(WEIGHTS_FILE), &dir.join(VAD_FILE), 0).unwrap();
-    println!("load: {:?}", t.elapsed());
+    let (polish, english) = (wav("pl.wav"), wav("en.wav"));
+    let mut recognizer = Recognizer::new(root, 0);
+    recognizer.preload(&["pl", "en"]).unwrap();
 
-    let mut first = None;
-    for vocab in ["", "", "Loquara, Kraków"] {
-        engine.set_context(vocab);
-        let t = Instant::now();
-        let text = engine.transcribe(&samples, 0).unwrap();
-        println!("{} s audio in {:?}: {}", samples.len() / 16_000, t.elapsed(), text.chars().take(300).collect::<String>());
-        if vocab.is_empty() {
-            assert_eq!(first.get_or_insert_with(|| text.clone()), &text, "decoding must be deterministic");
+    let mut check = |audio: &[f32], languages: &[&str], expected: &str| {
+        let started = std::time::Instant::now();
+        let result = recognizer.transcribe(audio, languages, &[]).unwrap();
+        println!("{languages:?} {:?} {result:?}", started.elapsed());
+        assert_eq!(result.language, expected);
+        assert!(result.text.split_whitespace().count() > 5);
+        result.text
+    };
+    let first = check(&polish, &["pl"], "pl");
+    assert_eq!(check(&polish, &["pl", "en"], "pl"), first);
+    check(&english, &["pl", "en"], "en");
+    check(&english, &["pl", "cs", "de", "en"], "en");
+    assert_eq!(check(&polish, &["en", "pl"], "pl"), first);
+    let quiet: Vec<f32> = polish.iter().map(|s| s * 0.03).collect();
+    check(&quiet, &["pl", "en"], "pl");
+
+    for silence in [1, 159, 641, 48_000] {
+        for languages in [&["pl"][..], &["pl", "en"]] {
+            let result = recognizer.transcribe(&vec![0.0; silence], languages, &[]);
+            assert_eq!(result, Ok(Transcript::default()));
         }
-    }
-
-    // Odd inputs must neither fail nor invent text.
-    for n in [0, 1, 159, 639, 641, 3_199, 16_000] {
-        assert_eq!(engine.transcribe(&vec![0.0; n], 0).unwrap(), "");
     }
 }
