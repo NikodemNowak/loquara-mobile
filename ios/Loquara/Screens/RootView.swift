@@ -3,22 +3,18 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var app
 
-    private var isDictating: Bool { app.dictation.state.phase != .idle }
+    private var isDictating: Bool { state.phase != .idle }
+    private var isOnboarded: Bool { app.settings.value.onboarded }
 
     var body: some View {
-        // An overlay and not a sheet, so that dictation can start from any screen.
+        // Dictation can start from anywhere, even before the introduction is over.
         ZStack {
-            Group {
-                if app.settings.value.onboarded {
-                    screens
-                } else {
-                    OnboardingView()
-                }
-            }
-            .accessibilityHidden(isDictating)
-
-            if isDictating { RecordingView() }
+            if isOnboarded || isDictating { screens }
+            if !isOnboarded { OnboardingView().opacity(isDictating ? 0 : 1).accessibilityHidden(isDictating) }
         }
+        .foregroundStyle(Theme.text)
+        .tint(Theme.text)
+        .background(Theme.background.ignoresSafeArea())
         .onChange(of: isDictating) {
             guard isDictating else { return }
             app.path = []
@@ -30,17 +26,24 @@ struct RootView: View {
     private var screens: some View {
         @Bindable var app = app
         return NavigationStack(path: $app.path) {
-            NotesView()
+            HomeView(state: state, levels: levels)
                 .navigationDestination(for: Screen.self) { screen in
                     switch screen {
                     case .note(let id): NoteView(id: id)
                     case .settings: SettingsView()
                     case .languages: LanguagesView()
-                    case .addLanguage: AddLanguageView()
                     case .vocabulary: VocabularyView()
                     case .anywhere: AnywhereView()
                     }
                 }
         }
     }
+
+    #if DEBUG
+    private var state: DictationState { Demo.shared?.state ?? app.dictation.state }
+    private var levels: [Float] { Demo.shared?.levels ?? app.dictation.levels }
+    #else
+    private var state: DictationState { app.dictation.state }
+    private var levels: [Float] { app.dictation.levels }
+    #endif
 }

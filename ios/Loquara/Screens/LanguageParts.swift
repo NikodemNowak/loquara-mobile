@@ -7,78 +7,60 @@ struct LanguageMenu: View {
     var body: some View {
         if app.settings.value.languages.count > 1 {
             Menu {
-                LanguagePicker()
+                Picker(localized("languages_dictate_in"), selection: chosen) {
+                    Text(localized("languages_auto")).tag(String?.none)
+                    ForEach(app.settings.value.languages.compactMap(app.packs.catalogue.language)) { language in
+                        Text(language.displayName()).tag(String?.some(language.code))
+                    }
+                }
             } label: {
-                Label(current, systemImage: "globe").frame(minHeight: Theme.minimumTarget)
+                Text(current).frame(minWidth: Theme.minimumTarget, minHeight: Theme.minimumTarget, alignment: .leading)
             }
+            .foregroundStyle(Theme.text)
             .accessibilityLabel(localized("languages_dictate_in"))
             .accessibilityValue(current)
         }
     }
 
-    private var current: String {
-        let language = app.settings.value.language.flatMap { app.packs.catalogue.language($0) }
-        return language?.displayName() ?? localized("languages_auto")
-    }
-}
-
-struct LanguagePicker: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        let chosen = Binding<String?>(
+    private var chosen: Binding<String?> {
+        Binding(
             get: { app.settings.value.language },
             set: { code in app.settings.update { $0.with(\.language, code) } }
         )
-        Picker(localized("languages_dictate_in"), selection: chosen) {
-            Text(localized("languages_auto")).tag(String?.none)
-            ForEach(app.settings.value.languages.compactMap(app.packs.catalogue.language)) { language in
-                Text(language.displayName()).tag(String?.some(language.code))
-            }
-        }
+    }
+
+    private var current: String {
+        let language = app.settings.value.language.flatMap { app.packs.catalogue.language($0) }
+        return language?.displayName() ?? localized("languages_auto_short")
     }
 }
 
-struct LanguageName: View {
+/// A language in a list. What it calls itself helps those who cannot read the app's language.
+struct LanguageRow<Value: View>: View {
     let language: Language
+    @ViewBuilder let value: Value
 
     var body: some View {
-        VStack(alignment: .leading) {
-            Text(language.displayName()).foregroundStyle(Theme.text)
-            if language.nativeName != language.displayName() {
-                Text(language.nativeName)
-                    .font(Theme.captionFont)
-                    .foregroundStyle(Theme.secondaryText)
+        HStack(spacing: Theme.spacing) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(language.displayName()).font(Theme.noteFont)
+                if language.nativeName != language.displayName() { Caption(language.nativeName) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            value
+                .font(Theme.captionFont)
+                .foregroundStyle(Theme.secondaryText)
         }
+        .frame(minHeight: 58)
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// All languages, with search.
-struct LanguageList<Row: View>: View {
-    @Environment(AppModel.self) private var app
-    @State private var query = ""
-    @State private var first: [String]
-    private let row: (Language) -> Row
-
-    /// The languages in `first` stay on top even if it changes, so that no row jumps away from the finger.
-    init(first: [String] = [], @ViewBuilder row: @escaping (Language) -> Row) {
-        _first = State(initialValue: first)
-        self.row = row
-    }
-
-    var body: some View {
-        List(found) { row($0) }
-            .searchable(
-                text: $query,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: localized("languages_search")
-            )
-    }
-
-    private var found: [Language] {
-        app.packs.catalogue.languages
+extension Catalogue {
+    /// Those in `first` stay on top, and the rest follow by name.
+    func languages(matching query: String, first: [String] = []) -> [Language] {
+        languages
             .filter { query.isEmpty || $0.matches(query) }
             .sorted { one, other in
                 let isFirst = first.contains(one.code)
@@ -103,20 +85,25 @@ struct DownloadStatus: View {
         if let download = app.packs.download(of: code) {
             switch download {
             case .waiting:
-                Text(localized("languages_waiting")).font(Theme.captionFont)
+                Caption(localized("languages_waiting"))
             case .running:
-                ProgressView(value: download.fraction) {
-                    Text(localized("languages_downloading", String(Int(download.fraction * 100))))
-                        .font(Theme.captionFont)
+                VStack(alignment: .leading, spacing: 8) {
+                    Caption(localized("languages_downloading", String(Int(download.fraction * 100))))
+                    Theme.line
+                        .overlay(alignment: .leading) {
+                            Theme.text.scaleEffect(x: download.fraction, anchor: .leading)
+                        }
+                        .frame(height: 1.5)
+                        .animation(.linear(duration: 0.3), value: download.fraction)
                 }
+                .accessibilityElement(children: .combine)
             case .failed(let failure):
                 HStack {
                     Text(failure.message)
                         .font(Theme.captionFont)
-                        .foregroundStyle(Theme.warning)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Button(localized("common_try_again")) { app.packs.downloadMissing() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(CapsuleStyle(isMain: false))
                 }
             }
         }

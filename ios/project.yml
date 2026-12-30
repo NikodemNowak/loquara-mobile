@@ -17,7 +17,7 @@ settings:
     GENERATE_INFOPLIST_FILE: NO
 
 targetTemplates:
-  # Shared: everywhere. Speech: the app and the keyboard. Activity: the app and the widget. Core: the app.
+  # Shared: everywhere. Speech and Look: the app and the keyboard. Activity: the app and the widget. Core: the app.
   Bundle:
     platform: iOS
     sources:
@@ -35,7 +35,7 @@ targets:
   Loquara:
     templates: [Bundle]
     type: application
-    sources: [Activity, Core, Speech]
+    sources: [Activity, Core, Look, Speech]
     dependencies:
       - framework: Frameworks/LoquaraCore.xcframework
         embed: false
@@ -50,7 +50,7 @@ targets:
   LoquaraKeyboard:
     templates: [Bundle]
     type: app-extension
-    sources: [Speech]
+    sources: [Look, Speech]
     dependencies:
       - framework: Frameworks/LoquaraCore.xcframework
         embed: false
@@ -96,6 +96,7 @@ targets:
           - Info.plist
           - "*.entitlements"
           - Localization
+      - path: Look
       - path: Shared
       - path: Speech
       - path: ../crates/loquara-core/tests/audio

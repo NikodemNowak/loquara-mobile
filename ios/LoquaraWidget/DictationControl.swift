@@ -7,7 +7,7 @@ struct DictationControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "io.loquara.mobile.recordcontrol") {
             ControlWidgetButton(action: ToggleDictationIntent()) {
-                Label(localized("record_start"), systemImage: "mic.fill")
+                Label(localized("record_start"), image: "loquara")
             }
         }
         .displayName("Loquara")

@@ -1,50 +1,45 @@
 import SwiftUI
 
-/// The bottom of the notes: what just happened, the language and the button to dictate.
-struct DictateBar: View {
+/// What just happened, above the bar: an error, a deleted note, a language on its way.
+struct Notices: View {
     @Environment(AppModel.self) private var app
+    let error: DictationError?
 
     var body: some View {
-        VStack(spacing: Theme.spacing) {
-            message
-            HStack {
-                LanguageMenu()
-                Spacer()
-                RecordControl(phase: app.dictation.state.phase) { app.recording.toggle() }
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity)
-        .background(.bar)
-    }
-
-    @ViewBuilder private var message: some View {
-        if let error = app.dictation.state.error {
-            ErrorMessage(error: error)
+        if let error {
+            ErrorNotice(error: error)
         } else if let deleted = app.deletedNote {
-            MessageBar(text: localized("notes_deleted")) {
+            Notice(text: localized("notes_deleted")) {
                 Button(localized("common_undo")) { app.restoreDeletedNote() }
             }
             .task(id: deleted.id) {
                 try? await Task.sleep(for: .seconds(6))
                 if !Task.isCancelled { app.deletedNote = nil }
             }
-        } else if let preparing = app.settings.value.languages.first(where: { app.packs.download(of: $0) != nil }) {
-            VStack {
+        } else if let preparing {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(localized("languages_preparing")).font(Theme.captionFont)
                 DownloadStatus(code: preparing)
             }
+            .padding(.horizontal, Theme.margin)
         }
+    }
+
+    private var preparing: String? {
+        #if DEBUG
+        if Demo.shared != nil { return nil }
+        #endif
+        return app.settings.value.languages.first { app.packs.download(of: $0) != nil }
     }
 }
 
-private struct ErrorMessage: View {
+private struct ErrorNotice: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
     let error: DictationError
 
     var body: some View {
-        MessageBar(text: error.message) {
+        Notice(text: error.message) {
             switch error {
             case .microphoneDenied:
                 Button(localized("common_open_settings")) {
@@ -55,25 +50,27 @@ private struct ErrorMessage: View {
             default:
                 EmptyView()
             }
-            Button(localized("common_close"), systemImage: "xmark") { app.dictation.dismissError() }
-                .labelStyle(.iconOnly)
+            IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.dismissError() }
         }
     }
 }
 
-private struct MessageBar<Actions: View>: View {
+private struct Notice<Actions: View>: View {
     let text: String
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        HStack {
+        HStack(spacing: Theme.spacing) {
             Text(text)
                 .font(Theme.captionFont)
                 .frame(maxWidth: .infinity, alignment: .leading)
             actions
+                .font(Theme.labelFont)
+                .buttonStyle(PressedStyle())
+                .frame(minHeight: Theme.minimumTarget)
         }
-        .padding(12)
-        .background(Theme.surface, in: .rect(cornerRadius: Theme.cornerRadius))
+        .padding(.horizontal, Theme.margin)
+        .transition(.opacity)
         .onAppear { AccessibilityNotification.Announcement(text).post() }
     }
 }
