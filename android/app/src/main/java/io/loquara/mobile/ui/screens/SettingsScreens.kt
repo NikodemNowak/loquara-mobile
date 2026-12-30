@@ -136,6 +136,7 @@ fun SettingsScreen(app: LoquaraApp, navigator: Navigator) {
             text = { Text(stringResource(R.string.settings_delete_all_confirm)) },
             confirmButton = {
                 TextButton(onClick = {
+                    app.dictation.pending.clear()
                     app.notes.deleteAll()
                     confirmDelete = false
                 }) { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) }

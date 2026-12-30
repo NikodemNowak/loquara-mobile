@@ -17,6 +17,8 @@ android {
         versionCode = 3
         versionName = "0.3.0"
 
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
         ndk {
             // Phones only need arm64; emulator builds pass -PloquaraAbis=x86_64.
             abiFilters += (providers.gradleProperty("loquaraAbis").orNull ?: "arm64-v8a").split(",")
@@ -55,6 +57,7 @@ android {
             version = "3.22.1"
         }
     }
+    sourceSets["androidTest"].assets.srcDir("../../crates/loquara-core/tests/audio")
     testOptions.unitTests.isIncludeAndroidResources = true
     lint {
         warningsAsErrors = true
@@ -90,4 +93,7 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.43.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.43.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

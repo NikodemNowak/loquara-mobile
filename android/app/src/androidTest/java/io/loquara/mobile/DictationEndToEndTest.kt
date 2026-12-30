@@ -1,0 +1,188 @@
+package io.loquara.mobile
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.EditText
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import io.loquara.mobile.dictation.Phase
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Goes from a fresh install to dictated text with the real model, which it downloads. A recording
+ * stands in for the microphone. Pictures land in the app's files/pictures folder.
+ */
+@RunWith(AndroidJUnit4::class)
+class DictationEndToEndTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val device = UiDevice.getInstance(instrumentation)
+    private val context: Context = instrumentation.targetContext
+    private val app = context.app
+
+    @Before
+    fun setUp() {
+        device.wakeUp()
+        shell("wm dismiss-keyguard")
+        speak("en.wav")
+    }
+
+    @Test
+    fun dictates_in_the_app_the_tile_and_the_keyboard() {
+        open()
+        tap(R.string.common_continue)
+        app.packs.add(listOf("en", "pl"))
+        app.settings.update { it.copy(onboarded = true) }
+        waitUntil(DOWNLOAD_MS) { app.packs.usableLanguages().size == 2 }
+
+        app()
+        tile()
+        keyboard()
+        foreignAppCannotRecord()
+    }
+
+    private fun app() {
+        tapDescription(R.string.record_start)
+        finishAfterSpeaking(ENGLISH)
+        assertNotNull(device.wait(Until.findObject(By.textContains("thousands of miles")), WAIT_MS))
+        picture("app-english")
+
+        speak("pl.wav")
+        tapDescription(R.string.record_start)
+        Thread.sleep(SPEECH_MS)
+        picture("recording")
+        tap(R.string.record_finish)
+        waitForNote(POLISH)
+        assertEquals("pl", newest().language)
+    }
+
+    private fun tile() {
+        speak("en.wav")
+        val component = "${context.packageName}/io.loquara.mobile.dictation.DictationTileService"
+        shell("cmd statusbar add-tile $component")
+        context.startActivity(settings())
+        assertTrue(device.wait(Until.hasObject(By.pkg(SETTINGS)), WAIT_MS))
+        shell("cmd statusbar expand-settings")
+        Thread.sleep(1_000)
+        shell("cmd statusbar click-tile $component")
+        waitUntil { app.dictation.state.value.phase == Phase.Recording }
+        shell("cmd statusbar collapse")
+        assertTrue("The current app stays open", device.wait(Until.hasObject(By.pkg(SETTINGS)), WAIT_MS))
+        picture("tile")
+        Thread.sleep(SPEECH_MS)
+        shell("cmd statusbar expand-settings")
+        shell("cmd statusbar click-tile $component")
+        waitForNote(ENGLISH)
+        shell("cmd statusbar collapse")
+        assertTrue(device.wait(Until.hasObject(By.pkg(SETTINGS)), WAIT_MS))
+    }
+
+    private fun keyboard() {
+        val ime = "${context.packageName}/.ime.LoquaraImeService"
+        shell("ime enable $ime")
+        shell("ime set $ime")
+        val contact = Intent(Intent.ACTION_INSERT, Uri.parse("content://com.android.contacts/contacts"))
+        context.startActivity(contact.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        val field = device.wait(Until.findObject(By.clazz(EditText::class.java)), WAIT_MS)
+        field.click()
+        tapDescription(R.string.record_start)
+        Thread.sleep(SPEECH_MS)
+        picture("keyboard")
+        tapDescription(R.string.record_finish)
+        waitForNote(ENGLISH)
+        waitUntil { field().text.orEmpty().contains("thousands of miles") }
+        picture("keyboard-inserted")
+
+        val length = field().text.length
+        tapDescription(R.string.keyboard_backspace)
+        waitUntil { field().text.length == length - 1 }
+        device.pressBack()
+        field().click()
+        Thread.sleep(1_000)
+        assertEquals("The text is inserted once", length - 1, field().text.length)
+        device.pressHome()
+    }
+
+    private fun foreignAppCannotRecord() {
+        shell("am start -n ${context.packageName}/.MainActivity --ez dictate true -a io.loquara.mobile.START")
+        Thread.sleep(2_000)
+        assertEquals(Phase.Idle, app.dictation.state.value.phase)
+        picture("notes")
+    }
+
+    private fun field(): UiObject2 = device.findObject(By.clazz(EditText::class.java))
+
+    private fun finishAfterSpeaking(expected: String) {
+        Thread.sleep(SPEECH_MS)
+        tap(R.string.record_finish)
+        waitForNote(expected)
+    }
+
+    private fun newest() = app.notes.notes.value!!.first()
+
+    private fun waitForNote(expected: String) {
+        waitUntil { app.dictation.state.value.lastNote != null }
+        assertTrue(newest().text, newest().text.contains(expected))
+    }
+
+    private fun speak(asset: String) = instrumentation.context.assets.open(asset).use { input ->
+        File(context.filesDir, "test.wav").outputStream().use(input::copyTo)
+    }
+
+    private fun open() = context.startActivity(
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+
+    private fun settings() = Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    private fun tap(text: Int) = tap(By.text(context.getString(text)))
+
+    private fun tapDescription(text: Int) = tap(By.desc(context.getString(text)))
+
+    private fun tap(what: BySelector) {
+        val found = device.wait(Until.findObject(what), WAIT_MS)
+        if (found == null) picture("missing")
+        assertNotNull("$what is not on the screen", found)
+        found.click()
+    }
+
+    private fun waitUntil(timeout: Long = WAIT_MS, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeout
+        while (!condition()) {
+            if (System.currentTimeMillis() > end) {
+                picture("timeout")
+                throw AssertionError("Timed out: ${app.dictation.state.value} ${app.packs.state.value}")
+            }
+            Thread.sleep(100)
+        }
+    }
+
+    private fun picture(name: String) {
+        val folder = File(context.getExternalFilesDir(null), "pictures").apply { mkdirs() }
+        device.takeScreenshot(File(folder, "$name.png"))
+    }
+
+    private fun shell(command: String) = device.executeShellCommand(command)
+
+    private companion object {
+        const val SETTINGS = "com.android.settings"
+        const val WAIT_MS = 15_000L
+        const val DOWNLOAD_MS = 180_000L
+
+        /** As long as the longer recording. */
+        const val SPEECH_MS = 8_500L
+        const val ENGLISH = "thousands of miles"
+        const val POLISH = "biura podróży"
+    }
+}

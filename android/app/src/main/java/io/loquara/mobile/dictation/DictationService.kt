@@ -189,10 +189,12 @@ class DictationService : Service() {
         /** Whether [start] can work. When not, the app's screen has to explain or ask first. */
         fun canStart(context: Context) = hasPermission(context) && context.app.packs.usableLanguages().isNotEmpty()
 
-        fun start(context: Context) {
+        /** @param target the app that should receive the text, see [PendingText] */
+        fun start(context: Context, target: String? = null) {
             val dictation = context.app.dictation
             if (dictation.state.value.phase != Phase.Idle) return
             dictation.dismissError()
+            dictation.pending.expect(target)
             try {
                 ContextCompat.startForegroundService(context, intent(context, ACTION_START))
             } catch (e: IllegalStateException) {
