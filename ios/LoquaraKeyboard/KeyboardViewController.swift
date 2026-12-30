@@ -5,6 +5,9 @@ import UIKit
 final class KeyboardViewController: UIInputViewController, KeyboardHost {
     private static let receiveOnce: Void = DarwinNotification.stateChanged.startReceiving()
 
+    /// iOS makes a new keyboard for every field, often in the same process.
+    private static let core = RustSpeechCore(root: AppGroup.packs, savesMemory: true)
+
     private let shared = SharedState.group
     private let microphone = WebMicrophone()
     private lazy var model = makeModel()
@@ -84,6 +87,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        MemoryUse.log("when the keyboard is gone")
     }
 
     func toggleDictation() {
@@ -114,7 +118,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     private func makeModel() -> KeyboardModel {
         let settings = SettingsStore()
         let dictation = KeyboardDictation(
-            core: RustSpeechCore(root: AppGroup.packs, savesMemory: true),
+            core: Self.core,
             microphone: microphone,
             settings: settings,
             shared: shared,

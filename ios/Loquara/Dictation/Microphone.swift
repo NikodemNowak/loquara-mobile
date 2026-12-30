@@ -190,6 +190,7 @@ final class Microphone: AudioCapture {
         // Objective-C exception that Swift cannot catch.
         input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: Self.tap(into: outlet))
         engine.prepare()
+        outlet.reset()
         try engine.start()
         Diary.note("microphone: opened, \(Int(format.sampleRate)) Hz, \(route)")
     }
@@ -362,12 +363,24 @@ private final class Outlet: @unchecked Sendable {
     private var current: SampleSink?
     private var count = 0
     private var silentSince: Date?
+    private var hasHeard = false
 
     /// How many pieces of sound came so far, heard by somebody or not.
     var arrivals: Int { lock.withLock { count } }
 
-    /// Only zeros for a while. A working microphone always hears some noise.
-    var isSilent: Bool { lock.withLock { silentSince.map { -$0.timeIntervalSinceNow > 2 } ?? false } }
+    /// Only zeros for a while, though a microphone always hears some noise. One that worked gets more time:
+    /// headsets may be silent between words, and opening it again would cost the next ones.
+    var isSilent: Bool {
+        lock.withLock { silentSince.map { -$0.timeIntervalSinceNow > (hasHeard ? 10 : 2) } ?? false }
+    }
+
+    /// A microphone was opened, so what the last one did no longer counts.
+    func reset() {
+        lock.withLock {
+            silentSince = nil
+            hasHeard = false
+        }
+    }
 
     func note(_ buffer: AVAudioPCMBuffer) {
         let samples = UnsafeBufferPointer(start: buffer.floatChannelData?[0], count: Int(buffer.frameLength))
@@ -375,6 +388,7 @@ private final class Outlet: @unchecked Sendable {
         lock.withLock {
             count += 1
             silentSince = hasSound ? nil : silentSince ?? .now
+            if hasSound { hasHeard = true }
         }
     }
 

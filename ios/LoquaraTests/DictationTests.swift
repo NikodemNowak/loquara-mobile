@@ -228,10 +228,10 @@ final class DictationTests: XCTestCase {
         leaveAlone(since: now - 60)
         let transcribing = expectation(description: "transcribing")
         let deleted = DispatchSemaphore(value: 0)
-        core.stream = {
+        core.transcript = Transcript(text: "Too late.", language: "en")
+        core.duringRecognition = {
             transcribing.fulfill()
             deleted.wait()
-            return FakeStream(phrases: ["Too late."])
         }
         let recovery = Task { await dictation.recover(from: [recordings]) }
         await fulfillment(of: [transcribing], timeout: 10)

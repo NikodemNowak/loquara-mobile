@@ -69,14 +69,14 @@ final class QATests: XCTestCase {
         tap("Copy"); snap("22_copied")
         tap("Delete"); sleep(1); snap("23_deleted"); tap("Undo"); sleep(1); snap("24_undone")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'old note one' AND label CONTAINS 'X'")).firstMatch.exists, "edit or undo lost")
-        let search = app.searchFields.firstMatch
+        let search = app.textFields.firstMatch
         tap("Search notes"); sleep(1)
         if need(search, "search") { search.tap(); search.typeText("two"); sleep(1); snap("25_search"); search.typeText("zzz"); sleep(1); snap("26_no_results")
             for l in ["Cancel", "Close", "close"] where app.buttons[l].exists { app.buttons[l].firstMatch.tap(); break } }
         sleep(1); tap("Settings"); sleep(1); snap("30_settings")
         tap("Languages"); sleep(1); snap("31_languages")
         if app.buttons["Add a language"].exists { tap("Add a language"); sleep(1) }; snap("32_add")
-        let s2 = app.searchFields.firstMatch
+        let s2 = app.textFields.firstMatch
         if need(s2, "language search") { s2.tap(); s2.typeText("ukr"); sleep(1); snap("33_add_search")
             app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ukrainian'")).firstMatch.tap(); sleep(2); snap("34_adding"); if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap(); sleep(2) } else { print("QA: downloaded before it could be cancelled") }; snap("35_cancelled") }
         for _ in 0..<3 where !app.buttons["Vocabulary"].exists { back(); sleep(1) }
@@ -163,7 +163,7 @@ final class QATests: XCTestCase {
     /// The keyboard's button and not one of Contacts with the same name.
     func own(_ l: String) -> XCUIElement? {
         for _ in 0..<4 {
-            if let e = contacts.buttons.matching(identifier: l).allElementsBoundByIndex.first(where: { $0.frame.minY > 350 }) { place = e.frame; return e }
+            if let e = contacts.buttons.matching(identifier: l).allElementsBoundByIndex.first(where: { (350..<700).contains($0.frame.minY) }) { place = e.frame; return e }
             sleep(1)
         }
         return nil
@@ -186,13 +186,15 @@ final class QATests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 6)); field.tap(); sleep(2)
         let paste = contacts.buttons["Paste last note"].firstMatch
         let tutorial = contacts.descendants(matching: .any).matching(NSPredicate(format: "label == 'Continue'")).firstMatch
-        for _ in 0..<6 where !paste.exists {
+        // While something is recorded the keyboard has other buttons.
+        var isShown: Bool { paste.exists || contacts.buttons["Discard"].exists }
+        for _ in 0..<6 where !isShown {
             if tutorial.exists { print("QA: tutorial"); tutorial.tap(); sleep(2) }
             for l in ["Next keyboard", "Next Keyboard", "Emoji"] where contacts.buttons[l].exists { contacts.buttons[l].firstMatch.tap(); break }
             sleep(2)
         }
-        if !paste.exists { print("QA: \(contacts.debugDescription)"); snap("missing_keyboard"); XCTFail("keyboard not shown") }
-        return paste.exists
+        if !isShown { print("QA: \(contacts.debugDescription)"); snap("missing_keyboard"); XCTFail("keyboard not shown") }
+        return isShown
     }
 
     /// Everything typed since `before`, once it has stopped changing.
@@ -212,7 +214,7 @@ final class QATests: XCTestCase {
         guard showKeyboard() else { return }
         snap("60_keyboard")
         contacts.buttons["Paste last note"].firstMatch.tap(); sleep(1); XCTAssertGreaterThan(value().count, 5)
-        contacts.buttons["Delete character"].firstMatch.press(forDuration: 6); sleep(1); snap("61_backspace")
+        contacts.descendants(matching: .any)["Delete character"].firstMatch.press(forDuration: 6); sleep(1); snap("61_backspace")
         var before = value()
         press("Dictate")
         if app.wait(for: .runningForeground, timeout: 8) {

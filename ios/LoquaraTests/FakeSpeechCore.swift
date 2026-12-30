@@ -28,6 +28,8 @@ final class FakeSpeechCore: SpeechCore, @unchecked Sendable {
     var downloadFailure: DownloadFailure?
     /// Called on the downloading thread.
     var duringDownload: () -> Void = {}
+    /// Called on the recognizing thread.
+    var duringRecognition: () -> Void = {}
     var transcript: Transcript? = Transcript()
     private(set) var downloaded: [String] = []
     private(set) var heardLanguages: [String]?
@@ -55,6 +57,7 @@ final class FakeSpeechCore: SpeechCore, @unchecked Sendable {
     func unload() { unloads += 1 }
 
     func transcribe(_ samples: [Float], languages: [String], vocabulary: [String]) throws -> Transcript {
+        duringRecognition()
         heardLanguages = languages
         heardVocabulary = vocabulary
         heardSamples = samples.count

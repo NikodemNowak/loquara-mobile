@@ -16,7 +16,7 @@ struct DictationLiveActivity: Widget {
                 .environment(\.colorScheme, .dark)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
+                DynamicIslandExpandedRegion(.leading, priority: 1) {
                     Headline(state: context.state).frame(height: 28).padding(.leading, 18)
                 }
                 DynamicIslandExpandedRegion(.trailing) {

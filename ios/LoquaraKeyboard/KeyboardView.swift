@@ -200,8 +200,10 @@ private struct KeyboardStrip: View {
                             .accessibilityValue(model.settings.value.style.title)
                     }
                     if model.hasNote || model.hasPendingText {
-                        chip(localized("keyboard_ios_paste"), isOn: model.hasPendingText) { controller?.pasteLastNote() }
-                            .accessibilityLabel(localized("keyboard_paste_last"))
+                        chip(localized("keyboard_ios_paste"), isOn: model.hasPendingText) {
+                            controller?.pasteLastNote()
+                        }
+                        .accessibilityLabel(localized("keyboard_paste_last"))
                     }
                 }
             }

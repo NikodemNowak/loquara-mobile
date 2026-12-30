@@ -18,9 +18,13 @@ struct DictationBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ZStack {
-                resting.opacity(isBusy ? 0 : 1).disabled(isBusy).accessibilityHidden(isBusy)
-                running.opacity(isBusy ? 1 : 0).disabled(!isBusy).accessibilityHidden(!isBusy)
+                if isBusy {
+                    running.transition(.opacity)
+                } else {
+                    resting.transition(.opacity)
+                }
             }
+            .frame(maxWidth: .infinity)
             DictateButton(phase: isOn ? .recording : state.phase, size: Self.buttonSize) { app.recording.toggle() }
         }
         .font(Theme.labelFont)
@@ -66,10 +70,17 @@ struct DictationBar: View {
 
     private var running: some View {
         ZStack {
-            Button(localized("record_discard")) { app.recording.discard() }
+            if state.phase != .transcribing {
+                Button {
+                    app.recording.discard()
+                } label: {
+                    Text(localized("record_discard"))
+                        .padding(.trailing, 20)
+                        .frame(minWidth: Theme.minimumTarget, minHeight: Theme.minimumTarget, alignment: .leading)
+                }
                 .buttonStyle(PressedStyle())
-                .opacity(state.phase == .transcribing ? 0 : 1)
-                .frame(maxWidth: .infinity, minHeight: Theme.minimumTarget, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Group {
                 if state.phase == .transcribing {
                     Text(localized("record_transcribing"))
@@ -79,6 +90,7 @@ struct DictationBar: View {
             }
             // In the middle of the screen, and not only of what the button leaves.
             .offset(x: Self.buttonSize / 2)
+            .allowsHitTesting(false)
         }
     }
 

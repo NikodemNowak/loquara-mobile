@@ -13,7 +13,9 @@ enum Diary {
 
     static func note(_ event: String) {
         Logger.loquara.notice("\(event, privacy: .public)")
-        let line = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current)) + " " + event
+        let line =
+            Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current)) + " "
+            + event
         queue.async {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let kept = read(file).suffix(maxLines - 1) + [line]
