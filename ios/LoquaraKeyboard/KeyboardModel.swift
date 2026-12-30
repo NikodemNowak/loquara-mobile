@@ -86,7 +86,9 @@ final class KeyboardModel {
     }
 
     private func readStatus() {
-        let status = shared.status.ifAlive(signal.isAlive)
+        var status = shared.status.ifAlive(signal.isAlive)
+        // The app may be suspended and not know it yet.
+        if let id = status.id, shared.orders.isDiscarded(id) { status = DictationStatus() }
         guard status != appStatus else { return }
         let wasHearing = isAppHearing
         appStatus = status

@@ -27,6 +27,8 @@ final class DictationRouter {
     private var appearance = UUID()
     /// Waits for the app to start.
     private var asking: Task<Void, Never>?
+    /// Of the dictation last requested from the app.
+    private var requestedID = UUID()
 
     init(model: KeyboardModel, shared: SharedState, host: KeyboardHost, patience: Duration = .seconds(1)) {
         self.model = model
@@ -59,8 +61,8 @@ final class DictationRouter {
             dictation.finish(isTapped: true)
         case .recording:
             // It may have started anywhere, but the text is wanted here.
-            shared.finishRequest.leave(for: here)
-            DarwinNotification.finishRequested.post()
+            if let id = model.status.id { shared.orders.finish(id, for: here) }
+            DarwinNotification.ordered.post()
             Task {
                 try? await Task.sleep(for: patience)
                 if isAppRecording { host?.open(AppURL.finish) }
@@ -78,12 +80,9 @@ final class DictationRouter {
         asking?.cancel()
         asking = nil
         _ = shared.keyboardRequest.take()
-        shared.discardRequest.leave()
-        DarwinNotification.discardRequested.post()
-        Task {
-            try? await Task.sleep(for: patience)
-            if isAppRecording { shared.status = DictationStatus() }
-        }
+        shared.orders.discard(shared.status.id ?? requestedID)
+        DarwinNotification.ordered.post()
+        model.refresh()
     }
 
     /// The user asks for the text, so it may go anywhere.
@@ -94,7 +93,10 @@ final class DictationRouter {
 
     private var here: TextTarget { TextTarget(keyboard: appearance, document: host?.document) }
 
-    private var isAppRecording: Bool { shared.status.phase == .recording }
+    private var isAppRecording: Bool {
+        model.refresh()
+        return model.appStatus.phase == .recording
+    }
 
     private func start() {
         guard model.appStatus.isStandingBy else { return startWithoutStandby() }
@@ -120,6 +122,8 @@ final class DictationRouter {
     }
 
     private func leaveRequest() {
-        shared.keyboardRequest.leave(for: TextTarget(document: host?.document))
+        requestedID = UUID()
+        let target = TextTarget(document: host?.document)
+        shared.keyboardRequest.leave(SharedState.Start(id: requestedID, target: target))
     }
 }

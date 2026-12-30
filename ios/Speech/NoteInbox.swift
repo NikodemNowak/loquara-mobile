@@ -26,6 +26,11 @@ struct NoteInbox {
         }
     }
 
+    func deleteAll() {
+        let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        for file in files ?? [] { try? FileManager.default.removeItem(at: file) }
+    }
+
     /// Deletes the waiting notes once `save` has kept them.
     func empty(into save: ([Entry]) throws -> Void) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []

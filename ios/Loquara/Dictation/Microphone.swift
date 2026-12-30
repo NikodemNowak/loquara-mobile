@@ -16,6 +16,7 @@ final class Microphone: AudioCapture {
     ]
 
     var onPaused: (Bool) -> Void = { _ in }
+    var beforeResuming: () -> Void = {}
 
     private let session = AVAudioSession.sharedInstance()
     private var engine = AVAudioEngine()
@@ -170,6 +171,7 @@ final class Microphone: AudioCapture {
 
     /// For a changed route or choice. Keeps what was already said.
     private func reopen() {
+        beforeResuming()
         guard use != .off, !isPaused else { return }
         do {
             try open()
@@ -198,6 +200,8 @@ final class Microphone: AudioCapture {
             defer { time.end() }
             var delays = Self.resumeDelays[...]
             while !Task.isCancelled, isPaused {
+                beforeResuming()
+                guard isPaused else { return }
                 if (try? open()) != nil {
                     isPaused = false
                     return onPaused(false)

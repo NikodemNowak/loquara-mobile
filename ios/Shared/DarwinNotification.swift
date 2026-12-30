@@ -10,10 +10,8 @@ enum DarwinNotification: String {
     /// The app runs in the background while it stands by, so it can start without being opened. It checks
     /// for the keyboard's mark, as any app can post this.
     case startRequested = "io.loquara.mobile.startRequested"
-    /// The same while it records. Anybody may finish.
-    case finishRequested = "io.loquara.mobile.stopRequested"
-    /// Needs a mark too.
-    case discardRequested = "io.loquara.mobile.discardRequested"
+    /// The keyboard left something in `DictationOrders`.
+    case ordered = "io.loquara.mobile.ordered"
     case keyboardAppeared = "io.loquara.mobile.keyboardAppeared"
 
     var name: Notification.Name { Notification.Name(rawValue) }

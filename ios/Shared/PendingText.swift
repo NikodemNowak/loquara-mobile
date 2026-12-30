@@ -26,7 +26,7 @@ struct PendingText {
 
     /// A dictation begins, or a keyboard finishes it.
     func expect(_ target: TextTarget?) {
-        defaults.removeObject(forKey: Self.offerKey)
+        forgetOffer()
         write(target, Self.expectedKey)
     }
 
@@ -50,7 +50,7 @@ struct PendingText {
     /// For when the user asks for it.
     func takeAnywhere(now: Date = .now) -> String? {
         guard let offer else { return nil }
-        defaults.removeObject(forKey: Self.offerKey)
+        forgetOffer()
         return offer.isFresh(at: now) ? offer.text : nil
     }
 
@@ -61,12 +61,12 @@ struct PendingText {
 
     /// Forgets the text of a deleted note.
     func forget(_ text: String) {
-        if offer?.text == text { clear() }
+        if offer?.text == text { forgetOffer() }
     }
 
-    func clear() {
+    /// A dictation that still runs gets its text through.
+    func forgetOffer() {
         defaults.removeObject(forKey: Self.offerKey)
-        defaults.removeObject(forKey: Self.expectedKey)
     }
 
     private func read<Value: Decodable>(_ key: String) -> Value? {

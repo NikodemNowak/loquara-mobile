@@ -5,6 +5,7 @@ import Foundation
 final class Recording: @unchecked Sendable {
     static let sampleRate = 16_000
 
+    let id: UUID
     let startedAt: Date
     private let lock = NSLock()
     private var file: URL
@@ -13,9 +14,10 @@ final class Recording: @unchecked Sendable {
     /// What the disk had no room for.
     private var rest: [Int16] = []
 
-    fileprivate init(file: URL, startedAt: Date) {
+    fileprivate init(file: URL, name: RecordingFolder.Name) {
         self.file = file
-        self.startedAt = startedAt
+        id = name.id
+        startedAt = name.startedAt
         descriptor = open(file.path(percentEncoded: false), O_RDWR)
         if descriptor >= 0 { written = Int(lseek(descriptor, 0, SEEK_END)) / MemoryLayout<Int16>.size }
     }
@@ -73,7 +75,7 @@ final class Recording: @unchecked Sendable {
     private func rename(_ change: (Int) -> Int) {
         lock.withLock {
             let attempts = change(RecordingFolder.Name(file)?.attempts ?? 0)
-            let name = RecordingFolder.Name(startedAt: startedAt, attempts: attempts)
+            let name = RecordingFolder.Name(id: id, startedAt: startedAt, attempts: attempts)
             let renamed = file.deletingLastPathComponent().appending(path: name.text)
             if rename(file, to: renamed) { file = renamed }
         }
@@ -95,23 +97,24 @@ struct RecordingFolder {
     /// A recording that keeps ending the process would end it at every launch.
     static let maxAttempts = 2
     /// The keyboard may still be writing to a younger file.
-    private static let quietTime: TimeInterval = 10
+    static let quietTime: TimeInterval = 10
     private static let shortest = Recording.sampleRate / 2
 
     let url: URL
 
-    func begin(now: Date = .now) -> Recording {
+    func begin(id: UUID = UUID(), now: Date = .now) -> Recording {
         let manager = FileManager.default
         try? manager.createDirectory(at: url, withIntermediateDirectories: true)
         var folder = url
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
-        let file = url.appending(path: Name(startedAt: now, attempts: 0).text)
+        let name = Name(id: id, startedAt: now, attempts: 0)
+        let file = url.appending(path: name.text)
         // Recording goes on while the phone is locked.
         let attributes = [FileAttributeKey.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         manager.createFile(atPath: file.path(percentEncoded: false), contents: nil, attributes: attributes)
-        return Recording(file: file, startedAt: now)
+        return Recording(file: file, name: name)
     }
 
     /// Oldest first. Deletes those with nothing to recognize.
@@ -121,7 +124,7 @@ struct RecordingFolder {
         let recordings = (files ?? []).compactMap { file -> Recording? in
             let changedAt = try? file.resourceValues(forKeys: keys).contentModificationDate
             guard let name = Name(file), now.timeIntervalSince(changedAt ?? now) >= Self.quietTime else { return nil }
-            let recording = Recording(file: file, startedAt: name.startedAt)
+            let recording = Recording(file: file, name: name)
             guard name.attempts < Self.maxAttempts, recording.count >= Self.shortest else {
                 recording.delete()
                 return nil
@@ -131,23 +134,40 @@ struct RecordingFolder {
         return recordings.sorted { $0.startedAt < $1.startedAt }
     }
 
-    /// `<milliseconds since 1970>-<attempts>.pcm`
+    /// Of all recordings here, also those still being written.
+    var ids: [UUID] {
+        let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+        return (files ?? []).compactMap { Name($0)?.id }
+    }
+
+    /// `<milliseconds since 1970>_<id>_<attempts>.pcm`
     fileprivate struct Name {
+        let id: UUID
         let startedAt: Date
         let attempts: Int
 
-        var text: String { "\(Int64((startedAt.timeIntervalSince1970 * 1000).rounded()))-\(attempts).pcm" }
+        var text: String {
+            "\(Int64((startedAt.timeIntervalSince1970 * 1000).rounded()))_\(id.uuidString)_\(attempts).pcm"
+        }
 
-        init(startedAt: Date, attempts: Int) {
+        init(id: UUID, startedAt: Date, attempts: Int) {
+            self.id = id
             self.startedAt = startedAt
             self.attempts = attempts
         }
 
         init?(_ file: URL) {
-            let parts = file.deletingPathExtension().lastPathComponent.split(separator: "-").compactMap { Int64($0) }
-            guard file.pathExtension == "pcm", parts.count == 2 else { return nil }
-            startedAt = Date(timeIntervalSince1970: Double(parts[0]) / 1000)
-            attempts = Int(parts[1])
+            let parts = file.deletingPathExtension().lastPathComponent.split(separator: "_").map(String.init)
+            guard
+                file.pathExtension == "pcm",
+                parts.count == 3,
+                let milliseconds = Int64(parts[0]),
+                let id = UUID(uuidString: parts[1]),
+                let attempts = Int(parts[2])
+            else { return nil }
+            self.id = id
+            startedAt = Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+            self.attempts = attempts
         }
     }
 }

@@ -30,6 +30,8 @@ enum DictationError: String, Codable {
 /// What the keyboard shows about the app's dictation.
 struct DictationStatus: Codable, Equatable {
     var phase = DictationPhase.idle
+    /// Of the running dictation, for `DictationOrders`.
+    var id: UUID?
     var error: DictationError?
     var startedAt: Date?
     /// The newest pieces of text recognized so far, in order.

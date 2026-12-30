@@ -39,7 +39,7 @@ final class SharedStateTests: XCTestCase {
         state.pending.forget("hello")
         XCTAssertNil(state.pending.take(at: field, now: start))
         dictate(for: field)
-        state.pending.clear()
+        state.pending.forgetOffer()
         XCTAssertNil(state.pending.take(at: field, now: start))
         dictate(for: field)
         state.pending.forget("another note")
@@ -51,10 +51,11 @@ final class SharedStateTests: XCTestCase {
         state.toggleRequest.leave(now: start)
         XCTAssertTrue(state.toggleRequest.take(now: start + 29))
         XCTAssertFalse(state.toggleRequest.take(now: start + 29))
-        state.keyboardRequest.leave(for: field, now: start)
+        let request = SharedState.Start(id: UUID(), target: field)
+        state.keyboardRequest.leave(request, now: start)
         XCTAssertNil(state.keyboardRequest.take(now: start + 11))
-        state.keyboardRequest.leave(for: field, now: start)
-        XCTAssertEqual(state.keyboardRequest.take(now: start + 9), field)
+        state.keyboardRequest.leave(request, now: start)
+        XCTAssertEqual(state.keyboardRequest.take(now: start + 9), request)
         XCTAssertNil(state.keyboardRequest.take(now: start + 9))
     }
 
@@ -83,6 +84,31 @@ final class SharedStateTests: XCTestCase {
         XCTAssertEqual(state.pending.take(at: field, now: start), "hello")
         state.pending.offer("hello", now: start)
         XCTAssertNil(state.pending.take(at: field, now: start))
+    }
+
+    func testOrdersConcernOneDictationForAnyTime() {
+        let thrownAway = UUID()
+        let finished = UUID()
+        state.orders.discard(thrownAway, now: start)
+        state.orders.finish(finished, for: field, now: start)
+        XCTAssertTrue(state.orders.isDiscarded(thrownAway))
+        XCTAssertNil(state.orders.finishTarget(thrownAway, now: start))
+        XCTAssertFalse(state.orders.isDiscarded(finished))
+        XCTAssertEqual(state.orders.finishTarget(finished, now: start + 1), field)
+        XCTAssertEqual(state.orders.finishTarget(finished, now: start + 3600), TextTarget(), "no place by itself")
+        XCTAssertFalse(state.orders.isDiscarded(UUID()))
+
+        state.orders.finish(thrownAway, for: field, now: start)
+        XCTAssertTrue(state.orders.isDiscarded(thrownAway), "it stays thrown away")
+
+        let later = start + 2 * 24 * 60 * 60
+        state.orders.forgetOld(except: [thrownAway], now: start + 60)
+        XCTAssertNotNil(state.orders.finishTarget(finished, now: start))
+        state.orders.forgetOld(except: [thrownAway], now: later)
+        XCTAssertNil(state.orders.finishTarget(finished, now: start))
+        XCTAssertTrue(state.orders.isDiscarded(thrownAway), "its recording is still there")
+        state.orders.forget(thrownAway)
+        XCTAssertFalse(state.orders.isDiscarded(thrownAway))
     }
 
     func testStatusOfAClosedAppDoesNotCount() {

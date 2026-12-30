@@ -64,7 +64,7 @@ final class AppModel {
 
     func delete(_ note: Note) {
         notes.delete(note.id)
-        state.pending.forget(note.text)
+        recording.forget(note)
         deletedNote = note
     }
 
@@ -75,7 +75,7 @@ final class AppModel {
 
     func deleteAllNotes() {
         notes.deleteAll()
-        state.pending.clear()
+        recording.forgetAll(recordings: [.app, .keyboard], inbox: .group)
         deletedNote = nil
     }
 
@@ -111,7 +111,7 @@ final class AppModel {
 
     private func observeSystem() {
         let requests: [DarwinNotification] = [
-            .settingsChanged, .keyboardAppeared, .startRequested, .finishRequested, .discardRequested,
+            .settingsChanged, .keyboardAppeared, .startRequested, .ordered,
         ]
         for request in requests { request.startReceiving() }
         let center = NotificationCenter.default

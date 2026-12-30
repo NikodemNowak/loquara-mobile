@@ -153,13 +153,103 @@ final class DictationTests: XCTestCase {
         await dictation.recover(from: [recordings])
         XCTAssertEqual(notes.notes, [], "it may still be written to")
 
-        for file in try! FileManager.default.contentsOfDirectory(at: recordings.url, includingPropertiesForKeys: nil) {
-            try! FileManager.default.setAttributes([.modificationDate: spokenAt], ofItemAtPath: file.path())
-        }
+        leaveAlone(since: spokenAt)
         await dictation.recover(from: [recordings])
         XCTAssertEqual(notes.notes, [Note(id: 1, text: "Saved.", createdAt: spokenAt, duration: 2, language: "en")])
         XCTAssertEqual(savedRecordings, 0)
         XCTAssertEqual(copied, [], "nobody expects it on the clipboard")
+    }
+
+    private func leaveAlone(since date: Date) {
+        for file in try! FileManager.default.contentsOfDirectory(at: recordings.url, includingPropertiesForKeys: nil) {
+            try! FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path())
+        }
+    }
+
+    func testOrdersOutliveACrash() async {
+        let field = TextTarget(document: UUID())
+        let thrownAway = recordings.begin(now: now - 60)
+        thrownAway.append(twoSeconds)
+        shared.orders.discard(thrownAway.id, now: now - 50)
+        let finished = recordings.begin(now: now - 40)
+        finished.append(twoSeconds)
+        shared.orders.finish(finished.id, for: field, now: now - 30)
+        leaveAlone(since: now - 30)
+        core.transcript = Transcript(text: "Finished.", language: "en")
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes.map(\.createdAt), [now - 40])
+        XCTAssertEqual(shared.pending.take(at: field, now: now), "Finished.")
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testDictationDiscardedWhileItIsTranscribedMakesNoNote() async {
+        core.transcript = Transcript(text: "Hi.", language: "en")
+        let sink = dictation.open(["en"])
+        dictation.onRecordingStarted()
+        twoSeconds.withUnsafeBufferPointer(sink)
+        shared.orders.discard(dictation.state.id!)
+        dictation.onTranscribing()
+        await dictation.finish()
+        XCTAssertEqual(dictation.state, DictationState())
+        XCTAssertEqual(notes.notes, [])
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    private lazy var inbox = NoteInbox(folder: sandbox.folder.appending(path: "inbox"))
+
+    func testDeletingEverythingLeavesNothing() async {
+        core.transcript = Transcript(text: "Hi.", language: "en")
+        shared.pending.expect(TextTarget(document: UUID()))
+        await dictate()
+        shared.lastNote = "Hi."
+        inbox.put(NoteInbox.Entry(text: "Hi.", createdAt: now, duration: 1, language: "en", trace: []))
+        recordings.begin(now: now - 60).append(twoSeconds)
+        leaveAlone(since: now - 60)
+        recordings.begin(now: now - 1).append(twoSeconds)
+
+        notes.deleteAll()
+        dictation.forgetAll(recordings: [recordings], inbox: inbox)
+        XCTAssertNil(dictation.state.lastNote)
+        XCTAssertNil(shared.lastNote)
+        XCTAssertNil(shared.pending.takeAnywhere(now: now))
+        inbox.empty { _ in XCTFail("the keyboard's note is still there") }
+        XCTAssertEqual(savedRecordings, 1, "the keyboard may still write to the young one")
+
+        leaveAlone(since: now - 20)
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes, [])
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testRecordingRecoveredWhileEverythingIsDeletedMakesNoNote() async {
+        recordings.begin(now: now - 60).append(twoSeconds)
+        leaveAlone(since: now - 60)
+        let transcribing = expectation(description: "transcribing")
+        let deleted = DispatchSemaphore(value: 0)
+        core.stream = {
+            transcribing.fulfill()
+            deleted.wait()
+            return FakeStream(phrases: ["Too late."])
+        }
+        let recovery = Task { await dictation.recover(from: [recordings]) }
+        await fulfillment(of: [transcribing], timeout: 10)
+        dictation.forgetAll(recordings: [recordings], inbox: inbox)
+        deleted.signal()
+        await recovery.value
+        XCTAssertEqual(notes.notes, [])
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testRunningDictationSurvivesDeletingTheOthers() async {
+        core.transcript = Transcript(text: "Hi.", language: "en")
+        let sink = dictation.open(["en"])
+        dictation.onRecordingStarted()
+        twoSeconds.withUnsafeBufferPointer(sink)
+        leaveAlone(since: now - 60)
+        dictation.forgetAll(recordings: [recordings], inbox: inbox)
+        XCTAssertEqual(savedRecordings, 1)
+        await dictation.finish()
+        XCTAssertEqual(notes.notes.map(\.text), ["Hi."])
     }
 
     func testStateOfAKilledAppIsCleared() {

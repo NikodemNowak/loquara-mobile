@@ -58,6 +58,17 @@ final class LiveActivity {
         await ended.end(outcome(state), dismissalPolicy: .after(.now + Self.secondsToRead))
     }
 
+    /// Its note was deleted.
+    func forgetOutcome() async {
+        for shown in Activity<DictationActivity>.activities where shown.id != current?.id {
+            await shown.end(nil, dismissalPolicy: .immediate)
+        }
+        guard let current, current.content.state.stage == .done else { return }
+        var state = current.content.state
+        state.text = ""
+        await current.update(ActivityContent(state: state, staleDate: nil))
+    }
+
     private func outcome(
         _ state: DictationState,
         standsByUntil: Date? = nil

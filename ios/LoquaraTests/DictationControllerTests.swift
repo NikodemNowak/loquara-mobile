@@ -9,6 +9,7 @@ private final class FakeMicrophone: AudioCapture {
     }
 
     var onPaused: (Bool) -> Void = { _ in }
+    var beforeResuming: () -> Void = {}
     var isPermitted = true
     var allowsAsking = true
     var isBroken = false
@@ -61,12 +62,14 @@ final class DictationControllerTests: XCTestCase {
     private let core = FakeSpeechCore()
     private let microphone = FakeMicrophone()
     private let field = TextTarget(document: UUID())
+    private lazy var request = SharedState.Start(id: UUID(), target: field)
     private var isActive = true
     private var now = Date(timeIntervalSince1970: 1_000_000)
     private lazy var shared = SharedState(defaults: sandbox.defaults)
     private lazy var settings = SettingsStore(file: sandbox.settingsFile)
     private lazy var notes = try! NoteStore(path: ":memory:")
     private lazy var packs = LanguagePacks(core: core, settings: settings)
+    private lazy var recordings = RecordingFolder(url: sandbox.folder.appending(path: "recordings"))
     private lazy var dictation = Dictation(
         core: core,
         packs: packs,
@@ -74,7 +77,7 @@ final class DictationControllerTests: XCTestCase {
         notes: notes,
         shared: shared,
         signal: LiveSignal(file: sandbox.folder.appending(path: "signal")),
-        recordings: RecordingFolder(url: sandbox.folder.appending(path: "recordings")),
+        recordings: recordings,
         copy: { _ in }
     )
     private lazy var controller = DictationController(
@@ -123,7 +126,7 @@ final class DictationControllerTests: XCTestCase {
     }
 
     func testCanBeFinishedWhilePaused() async {
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         await controller.open(AppURL.start)?.value
         microphone.hear()
         microphone.onPaused(true)
@@ -164,13 +167,95 @@ final class DictationControllerTests: XCTestCase {
 
     func testOtherAppsCannotDiscard() async {
         await controller.start()
-        NotificationCenter.default.post(name: DarwinNotification.discardRequested.name, object: nil)
-        await Task.yield()
+        shared.orders.discard(UUID())
+        NotificationCenter.default.post(name: DarwinNotification.ordered.name, object: nil)
+        controller.open(AppURL.finish)
         XCTAssertEqual(dictation.state.phase, .recording)
-        shared.discardRequest.leave()
-        NotificationCenter.default.post(name: DarwinNotification.discardRequested.name, object: nil)
-        await Task.yield()
+        shared.orders.discard(dictation.state.id!)
+        NotificationCenter.default.post(name: DarwinNotification.ordered.name, object: nil)
         XCTAssertEqual(dictation.state.phase, .idle)
+    }
+
+    /// iOS suspends the app during a call, so that it hears of the keyboard's orders only afterwards.
+    private func dictateUntilACall() async -> UUID {
+        await controller.start()
+        microphone.hear()
+        microphone.onPaused(true)
+        return dictation.state.id!
+    }
+
+    func testDiscardedDictationDoesNotGoOnAfterACall() async {
+        let wakeUps: [(FakeMicrophone, DictationController) -> Void] = [
+            { microphone, _ in microphone.beforeResuming() },
+            { _, _ in
+                NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+            },
+            { _, _ in
+                NotificationCenter.default.post(name: DarwinNotification.keyboardAppeared.name, object: nil)
+            },
+            { _, controller in controller.finish() },
+        ]
+        for wakeUp in wakeUps {
+            let id = await dictateUntilACall()
+            shared.orders.discard(id, now: .now - 3600)
+            wakeUp(microphone, controller)
+            XCTAssertEqual(microphone.use, .off)
+            XCTAssertEqual(dictation.state, DictationState())
+            XCTAssertEqual(recordings.ids, [])
+            XCTAssertFalse(shared.orders.isDiscarded(id), "carried out")
+        }
+        XCTAssertEqual(notes.notes, [])
+        await controller.start()
+        XCTAssertEqual(dictation.state.phase, .recording, "a later one is not concerned")
+    }
+
+    func testDiscardedDictationIsReplacedByTheActionButton() async {
+        let id = await dictateUntilACall()
+        shared.orders.discard(id)
+        let isDone = await controller.toggleFromIntent()
+        XCTAssertTrue(isDone)
+        XCTAssertEqual(dictation.state.phase, .recording)
+        XCTAssertNotEqual(dictation.state.id, id)
+    }
+
+    func testDictationFinishedDuringACallIsSavedAfterwards() async throws {
+        for (age, appearsByItself) in [(1.0, true), (3600.0, false)] {
+            let id = await dictateUntilACall()
+            shared.orders.finish(id, for: field, now: .now - age)
+            microphone.beforeResuming()
+            XCTAssertEqual(microphone.use, .off, "recording does not go on")
+            try await wait { dictation.state.phase == .idle }
+            XCTAssertEqual(dictation.state.lastNote?.text, "Hello.")
+            XCTAssertEqual(shared.pending.take(at: field) != nil, appearsByItself)
+            XCTAssertEqual(shared.pending.takeAnywhere() != nil, !appearsByItself)
+        }
+        XCTAssertEqual(notes.notes.count, 2)
+    }
+
+    func testKeyboardTakesBackAStart() async {
+        shared.orders.discard(request.id)
+        shared.keyboardRequest.leave(request)
+        await controller.open(AppURL.start)?.value
+        XCTAssertEqual(microphone.use, .off)
+        XCTAssertEqual(dictation.state, DictationState())
+    }
+
+    func testDeletedNoteLeavesNoText() async throws {
+        shared.keyboardRequest.leave(request)
+        await controller.open(AppURL.start)?.value
+        microphone.hear()
+        await controller.finish()?.value
+        let note = try XCTUnwrap(dictation.state.lastNote)
+        var edited = note
+        edited.text = "Changed."
+        var other = note
+        other.id += 1
+        other.text = "Another note."
+        controller.forget(other)
+        XCTAssertEqual(dictation.state.lastNote, note)
+        controller.forget(edited)
+        XCTAssertNil(dictation.state.lastNote)
+        XCTAssertNil(shared.pending.takeAnywhere())
     }
 
     func testProblemsAreExplained() async {
@@ -254,18 +339,20 @@ final class DictationControllerTests: XCTestCase {
     func testOnlyTheKeyboardMayStartWithAURL() async {
         XCTAssertNil(controller.open(AppURL.start), "another app has no mark")
         XCTAssertNil(controller.open(AppURL.open))
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         await controller.open(AppURL.start)?.value
         XCTAssertEqual(dictation.state.phase, .recording)
         XCTAssertTrue(controller.startedFromKeyboard)
         microphone.hear()
+        XCTAssertNil(controller.open(AppURL.finish), "another app has left no order")
+        shared.orders.finish(request.id, for: field)
         await controller.open(AppURL.finish)?.value
         XCTAssertEqual(shared.pending.take(at: field), "Hello.")
     }
 
     func testKeyboardIsRememberedUntilTheAppIsActive() async {
         isActive = false
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         XCTAssertNil(controller.open(AppURL.start))
         isActive = true
         await controller.takeRequest()?.value
@@ -274,9 +361,9 @@ final class DictationControllerTests: XCTestCase {
 
     func testRequestOfAKeyboardDoesNotColourALaterDictation() async {
         isActive = false
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         controller.open(AppURL.start)
-        shared.startRequest.leave(for: field, now: .now - 60)
+        shared.startRequest.leave(request, now: .now - 60)
         isActive = true
         XCTAssertNil(controller.takeRequest(), "too old")
 
@@ -290,7 +377,7 @@ final class DictationControllerTests: XCTestCase {
     }
 
     func testTextFinishedElsewhereWaitsForItsField() async {
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         await controller.open(AppURL.start)?.value
         microphone.hear()
         await controller.finish()?.value
@@ -303,7 +390,7 @@ final class DictationControllerTests: XCTestCase {
         await controller.start()
         microphone.hear()
         let keyboard = TextTarget(keyboard: UUID(), document: UUID())
-        shared.finishRequest.leave(for: keyboard)
+        shared.orders.finish(dictation.state.id!, for: keyboard)
         await controller.finish()?.value
         XCTAssertNil(shared.pending.take(at: field), "another keyboard")
         XCTAssertEqual(shared.pending.take(at: keyboard), "Hello.")
@@ -312,7 +399,7 @@ final class DictationControllerTests: XCTestCase {
     }
 
     private func dictateFromKeyboard() async {
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         await controller.open(AppURL.start)?.value
         microphone.hear()
         await controller.finish()?.value
@@ -326,7 +413,7 @@ final class DictationControllerTests: XCTestCase {
 
         isActive = false
         XCTAssertNil(controller.takeStandbyRequest(), "another app has no mark")
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         await controller.takeStandbyRequest()?.value
         XCTAssertEqual(microphone.use, .recording)
         XCTAssertFalse(shared.status.isStandingBy)
@@ -342,7 +429,7 @@ final class DictationControllerTests: XCTestCase {
         controller.endStandby()
         XCTAssertEqual(microphone.use, .off)
         XCTAssertEqual(shared.status, DictationStatus())
-        shared.keyboardRequest.leave(for: field)
+        shared.keyboardRequest.leave(request)
         XCTAssertNil(controller.takeStandbyRequest())
 
         await dictateFromKeyboard()

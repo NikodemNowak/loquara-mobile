@@ -6,6 +6,9 @@ protocol AudioCapture: AnyObject {
     /// Something took the microphone away, or it is back.
     var onPaused: (Bool) -> Void { get set }
 
+    /// Called before the microphone opens again by itself. `stop()` prevents that.
+    var beforeResuming: () -> Void { get set }
+
     var isPermitted: Bool { get }
 
     /// The sound comes from a headset that could be replaced by the phone.

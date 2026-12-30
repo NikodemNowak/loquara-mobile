@@ -4,6 +4,8 @@ import os
 
 struct DictationState: Equatable {
     var phase = DictationPhase.idle
+    /// Of the running dictation and its recording.
+    var id: UUID?
     /// When recording began.
     var startedAt: Date?
     /// Pieces of text recognized so far, in order. They change only when another language is chosen.
@@ -54,7 +56,11 @@ final class Dictation {
     /// Apart from downloads, which would keep recognition waiting.
     private let worker = Worker("recognition")
     private var take: Take?
+    /// Tells its events from those of earlier ones.
     private var takeID = UUID()
+    private var id = UUID()
+    /// Survives `take` until the text is there.
+    private weak var active: Recording?
     private var languages: [String] = []
     private var recovered: Take?
 
@@ -83,27 +89,30 @@ final class Dictation {
     }
 
     /// Opens a recording in `languages`. It begins with the first samples given to the returned function.
-    func open(_ languages: [String]) -> SampleSink {
+    func open(_ languages: [String], id: UUID = UUID()) -> SampleSink {
         // Recognizing an old recording would keep the new one waiting.
         recovered?.cancel()
         levels = []
         self.languages = languages
-        let id = UUID()
-        takeID = id
+        self.id = id
+        let takeID = UUID()
+        self.takeID = takeID
+        let recording = recordings.begin(id: id, now: clock())
+        active = recording
         let take = Take(
-            recording: recordings.begin(now: clock()),
+            recording: recording,
             recognition: worker,
             openStream: stream(in: languages)
         ) { [weak self, signal] event in
             if case .levels(let levels) = event { signal.add(levels) }
-            Task { @MainActor in self?.handle(event, of: id) }
+            Task { @MainActor in self?.handle(event, of: takeID) }
         }
         self.take = take
         return { take.append($0) }
     }
 
     func onRecordingStarted() {
-        state = DictationState(phase: .recording, startedAt: clock())
+        state = DictationState(phase: .recording, id: id, startedAt: clock())
     }
 
     func onPaused(_ isPaused: Bool) {
@@ -113,6 +122,8 @@ final class Dictation {
     func discard() {
         close()?.discard()
         state = DictationState()
+        // Only now, as until then the keyboard needs it to ignore the old state.
+        shared.orders.forget(id)
     }
 
     func onTranscribing() {
@@ -154,6 +165,7 @@ final class Dictation {
     /// Turns what was recorded into a note.
     func finish() async {
         guard let take = close() else { return fail(.recognitionFailed) }
+        let id = take.recording.id
         let transcript: Transcript
         do {
             transcript = try await take.finish()
@@ -164,9 +176,11 @@ final class Dictation {
             return
         }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        let isDiscarded = shared.orders.isDiscarded(id)
+        guard !text.isEmpty, !isDiscarded else {
             take.discard()
-            state = DictationState(error: .noSpeech)
+            state = DictationState(error: isDiscarded ? nil : .noSpeech)
+            shared.orders.forget(id)
             return
         }
         if settings.value.copyNotes { copy(text) }
@@ -187,9 +201,15 @@ final class Dictation {
     /// Makes notes of recordings that a crash cut off.
     func recover(from folders: [RecordingFolder]) async {
         guard state.phase == .idle, take == nil, recovered == nil else { return }
+        defer { shared.orders.forgetOld(except: Set(folders.flatMap(\.ids)), now: clock()) }
         for recording in folders.flatMap({ $0.leftovers(now: clock()) }) {
             let languages = await packs.usableLanguages()
-            guard state.phase == .idle, take == nil, !languages.isEmpty else { return }
+            guard state.phase == .idle, take == nil else { return }
+            if isUnwanted(recording) {
+                delete(recording)
+                continue
+            }
+            guard !languages.isEmpty else { return }
             recording.beginAttempt()
             let take = Take(recording: recording, recognition: worker, openStream: stream(in: languages))
             recovered = take
@@ -197,9 +217,13 @@ final class Dictation {
             do {
                 let transcript = try await take.finish()
                 let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else {
-                    take.discard()
+                // The user may have deleted everything meanwhile.
+                guard !text.isEmpty, !isUnwanted(recording) else {
+                    delete(recording)
                     continue
+                }
+                if let target = shared.orders.finishTarget(recording.id, now: clock()) {
+                    shared.pending.offer(text, to: target, now: clock())
                 }
                 _ = save(
                     Note(
@@ -216,6 +240,47 @@ final class Dictation {
                 Logger.loquara.error("A recording could not be recovered: \(error)")
             }
         }
+    }
+
+    /// Forgets the outcome if it is this note. False if it is another one.
+    func forget(_ note: Note) -> Bool {
+        guard let last = state.lastNote, last.id == note.id else { return false }
+        // The note may have been edited since.
+        shared.pending.forget(last.text)
+        state.lastNote = nil
+        return true
+    }
+
+    /// Deletes every trace of earlier dictations. One that is still running stays.
+    func forgetAll(recordings folders: [RecordingFolder], inbox: NoteInbox) {
+        shared.notesDeletedAt = clock()
+        recovered?.cancel()
+        inbox.deleteAll()
+        shared.lastNote = nil
+        shared.pending.forgetOffer()
+        state.lastNote = nil
+        deleteUnwanted(in: folders)
+        Task {
+            // Some files are too young to tell whether the keyboard still writes them.
+            try? await Task.sleep(for: .seconds(RecordingFolder.quietTime + 1))
+            deleteUnwanted(in: folders)
+        }
+    }
+
+    private func deleteUnwanted(in folders: [RecordingFolder]) {
+        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) {
+            if recording.id != active?.id, isUnwanted(recording) { delete(recording) }
+        }
+    }
+
+    private func isUnwanted(_ recording: Recording) -> Bool {
+        let isDeleted = shared.notesDeletedAt.map { recording.startedAt < $0 } ?? false
+        return isDeleted || shared.orders.isDiscarded(recording.id)
+    }
+
+    private func delete(_ recording: Recording) {
+        recording.delete()
+        shared.orders.forget(recording.id)
     }
 
     private func stream(in languages: [String]) -> @Sendable () throws -> SpeechStream {
@@ -250,6 +315,7 @@ final class Dictation {
         if state.phase != .idle || isStandingBy { signal.startBeating() } else { signal.stopBeating() }
         shared.status = DictationStatus(
             phase: state.phase,
+            id: state.id,
             error: state.error,
             startedAt: state.startedAt,
             phrases: state.phrases.suffix(Self.sharedPhrases),
@@ -263,6 +329,7 @@ final class Dictation {
         do {
             let saved = try notes.add(note)
             take.discard()
+            shared.orders.forget(take.recording.id)
             return saved
         } catch {
             // The text still reaches the clipboard and the keyboard, and the recording stays.

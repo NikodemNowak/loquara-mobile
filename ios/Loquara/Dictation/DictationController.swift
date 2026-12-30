@@ -27,6 +27,8 @@ final class DictationController {
     private let clock: () -> Date
     /// The user gave up while the dictation was starting.
     private var isDiscarded = false
+    /// Of the dictation that starts or runs.
+    private var id = UUID()
     private var watch = AdviceWatch()
     private var standby: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
@@ -51,6 +53,7 @@ final class DictationController {
         self.isActive = isActive
         self.clock = clock
         microphone.onPaused = { [weak self] in self?.onPaused($0) }
+        microphone.beforeResuming = { [weak self] in self?.obeyKeyboard() }
         dictation.onSound = { [weak self] in self?.onSound($0) }
         dictation.onFull = { [weak self] in self?.finish() }
         observeRequests()
@@ -60,36 +63,50 @@ final class DictationController {
         let center = NotificationCenter.default
         observers = [
             center.observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in self?.onActive() },
-            center.observe(DarwinNotification.keyboardAppeared.name) { [weak self] _ in self?.microphone.resume() },
+            center.observe(DarwinNotification.keyboardAppeared.name) { [weak self] _ in self?.resume() },
             center.observe(DarwinNotification.startRequested.name) { [weak self] _ in self?.takeStandbyRequest() },
-            center.observe(DarwinNotification.finishRequested.name) { [weak self] _ in self?.finish() },
-            center.observe(DarwinNotification.discardRequested.name) { [weak self] _ in
-                if self?.shared.discardRequest.take() == true { self?.discard() }
-            },
+            center.observe(DarwinNotification.ordered.name) { [weak self] _ in self?.obeyKeyboard() },
         ]
     }
 
     // MARK: - Requests
 
     private func onActive() {
-        microphone.resume()
+        resume()
         startFeedback.prepare()
         if takeRequest() == nil { microphone.prepare() }
+    }
+
+    private func resume() {
+        obeyKeyboard()
+        microphone.resume()
+    }
+
+    /// Carries out what the user decided in the keyboard, perhaps while iOS had suspended the app. Nothing
+    /// else may go on with the dictation before that.
+    @discardableResult
+    func obeyKeyboard() -> Task<Void, Never>? {
+        guard dictation.state.phase == .recording else { return nil }
+        if shared.orders.isDiscarded(id) {
+            discard()
+            return nil
+        }
+        return shared.orders.finishTarget(id) == nil ? nil : finish()
     }
 
     /// iOS refuses the microphone until the app is active, so earlier requests wait for that.
     @discardableResult
     func takeRequest() -> Task<Void, Never>? {
         guard isActive() else { return nil }
-        if let target = shared.startRequest.take() { return Task { await start(for: target) } }
+        if let request = shared.startRequest.take() { return Task { await start(request) } }
         return shared.toggleRequest.take() ? toggle() : nil
     }
 
     /// Only a standby can start in the background.
     @discardableResult
     func takeStandbyRequest() -> Task<Void, Never>? {
-        guard standsByUntil != nil, let target = shared.keyboardRequest.take() else { return nil }
-        return Task { await start(for: target) }
+        guard standsByUntil != nil, let request = shared.keyboardRequest.take() else { return nil }
+        return Task { await start(request) }
     }
 
     @discardableResult
@@ -97,11 +114,12 @@ final class DictationController {
         guard url.scheme == AppURL.start.scheme, url.host() == AppURL.start.host() else { return nil }
         switch url.path() {
         case AppURL.finish.path():
-            return finish()
+            // The keyboard opens the app only to wake it.
+            return obeyKeyboard()
         case AppURL.start.path():
             // Without the keyboard's mark the URL only opens the app.
-            guard let target = shared.keyboardRequest.take() else { return nil }
-            shared.startRequest.leave(for: target)
+            guard let request = shared.keyboardRequest.take() else { return nil }
+            shared.startRequest.leave(request)
             return takeRequest()
         default:
             return nil
@@ -110,12 +128,17 @@ final class DictationController {
 
     @discardableResult
     func toggle() -> Task<Void, Never>? {
+        if let finishing = obeyKeyboard() { return finishing }
         if dictation.state.phase == .recording { return finish() }
         return Task { await start() }
     }
 
     /// For intents, which may run in the background. False when only the opened app can go on.
     func toggleFromIntent() async -> Bool {
+        if let finishing = obeyKeyboard() {
+            await finishing.value
+            return true
+        }
         if dictation.state.phase == .recording {
             await finish()?.value
             return true
@@ -123,26 +146,25 @@ final class DictationController {
         if dictation.state.phase == .transcribing || isStarting { return true }
         // These need the user.
         guard microphone.isPermitted, await !packs.usableLanguages().isEmpty else { return false }
-        if await start() || isDiscarded { return true }
+        if await start() || isAbandoned { return true }
         dictation.dismissError()
         return false
     }
 
     // MARK: - Dictation
 
-    /// `target` is the field that waits for the text when a keyboard starts.
+    /// `request` is that of a keyboard, whose field waits for the text.
     @discardableResult
-    func start(for target: TextTarget? = nil) async -> Bool {
+    func start(_ request: SharedState.Start? = nil) async -> Bool {
         guard dictation.state.phase == .idle, !isStarting else { return false }
         let requestedAt = ContinuousClock.now
         isStarting = true
         isDiscarded = false
+        id = request?.id ?? UUID()
         standby?.cancel()
         defer { isStarting = false }
-        startedFromKeyboard = target != nil
-        shared.pending.expect(target)
-        // Of an earlier dictation.
-        _ = shared.finishRequest.take()
+        startedFromKeyboard = request != nil
+        shared.pending.expect(request?.target)
         dictation.dismissError()
         let languages = await packs.usableLanguages()
         guard !languages.isEmpty else {
@@ -151,24 +173,26 @@ final class DictationController {
         if !microphone.isPermitted {
             guard await microphone.requestPermission() else { return fail(.microphoneDenied) }
         }
-        if isDiscarded { return abandonStart() }
+        if isAbandoned { return abandonStart() }
         // First, because iOS lets an intent record in the background only while a Live Activity shows it.
         await activity?.start()
-        let sink = Self.timed(dictation.open(languages), since: requestedAt)
+        let sink = Self.timed(dictation.open(languages, id: id), since: requestedAt)
         do {
             try await microphone.start(settings.value.microphone, into: sink)
         } catch {
-            if isDiscarded { return abandonStart() }
+            if isAbandoned { return abandonStart() }
             activity?.discard()
             return fail(.microphoneFailed)
         }
-        if isDiscarded { return abandonStart() }
+        if isAbandoned { return abandonStart() }
         watch = AdviceWatch()
         standsByUntil = nil
         dictation.onRecordingStarted()
         startFeedback.impactOccurred()
         return true
     }
+
+    private var isAbandoned: Bool { isDiscarded || shared.orders.isDiscarded(id) }
 
     private func abandonStart() -> Bool {
         microphone.stop()
@@ -181,8 +205,12 @@ final class DictationController {
     @discardableResult
     func finish() -> Task<Void, Never>? {
         guard dictation.state.phase == .recording else { return nil }
-        // Nobody else gets the text by finishing: it stays with the field where dictation started.
-        if let target = shared.finishRequest.take() { shared.pending.expect(target) }
+        if shared.orders.isDiscarded(id) {
+            discard()
+            return nil
+        }
+        // Without an order the text stays with the field where dictation started.
+        if let target = shared.orders.finishTarget(id) { shared.pending.expect(target) }
         let requestedAt = ContinuousClock.now
         // Without the running microphone iOS would suspend the app before it is done.
         let time = BackgroundTask("transcribe")
@@ -229,6 +257,21 @@ final class DictationController {
         // While transcribing it still has to show the outcome.
         if dictation.state.phase == .idle { activity?.discard() }
         if !isActive() { Task { await dictation.unloadIfIdle() } }
+    }
+
+    /// The note was deleted, so nothing may show its text any more.
+    func forget(_ note: Note) {
+        shared.pending.forget(note.text)
+        if dictation.forget(note) { forgetOutcome() }
+    }
+
+    func forgetAll(recordings: [RecordingFolder], inbox: NoteInbox) {
+        dictation.forgetAll(recordings: recordings, inbox: inbox)
+        forgetOutcome()
+    }
+
+    private func forgetOutcome() {
+        Task { await activity?.forgetOutcome() }
     }
 
     /// Asks the user the first time.

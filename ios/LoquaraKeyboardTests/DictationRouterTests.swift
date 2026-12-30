@@ -60,7 +60,7 @@ final class DictationRouterTests: XCTestCase {
     func testAppOpensWhenTheKeyboardCannotRecord() {
         router.toggle()
         XCTAssertEqual(host.opened, [AppURL.start])
-        XCTAssertEqual(shared.keyboardRequest.take(), TextTarget(document: host.document))
+        XCTAssertEqual(shared.keyboardRequest.take()?.target, TextTarget(document: host.document))
     }
 
     func testKeyboardRecordsWhenItCan() {
@@ -77,7 +77,6 @@ final class DictationRouterTests: XCTestCase {
         XCTAssertTrue(microphone.isOn, "still starting")
         router.discard()
         XCTAssertFalse(microphone.isOn)
-        XCTAssertFalse(shared.discardRequest.take(), "the app has nothing to do with it")
         microphone.onEvent(.started)
         XCTAssertEqual(model.status.phase, .idle)
     }
@@ -85,7 +84,7 @@ final class DictationRouterTests: XCTestCase {
     func testStandbyIsAskedFirst() async throws {
         appShows(DictationStatus(isStandingBy: true))
         router.toggle()
-        XCTAssertEqual(shared.keyboardRequest.take(), TextTarget(document: host.document))
+        XCTAssertEqual(shared.keyboardRequest.take()?.target, TextTarget(document: host.document))
         appShows(DictationStatus(phase: .recording))
         try await waitForTheApp()
         XCTAssertEqual(host.opened, [])
@@ -101,17 +100,20 @@ final class DictationRouterTests: XCTestCase {
     func testDiscardWhileTheStandbyStarts() async throws {
         appShows(DictationStatus(isStandingBy: true))
         router.toggle()
+        let start = shared.keyboardRequest.take()!
         router.discard()
-        XCTAssertNil(shared.keyboardRequest.take())
-        XCTAssertTrue(shared.discardRequest.take(), "the app may have begun")
+        XCTAssertTrue(shared.orders.isDiscarded(start.id), "the app has already accepted it")
+        appShows(DictationStatus(phase: .recording, id: start.id))
+        XCTAssertEqual(model.status.phase, .idle)
         try await waitForTheApp()
         XCTAssertEqual(host.opened, [])
     }
 
     func testTextComesToTheKeyboardThatFinished() {
-        appShows(DictationStatus(phase: .recording))
+        let id = UUID()
+        appShows(DictationStatus(phase: .recording, id: id))
         router.toggle()
-        let target = shared.finishRequest.take()
+        let target = shared.orders.finishTarget(id)
         XCTAssertNotNil(target?.keyboard)
         shared.pending.offer("Hi.", to: target!)
 
@@ -143,10 +145,24 @@ final class DictationRouterTests: XCTestCase {
     }
 
     func testFinishOpensAnAppThatDoesNotAnswer() async throws {
-        appShows(DictationStatus(phase: .recording))
+        let id = UUID()
+        appShows(DictationStatus(phase: .recording, id: id))
         router.toggle()
         try await waitForTheApp()
         XCTAssertEqual(host.opened, [AppURL.finish])
-        XCTAssertNotNil(shared.finishRequest.take())
+        XCTAssertNotNil(shared.orders.finishTarget(id))
+    }
+
+    func testDiscardedDictationStaysAwayWhateverASuspendedAppSays() async throws {
+        let status = DictationStatus(phase: .recording, id: UUID(), isPaused: true)
+        appShows(status)
+        router.discard()
+        XCTAssertEqual(model.status.phase, .idle)
+        appShows(DictationStatus(phase: .recording, id: status.id))
+        XCTAssertEqual(model.status.phase, .idle, "the app does not know it yet")
+        try await waitForTheApp()
+        XCTAssertEqual(host.opened, [])
+        appShows(DictationStatus(phase: .recording, id: UUID()))
+        XCTAssertEqual(model.status.phase, .recording, "another one")
     }
 }

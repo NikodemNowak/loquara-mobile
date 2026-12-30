@@ -145,15 +145,16 @@ final class KeyboardDictation {
         recognition.begin()
         let id = UUID()
         takeID = id
+        let recording = recordings.begin(now: clock())
         take = Take(
-            recording: recordings.begin(now: clock()),
+            recording: recording,
             recognition: worker,
             maxSamples: maxSamples,
             openStream: stream(in: languages)
         ) { [weak self] event in
             Task { @MainActor in self?.handle(event, of: id) }
         }
-        status = DictationStatus(phase: .recording, startedAt: clock())
+        status = DictationStatus(phase: .recording, id: recording.id, startedAt: clock())
     }
 
     private func hear(_ samples: [Float]) {
