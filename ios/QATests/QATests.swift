@@ -1,0 +1,75 @@
+import XCTest
+
+final class QATests: XCTestCase {
+    let app = XCUIApplication(bundleIdentifier: "io.loquara.mobile")
+    let contacts = XCUIApplication(bundleIdentifier: "com.apple.MobileAddressBook")
+
+    override func setUp() { continueAfterFailure = true }
+
+    func snap(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
+    func test1Tabs() {
+        app.launch(); sleep(2); snap("home")
+        for tab in ["Historia", "Słownik", "Ustawienia"] {
+            app.tabBars.buttons[tab].tap(); sleep(1); snap("tab_" + tab)
+        }
+        app.tabBars.buttons["Dyktowanie"].tap()
+        app.staticTexts["Konfiguracja"].firstMatch.tap(); sleep(1); snap("setup")
+    }
+
+    func test2HomeRecord() {
+        app.launch(); sleep(2)
+        app.buttons["Dyktuj"].firstMatch.tap(); sleep(8); snap("home_recording")
+        let stop = app.buttons["Zatrzymaj"].firstMatch
+        XCTAssertTrue(stop.exists, "recording did not start")
+        if stop.exists { stop.tap() }
+        sleep(3); snap("home_result")
+    }
+
+    func test3ShortcutsIntent() {
+        let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
+        app.terminate(); shortcuts.launch(); sleep(4); snap("shortcuts")
+        for label in ["Continue", "Get Started"] where shortcuts.buttons[label].exists { shortcuts.buttons[label].tap(); sleep(2) }
+        let lib = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Loquara'")).firstMatch
+        if lib.waitForExistence(timeout: 5) { lib.tap(); sleep(3) }
+        snap("shortcuts_loquara")
+        let item = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Dyktuj' OR label CONTAINS[c] 'Dyktowanie'")).firstMatch
+        if item.waitForExistence(timeout: 4) { item.tap() } else { print("QA: \(shortcuts.debugDescription)") }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "intent did not open the app")
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 8), "intent did not start recording")
+        sleep(6); snap("intent_recording")
+        if app.buttons["Stop"].exists { app.buttons["Stop"].tap() }
+        sleep(3); snap("intent_result")
+    }
+
+    func test4Keyboard() {
+        contacts.launch(); sleep(3)
+        let add = contacts.buttons["Add"].firstMatch
+        if add.waitForExistence(timeout: 5) { add.tap() }
+        let field = contacts.textFields["First name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6)); field.tap(); sleep(2)
+        for l in ["Continue", "OK"] where contacts.buttons[l].exists { contacts.buttons[l].tap() }
+        let mic = contacts.buttons["Dyktuj"].firstMatch
+        for _ in 0..<4 where !mic.exists {
+            for l in ["Next keyboard", "Next Keyboard", "Następna klawiatura", "Emoji"] where contacts.buttons[l].exists { contacts.buttons[l].firstMatch.tap(); break }
+            sleep(2)
+        }
+        snap("keyboard_idle")
+        guard mic.exists else { print("QA: \(contacts.debugDescription)"); return XCTFail("keyboard not shown") }
+        mic.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "keyboard did not open the app")
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 8), "recording did not start"); sleep(5); snap("keyboard_app_recording")
+        contacts.activate(); sleep(3); snap("keyboard_back_recording")
+        let stop = contacts.buttons["Zatrzymaj dyktowanie"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 5), "keyboard does not know about the recording")
+        if stop.exists { stop.tap() }
+        sleep(6); snap("keyboard_result")
+        let v = contacts.textFields.firstMatch.value as? String ?? ""
+        print("QA: field=\(v)")
+        XCTAssertEqual(contacts.state, .runningForeground)
+        XCTAssertTrue(v.count > 10, "text was not inserted: \(v)")
+    }
+}

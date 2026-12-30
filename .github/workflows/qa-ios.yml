@@ -1,0 +1,40 @@
+name: QA iOS simulator
+on:
+  push:
+    branches: [qa-smoke]
+    paths: ["qa/ios*", ".github/workflows/qa-ios.yml"]
+jobs:
+  sim:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-apple-ios-sim }
+      - name: Audio loopback
+        continue-on-error: true
+        run: |
+          brew install -q xcodegen switchaudio-osx
+          brew install --cask blackhole-2ch || true
+          sudo killall coreaudiod || true
+          sleep 4
+          SwitchAudioSource -a
+          SwitchAudioSource -t input -s "BlackHole 2ch" || true
+          SwitchAudioSource -t output -s "BlackHole 2ch" || true
+      - name: Build
+        run: |
+          cargo build --release --target aarch64-apple-ios-sim -p loquara-core
+          mkdir -p ios/Frameworks
+          xcodebuild -create-xcframework -library target/aarch64-apple-ios-sim/release/libloquara_core.a -headers crates/loquara-core/include -output ios/Frameworks/LoquaraCore.xcframework
+          cd ios && python3 ../qa/ios_project.py && xcodegen generate
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for r in sorted(d) if 'iOS' in r for x in d[r] if 'Pro' in x['name'] and 'iPhone' in x['name'] and 'Max' not in x['name']][-1])")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl list devices | grep $UDID
+          xcrun simctl boot $UDID
+          set -o pipefail
+          xcodebuild build-for-testing -project Loquara.xcodeproj -scheme Loquara -configuration Debug -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error:|warning: .*(swift|deprecat)|BUILD|TEST" 
+      - name: Run
+        run: bash qa/ios_smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: qa-ios, path: qa/out }
