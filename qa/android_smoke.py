@@ -117,6 +117,9 @@ def revoked():
     sh(f'pm revoke {PKG} android.permission.RECORD_AUDIO'); time.sleep(3); sh('input keyevent HOME')
     sh('cmd statusbar click-tile '+TILE); time.sleep(6); shot('revoked_tile')
     check('revoked permission: app opens, no crash',not crashes(),crashes()[:800]); sh(f'pm grant {PKG} android.permission.RECORD_AUDIO')
+def foreign_intent():
+    sh(f'am force-stop {PKG}'); sh(f'am start -n {PKG}/.MainActivity -a io.loquara.mobile.action.START_DICTATION'); time.sleep(5)
+    check('foreign intent does not start the microphone',not fg())
 def stress():
     sh('input keyevent HOME'); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3)
     for i in range(20): sh('cmd statusbar click-tile '+TILE); time.sleep([.15,.6,1.2][i%3])
@@ -126,6 +129,6 @@ def stress():
     p(sh(f'dumpsys meminfo {PKG} | grep -E "TOTAL PSS|Native Heap"'))
 def big_font():
     sh('settings put system font_scale 1.5'); sh(f'am force-stop {PKG}'); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); shot('font150'); sh('settings put system font_scale 1.0')
-for f in (install,tile_without_model_and_permission,download,permission_and_record,silence,tabs,tile_background,tile_cold,ime,ime_hidden_commit,revoked,stress,big_font): step(f)
+for f in (install,tile_without_model_and_permission,download,permission_and_record,silence,tabs,tile_background,tile_cold,ime,ime_hidden_commit,revoked,foreign_intent,stress,big_font): step(f)
 open(OUT+'/logcat.txt','w').write(sh('logcat -d -t 4000')); open(OUT+'/crash.txt','w').write(sh('logcat -b crash -d'))
 p('FAILED:',fails or 'none'); raise SystemExit(1 if fails else 0)
