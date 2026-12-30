@@ -59,7 +59,7 @@ final class QATests: XCTestCase {
         app.launch(); sleep(2)
         app.staticTexts["old note one"].firstMatch.tap(); sleep(1); snap("20_note")
         let editor = app.textViews.firstMatch
-        if need(editor, "editor") { editor.tap(); editor.typeText("X"); snap("21_note_edit") }
+        if need(editor, "editor") { editor.tap(); editor.typeText("X"); snap("21_note_edit"); tap("Done"); sleep(1) }
         tap("Copy"); snap("22_copied")
         tap("Delete"); sleep(1); snap("23_deleted"); tap("Undo"); sleep(1); snap("24_undone")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'old note one' AND label CONTAINS 'X'")).firstMatch.exists, "edit or undo lost")
@@ -95,8 +95,8 @@ final class QATests: XCTestCase {
         let lib = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Loquara'")).firstMatch
         if lib.waitForExistence(timeout: 5) { lib.tap(); sleep(3) }
         snap("41_shortcuts_loquara")
-        let item = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dictate'")).firstMatch
-        if item.waitForExistence(timeout: 4) { item.tap() } else { print("QA: \(shortcuts.debugDescription)") }
+        let items = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dictate'")).allElementsBoundByIndex
+        if let item = items.last(where: { $0.frame.minY > 200 && $0.isHittable }) { item.tap() } else { print("QA: \(shortcuts.debugDescription)") }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "intent did not open the app")
         XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "intent did not start recording")
         snap("42_intent"); if app.buttons["Discard"].exists { app.buttons["Discard"].tap() }
@@ -144,7 +144,7 @@ final class QATests: XCTestCase {
         let field = contacts.textFields["First name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 6)); field.tap(); sleep(2)
         for l in ["Continue", "OK"] where contacts.buttons[l].exists { contacts.buttons[l].tap() }
-        let mic = contacts.buttons["Dictate"].firstMatch
+        func own(_ l: String) -> XCUIElement? { contacts.buttons.matching(identifier: l).allElementsBoundByIndex.first { $0.frame.width > 100 } }
         let space = contacts.buttons["Paste last note"].firstMatch
         for _ in 0..<4 where !space.exists {
             for l in ["Next keyboard", "Next Keyboard", "Emoji"] where contacts.buttons[l].exists { contacts.buttons[l].firstMatch.tap(); break }
@@ -158,12 +158,13 @@ final class QATests: XCTestCase {
         contacts.buttons["Delete character"].firstMatch.press(forDuration: 6); sleep(1); print("QA: after backspace=\(value())"); snap("61_backspace")
         let language = contacts.buttons["Dictate in"].firstMatch
         if language.exists { print("QA: language=\(language.value ?? "")"); language.tap(); sleep(1); print("QA: language=\(language.value ?? "")"); snap("62_language") } else { XCTFail("no language key") }
-        mic.tap()
+        XCTAssertEqual(contacts.buttons.matching(identifier: "Dictate").count, 1, "system microphone key")
+        own("Dictate")?.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "keyboard did not open the app")
         XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "recording did not start"); sleep(5); snap("63_app_recording")
         contacts.activate(); sleep(4); snap("64_back_recording")
         let before = value()
-        let stop = contacts.buttons.matching(identifier: "Done").allElementsBoundByIndex.last
+        let stop = own("Done")
         XCTAssertNotNil(stop); stop?.tap()
         sleep(7); snap("65_result")
         let v = value()

@@ -1,5 +1,6 @@
 set -x
 O=$PWD/qa-out; mkdir -p $O; A=io.loquara.mobile; S="xcrun simctl"
+$S shutdown $UDID; $S boot $UDID; $S bootstatus $UDID -b >/dev/null
 APP=ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
 $S uninstall $UDID $A; $S install $UDID $APP; $S privacy $UDID grant microphone $A
 G=$($S get_app_container $UDID $A group.io.loquara.mobile); echo "GROUP=$G"
@@ -21,6 +22,7 @@ shot() { $S terminate $UDID $A; $S launch $UDID $A "${@:2}"; sleep 4; $S io $UDI
 $S ui $UDID appearance dark; shot 70_dark
 $S ui $UDID appearance light; shot 71_polish -AppleLanguages "(pl)"
 $S ui $UDID content_size accessibility-extra-large; shot 72_large -AppleLanguages "(pl)"
+$S spawn $UDID log show --last 20m --predicate 'subsystem == "io.loquara.mobile"' --style compact | tee $O/own.txt
 $S spawn $UDID log show --last 15m --predicate 'process CONTAINS "Loquara"' --style compact 2>/dev/null | grep -v xctest | grep -iE "io.loquara|avfaudio|fault|exception" | tail -120 > $O/log.txt
 cp ~/Library/Logs/DiagnosticReports/Loquara* $O/ 2>/dev/null
 python3 - <<'P'

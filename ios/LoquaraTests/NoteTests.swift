@@ -19,7 +19,7 @@ final class NoteTests: XCTestCase {
         [
             note(1, 29, 23, 59, "Kupić mleko i chleb"),
             note(3, 30, 8, 0, "Zadzwonić do Łucji"),
-            note(2, 30, 0, 1, "Mleko już jest")
+            note(2, 30, 0, 1, "Mleko już jest"),
         ]
     }
 

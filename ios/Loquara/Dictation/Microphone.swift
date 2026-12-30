@@ -42,7 +42,7 @@ final class Microphone: AudioCapture {
             },
             center.observe(.AVAudioEngineConfigurationChange, object: engine) { [weak self] _ in
                 self?.resume()
-            }
+            },
         ]
     }
 
@@ -123,7 +123,9 @@ final class Microphone: AudioCapture {
     ) -> AVAudioNodeTapBlock {
         let resampler = Resampler()
         return { buffer, _ in
-            guard let converted = resampler.convert(buffer), let channel = converted.floatChannelData?[0] else { return }
+            guard let converted = resampler.convert(buffer), let channel = converted.floatChannelData?[0] else {
+                return
+            }
             let outcome = samples.append(UnsafeBufferPointer(start: channel, count: Int(converted.frameLength)))
             if outcome.level != nil || outcome.isFull {
                 Task { @MainActor in report(outcome) }

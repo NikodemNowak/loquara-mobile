@@ -18,6 +18,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Otherwise iOS shows its own microphone below this keyboard.
+        hasDictationKey = true
         let hosting = UIHostingController(rootView: KeyboardView(model: model, controller: self))
         hosting.safeAreaRegions = []
         hosting.view.backgroundColor = .clear
@@ -32,7 +34,7 @@ final class KeyboardViewController: UIInputViewController {
             hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
             hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            height
+            height,
         ])
 
         _ = Self.receiveOnce

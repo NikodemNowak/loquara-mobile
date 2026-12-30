@@ -5,6 +5,7 @@ struct NoteView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text: String?
     @State private var isCopied = false
+    @FocusState private var isEditing: Bool
     let id: Int64
 
     private var note: Note? { app.notes.notes.first { $0.id == id } }
@@ -19,11 +20,17 @@ struct NoteView: View {
                 }
                 TextEditor(text: edited)
                     .font(Theme.bodyFont)
+                    .focused($isEditing)
                     .accessibilityLabel(localized("notes_ios_text"))
             }
             .padding()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if isEditing {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(localized("record_finish")) { isEditing = false }
+                    }
+                }
                 ToolbarItemGroup(placement: .bottomBar) {
                     copyButton(note)
                     Spacer()

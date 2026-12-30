@@ -48,7 +48,7 @@ final class DictationController {
             center.observe(.toggleRequested) { [weak self] _ in self?.takeToggleRequest() },
             center.observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in self?.takeToggleRequest() },
             center.observe(DarwinNotification.finishRequested.name) { [weak self] _ in self?.finish() },
-            center.observe(DarwinNotification.discardRequested.name) { [weak self] _ in self?.discard() }
+            center.observe(DarwinNotification.discardRequested.name) { [weak self] _ in self?.discard() },
         ]
     }
 

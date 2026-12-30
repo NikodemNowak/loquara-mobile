@@ -102,7 +102,7 @@ final class AppModel {
                 self?.downloadMissing()
             },
             center.observe(UIApplication.didEnterBackgroundNotification) { [weak self] _ in self?.releaseModel() },
-            center.observe(UIApplication.didReceiveMemoryWarningNotification) { [weak self] _ in self?.releaseModel() }
+            center.observe(UIApplication.didReceiveMemoryWarningNotification) { [weak self] _ in self?.releaseModel() },
         ]
     }
 

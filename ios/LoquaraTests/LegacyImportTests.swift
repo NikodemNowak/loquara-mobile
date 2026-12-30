@@ -15,7 +15,9 @@ final class LegacyImportTests: XCTestCase {
     private let sandbox = Sandbox()
     private lazy var settings = SettingsStore(file: sandbox.settingsFile)
     private lazy var importer = LegacyImport(container: sandbox.folder, defaults: sandbox.defaults)
-    private let items = (0..<300).map { OldItem(text: "note \($0)", createdAt: Date(timeIntervalSince1970: 1000 - Double($0))) }
+    private let items = (0..<300).map {
+        OldItem(text: "note \($0)", createdAt: Date(timeIntervalSince1970: 1000 - Double($0)))
+    }
 
     func testMovesNotesVocabularyAndLanguageOnce() throws {
         let history = sandbox.folder.appending(path: "Loquara/history.json")

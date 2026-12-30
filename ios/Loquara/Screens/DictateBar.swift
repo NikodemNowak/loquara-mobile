@@ -7,8 +7,11 @@ struct DictateBar: View {
     var body: some View {
         VStack(spacing: Theme.spacing) {
             message
-            LanguageMenu()
-            RecordControl(phase: app.dictation.state.phase) { app.recording.toggle() }
+            HStack {
+                LanguageMenu()
+                Spacer()
+                RecordControl(phase: app.dictation.state.phase) { app.recording.toggle() }
+            }
         }
         .padding()
         .frame(maxWidth: .infinity)
