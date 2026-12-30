@@ -1,0 +1,14 @@
+# Third-party work
+
+Loquara stands on the work of others. Thank you.
+
+| What | Used for | License |
+| --- | --- | --- |
+| [TinyASR](https://github.com/TelegramMessenger/TinyASR) by Telegram, code and models | Speech recognition, language detection, paragraphs | Apache-2.0 |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | Finding speech in a recording | MIT |
+| [FLEURS](https://huggingface.co/datasets/google/fleurs) by Google | Test recordings, not part of the apps | CC BY 4.0 |
+| [AndroidX and Jetpack Compose](https://developer.android.com/jetpack) | Android interface | Apache-2.0 |
+| [Material Symbols](https://fonts.google.com/icons) | Icons | Apache-2.0 |
+
+`cargo tree -p loquara-core -e normal --format "{p} {l}"` lists every Rust library in the core with
+its license.

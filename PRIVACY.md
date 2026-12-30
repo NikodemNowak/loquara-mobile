@@ -1,0 +1,21 @@
+# Privacy policy
+
+*Last changed: 30 December 2026*
+
+Loquara turns speech into text on your phone. It has no account, no ads, no analytics and no server
+of its own.
+
+- **Microphone.** Used only while you dictate, which the phone also shows with its microphone
+  indicator. Audio is kept in memory, turned into text and discarded. It is never saved or sent.
+- **Notes, vocabulary and settings.** Stored only in the app on your phone. They leave it when you
+  copy, share or export them yourself. Deleting the app deletes them.
+- **Clipboard.** New text is copied so that you can paste it. You can turn this off in Settings.
+- **Keyboard.** The Loquara keyboard inserts the text you dictate. It does not record what you type
+  or read what is on the screen.
+- **Internet.** Used only to download language packs from
+  [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR). As with any download, the server
+  sees your IP address; see [its privacy policy](https://huggingface.co/privacy).
+
+Loquara is open source, so you can
+[check all of this](https://github.com/NikodemNowak/loquara-mobile). Questions are welcome in
+[the issues](https://github.com/NikodemNowak/loquara-mobile/issues).

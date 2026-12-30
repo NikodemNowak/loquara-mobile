@@ -1,0 +1,25 @@
+name: Bug
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Phone and system
+      placeholder: Pixel 9, Android 16
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Loquara version
+      description: At the bottom of Settings
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Dictation language

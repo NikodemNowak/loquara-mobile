@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notes never go to a cloud backup, but may move directly to the user's next phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="notes.db" />
+        <include domain="file" path="settings.json" />
+    </device-transfer>
+</data-extraction-rules>

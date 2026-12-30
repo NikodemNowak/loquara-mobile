@@ -1,0 +1,32 @@
+name: Build the core for Android
+description: Sets up Java, Gradle and the NDK and builds loquara-core
+inputs:
+  abi:
+    description: arm64-v8a for phones, x86_64 for emulators
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Install the NDK
+      shell: bash
+      run: |
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+          "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android, x86_64-linux-android
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.abi }}
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-ndk
+    - name: Build the core
+      shell: bash
+      run: cargo ndk -t ${{ inputs.abi }} -o android/app/src/main/jniLibs build --release --locked -p loquara-core
