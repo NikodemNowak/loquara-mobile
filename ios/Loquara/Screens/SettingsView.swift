@@ -2,8 +2,8 @@ import CoreTransferable
 import SwiftUI
 
 struct SettingsView: View {
-    private static let source = URL(string: "https://github.com/NikodemNowak/loquara-mobile")!
-    private static let licenses = URL(string: "https://github.com/NikodemNowak/loquara-mobile#license")!
+    private static let repository = URL(string: "https://github.com/NikodemNowak/loquara-mobile")!
+    private static let documents = repository.appending(path: "blob/main")
 
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
@@ -28,13 +28,17 @@ struct SettingsView: View {
             }
             notesSection
             Section {
-                Link(localized("settings_source"), destination: Self.source)
-                Link(localized("settings_licenses"), destination: Self.licenses)
+                Link(localized("settings_source"), destination: Self.repository)
+                Link(localized("settings_licenses"), destination: Self.documents.appending(path: "THIRD_PARTY.md"))
             } footer: {
                 Text(localized("settings_version", version))
             }
             Section(localized("settings_privacy")) {
                 Text(localized("settings_privacy_body"))
+                Link(
+                    localized("settings_privacy_policy"),
+                    destination: Self.documents.appending(path: "PRIVACY.md")
+                )
             }
         }
         .navigationTitle(localized("settings_title"))

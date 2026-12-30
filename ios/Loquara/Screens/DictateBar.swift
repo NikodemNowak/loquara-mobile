@@ -41,7 +41,7 @@ private struct ErrorMessage: View {
     let error: DictationError
 
     var body: some View {
-        MessageBar(text: text) {
+        MessageBar(text: error.message) {
             switch error {
             case .microphoneDenied:
                 Button(localized("common_open_settings")) {
@@ -55,10 +55,6 @@ private struct ErrorMessage: View {
             Button(localized("common_close"), systemImage: "xmark") { app.dictation.dismissError() }
                 .labelStyle(.iconOnly)
         }
-    }
-
-    private var text: String {
-        error == .noLanguage && !app.packs.downloads.isEmpty ? localized("languages_preparing") : error.message
     }
 }
 

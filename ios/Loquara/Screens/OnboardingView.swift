@@ -2,7 +2,7 @@ import SwiftUI
 
 struct OnboardingView: View {
     private enum Step {
-        case welcome, languages, microphone
+        case welcome, languages, microphone, anywhere
     }
 
     @Environment(AppModel.self) private var app
@@ -14,6 +14,7 @@ struct OnboardingView: View {
         case .welcome: welcome
         case .languages: languages
         case .microphone: microphone
+        case .anywhere: anywhere
         }
     }
 
@@ -53,10 +54,22 @@ struct OnboardingView: View {
             Button(localized("onboarding_microphone_button")) {
                 Task {
                     _ = await app.recording.requestMicrophone()
-                    finish()
+                    step = .anywhere
                 }
             }
-            Button(localized("common_not_now"), action: finish).buttonStyle(.borderless)
+        }
+    }
+
+    private var anywhere: some View {
+        NavigationStack {
+            AnywhereView()
+                .safeAreaInset(edge: .bottom) {
+                    buttonBar {
+                        Button(localized("record_finish")) {
+                            app.settings.update { $0.with(\.onboarded, true) }
+                        }
+                    }
+                }
         }
     }
 
@@ -71,10 +84,6 @@ struct OnboardingView: View {
         }
         app.packs.add(selected)
         step = .microphone
-    }
-
-    private func finish() {
-        app.settings.update { $0.with(\.onboarded, true) }
     }
 
     private func page(title: String, body: String, @ViewBuilder buttons: () -> some View) -> some View {

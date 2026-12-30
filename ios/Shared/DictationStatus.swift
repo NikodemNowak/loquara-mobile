@@ -10,6 +10,8 @@ enum DictationError: String, Codable {
     /// The microphone could not be opened.
     case microphoneFailed
     case noLanguage
+    /// The language is still downloading.
+    case languageNotReady
     case noSpeech
     case recognitionFailed
 
@@ -18,6 +20,7 @@ enum DictationError: String, Codable {
         case .microphoneDenied: localized("error_microphone_denied")
         case .microphoneFailed: localized("error_microphone_failed")
         case .noLanguage: localized("error_no_language")
+        case .languageNotReady: localized("languages_preparing")
         case .noSpeech: localized("error_no_speech")
         case .recognitionFailed: localized("error_recognition")
         }

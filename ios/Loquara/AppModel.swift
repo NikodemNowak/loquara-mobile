@@ -46,6 +46,7 @@ final class AppModel {
         recording = DictationController(
             dictation: dictation,
             packs: packs,
+            settings: settings,
             microphone: Microphone(),
             shared: state,
             activity: LiveActivity()
@@ -67,7 +68,7 @@ final class AppModel {
 
     func deleteAllNotes() {
         notes.deleteAll()
-        state.pending.forget()
+        state.pending.clear()
         deletedNote = nil
     }
 

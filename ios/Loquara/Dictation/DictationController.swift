@@ -15,6 +15,7 @@ final class DictationController {
     private let dictation: Dictation
     private let packs: LanguagePacks
     private let microphone: AudioCapture
+    private let settings: SettingsStore
     private let shared: SharedState
     private let activity: LiveActivity?
     private let isActive: () -> Bool
@@ -23,6 +24,7 @@ final class DictationController {
     init(
         dictation: Dictation,
         packs: LanguagePacks,
+        settings: SettingsStore,
         microphone: AudioCapture,
         shared: SharedState,
         activity: LiveActivity?,
@@ -30,6 +32,7 @@ final class DictationController {
     ) {
         self.dictation = dictation
         self.packs = packs
+        self.settings = settings
         self.microphone = microphone
         self.shared = shared
         self.activity = activity
@@ -84,8 +87,11 @@ final class DictationController {
         defer { isStarting = false }
         startedFromKeyboard = isKeyboardAsking
         isKeyboardAsking = false
+        shared.pending.expect(forKeyboard: startedFromKeyboard)
         dictation.dismissError()
-        guard await !packs.usableLanguages().isEmpty else { return fail(.noLanguage) }
+        guard await !packs.usableLanguages().isEmpty else {
+            return fail(settings.value.languages.isEmpty ? .noLanguage : .languageNotReady)
+        }
         guard await microphone.requestPermission() else { return fail(.microphoneDenied) }
         do {
             try await microphone.start()
