@@ -65,6 +65,17 @@ private struct Keys: UIViewRepresentable {
     }
 }
 
+/// From iOS 26 on, things that scroll grow blurred near the edge of the screen, and all of the strip is near.
+private struct SharpEdges: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            content
+        }
+    }
+}
+
 /// Above the keys: what to dictate in and how, then the voice, then a short word about the outcome.
 private struct KeyboardStrip: View {
     private static let margin: CGFloat = 12
@@ -198,6 +209,7 @@ private struct KeyboardStrip: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .modifier(SharpEdges())
     }
 
     private func chip(_ title: String, isOn: Bool = false, action: @escaping () -> Void) -> some View {
