@@ -84,7 +84,7 @@ class LoquaraImeService :
 
     private fun insertPending() {
         if (!isInputViewShown || isPasswordField()) return
-        app.dictation.pending.deliver(System.currentTimeMillis(), ::insert)
+        app.dictation.pending.deliver(currentInputEditorInfo?.packageName, System.currentTimeMillis(), ::insert)
     }
 
     private fun insert(text: String): Boolean {
@@ -97,7 +97,7 @@ class LoquaraImeService :
     private fun dictate() {
         when {
             app.dictation.state.value.phase == Phase.Recording -> DictationService.finish(this)
-            DictationService.canStart(this) -> DictationService.start(this)
+            DictationService.canStart(this) -> DictationService.start(this, currentInputEditorInfo?.packageName)
             else -> startActivity(MainActivity.dictate(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }

@@ -4,7 +4,7 @@ Loquara stands on the work of others. Thank you.
 
 | What | Used for | License |
 | --- | --- | --- |
-| [TinyASR](https://github.com/TelegramMessenger/TinyASR) by Telegram, code and models | Speech recognition, language detection, paragraphs | Apache-2.0 |
+| [TinyASR](https://github.com/dkaraush/tinyasr) and [its models](https://huggingface.co/TelegramMessenger/TinyASR) by Telegram | Speech recognition, language detection, paragraphs | Apache-2.0 |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Finding speech in a recording | MIT |
 | [FLEURS](https://huggingface.co/datasets/google/fleurs) by Google | Test recordings, not part of the apps | CC BY 4.0 |
 | [AndroidX and Jetpack Compose](https://developer.android.com/jetpack) | Android interface | Apache-2.0 |
