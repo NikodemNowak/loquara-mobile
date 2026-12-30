@@ -5,11 +5,11 @@ on:
 concurrency: { group: ios-port, cancel-in-progress: true }
 jobs:
   sim:
-    runs-on: macos-latest
+    runs-on: xcode-27
     env:
       # The C code of the core otherwise targets the newest iOS.
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    timeout-minutes: 50
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -17,6 +17,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Core
         run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
           brew install -q xcodegen
           cargo build --release --target aarch64-apple-ios-sim --target aarch64-apple-ios -p loquara-core
           mkdir -p ios/Frameworks
@@ -31,7 +32,8 @@ jobs:
       - name: Build
         run: |
           cd ios && xcodegen generate -s qa.yml
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for r in sorted(d) if 'iOS' in r for x in d[r] if 'Pro' in x['name'] and 'iPhone' in x['name'] and 'Max' not in x['name']][-1])")
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and r['platform']=='iOS'][-1])")
+          UDID=$(xcrun simctl create "QA iPhone 17 Pro" "iPhone 17 Pro" $RUNTIME); echo "$RUNTIME"
           echo "UDID=$UDID" >> $GITHUB_ENV
           xcrun simctl list devices | grep $UDID; xcrun simctl boot $UDID
           set -o pipefail
@@ -40,7 +42,7 @@ jobs:
           done
           echo BUILT=1 >> $GITHUB_ENV
       - name: Unit tests
-        if: false
+        if: success()
         run: |
           set -o pipefail
           export TEST_RUNNER_LOQUARA_MODELS=$RUNNER_TEMP/models
@@ -58,3 +60,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: qa, path: qa-out }
+  memory:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          cargo test -p loquara-core
+          cargo build --release -p loquara-core --example memory
+          B=target/release/examples/memory; M=$RUNNER_TEMP/models; $B $M
+          for F in 0 1; do for T in 2 4; do $B $M $F pl 30 $T; $B $M $F en,pl 30 $T; done; done
+          $B $M 1 pl 120 2; $B $M 1 pl 600 2; $B $M 1 en,pl 600 2

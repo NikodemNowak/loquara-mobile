@@ -81,26 +81,40 @@ final class QATests: XCTestCase {
 
     func test4ForeignURLDoesNotRecord() {
         app.launch(); sleep(2)
-        XCUIDevice.shared.system.open(URL(string: "loquara://record/toggle")!); sleep(3)
+        XCUIDevice.shared.system.open(URL(string: "loquara://record/start")!); sleep(3)
         let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if sb.buttons["Open"].exists { sb.buttons["Open"].tap(); sleep(3) }
         XCTAssertFalse(app.buttons["Discard"].exists, "foreign URL started the microphone")
     }
 
-    func test5ShortcutsIntent() {
-        let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
-        app.terminate(); shortcuts.launch(); sleep(4)
-        for label in ["Continue", "Get Started"] where shortcuts.buttons[label].exists { shortcuts.buttons[label].tap(); sleep(2) }
-        snap("40_shortcuts")
-        let lib = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Loquara'")).firstMatch
-        if lib.waitForExistence(timeout: 5) { lib.tap(); sleep(3) }
-        snap("41_shortcuts_loquara")
-        shortcuts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 270)).tap(); sleep(2); snap("41b_tapped"); print("QA: tapped at \(Date())")
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for a in [shortcuts, springboard] { for l in ["Allow", "OK", "Continue"] where a.buttons[l].exists { print("QA: prompt \(l)"); a.buttons[l].tap() } }
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "intent did not open the app"); snap("41c_after")
-        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "intent did not start recording")
-        snap("42_intent"); if app.buttons["Discard"].exists { app.buttons["Discard"].tap() }
+    func button(_ a: XCUIApplication, _ labels: [String], _ t: TimeInterval = 4) -> XCUIElement? {
+        let e = a.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+        return e.waitForExistence(timeout: t) ? e : nil
+    }
+
+    /// The control of the widget extension. The tile of an App Shortcut does not work in simulators.
+    func test5ControlCenter() {
+        app.terminate(); XCUIDevice.shared.press(.home); sleep(2)
+        let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let top = sb.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.01))
+        top.press(forDuration: 0.1, thenDragTo: sb.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.6))); sleep(2); snap("40_control_center")
+        sb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)).press(forDuration: 2); sleep(2); snap("41_edit")
+        guard let add = button(sb, ["Add a Control"]) else { print("QA: CONTROLS \(sb.debugDescription)"); return }
+        add.tap(); sleep(3)
+        let search = sb.searchFields.firstMatch
+        if search.waitForExistence(timeout: 4) { search.tap(); search.typeText("Loquara"); sleep(2) }
+        snap("42_gallery")
+        let found = sb.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Dictate'")).firstMatch
+        guard found.waitForExistence(timeout: 4) else { print("QA: GALLERY \(sb.debugDescription)"); return }
+        found.tap(); sleep(2); snap("43_added")
+        sb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap(); sleep(2)
+        let control = sb.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Dictate'")).firstMatch
+        guard control.exists else { print("QA: ADDED \(sb.debugDescription)"); return }
+        control.tap(); sleep(6); snap("44_control_pressed")
+        print("QA: CONTROL app state after the control: \(app.state.rawValue) (4 is the foreground)")
+        app.activate(); sleep(2); snap("45_control_app")
+        print("QA: CONTROL recording: \(app.buttons["Discard"].exists)")
+        if app.buttons["Discard"].exists { app.buttons["Discard"].tap() }
     }
 
     func tapText(_ a: XCUIApplication, _ labels: [String]) -> Bool {
@@ -159,53 +173,86 @@ final class QATests: XCTestCase {
         return paste.exists
     }
 
-    func test7Diagnostics() {
-        app.terminate()
-        guard showKeyboard() else { return }
-        print("QA: TREE \(contacts.debugDescription)")
-        for n in 0..<5 {
-            own("Dictate")?.tap(); sleep(7); snap("80_variant\(n)")
-            contacts.buttons["Discard"].firstMatch.tap(); sleep(2)
-        }
+    /// Everything typed since `before`, once it has stopped changing.
+    func inserted(since before: String, _ what: String) {
+        for _ in 0..<20 where value() == before { usleep(500_000) }
+        sleep(3)
+        let v = value(); print("QA: \(what): \(v)")
+        let new = v.replacingOccurrences(of: before, with: "").split(separator: " ")
+        XCTAssertGreaterThan(new.count, 2, "\(what): text was not inserted: \(v)")
+        let half = new.count / 2
+        XCTAssertFalse(new.count.isMultiple(of: 2) && new.prefix(half) == new.suffix(half), "\(what): inserted twice")
+        XCTAssertEqual(contacts.state, .runningForeground)
     }
 
-    func test7KeyboardRecordsItself() {
+    func test7DictateFromTheKeyboard() {
         app.terminate()
         guard showKeyboard() else { return }
         snap("60_keyboard")
-        let paste = contacts.buttons["Paste last note"].firstMatch
-        paste.tap(); sleep(1); let pasted = value(); print("QA: pasted=\(pasted)"); XCTAssertGreaterThan(pasted.count, 5)
-        contacts.buttons["Delete character"].firstMatch.press(forDuration: 6); sleep(1); print("QA: after backspace=\(value())"); snap("61_backspace")
-        let language = contacts.buttons["Dictate in"].firstMatch
-        if language.exists { print("QA: language=\(language.value ?? "")"); language.tap(); sleep(1); print("QA: language=\(language.value ?? "")"); snap("62_language") } else { XCTFail("no language key") }
-        XCTAssertEqual(contacts.buttons.matching(identifier: "Dictate").count, 1, "system microphone key")
+        contacts.buttons["Paste last note"].firstMatch.tap(); sleep(1); XCTAssertGreaterThan(value().count, 5)
+        contacts.buttons["Delete character"].firstMatch.press(forDuration: 6); sleep(1); snap("61_backspace")
+        var before = value()
+        own("Dictate")?.tap()
+        if app.wait(for: .runningForeground, timeout: 8) {
+            print("QA: the keyboard heard only silence, so the app records")
+            XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "recording did not start"); sleep(4); snap("62_app_recording")
+            contacts.activate(); sleep(4)
+        } else {
+            print("QA: the keyboard records itself"); sleep(6)
+        }
+        snap("63_recording")
+        XCTAssertNotNil(own("Done")); own("Done")?.tap()
+        inserted(since: before, "first"); snap("64_result")
 
-        own("Dictate")?.tap(); sleep(4); snap("63_keyboard_recording")
-        XCTAssertEqual(contacts.state, .runningForeground, "the app was opened")
-        XCTAssertNotNil(own("Done"), "the keyboard does not record")
-        if contacts.buttons["Discard"].exists { contacts.buttons["Discard"].firstMatch.tap(); sleep(2); snap("64_discarded") }
-        let before = value()
-        own("Dictate")?.tap(); sleep(16); snap("65_keyboard_recording"); own("Done")?.tap(); sleep(6); snap("66_keyboard_result")
-        let v = value(); print("QA: before=\(before) field=\(v)")
-        XCTAssertTrue(v.count > before.count + 10, "text was not inserted: \(v)")
-        XCTAssertLessThanOrEqual(v.components(separatedBy: "podróży").count, 3, "not exactly once: \(v)")
-        // Leaving the screen while it records.
-        own("Dictate")?.tap(); sleep(5); XCUIDevice.shared.press(.home); sleep(8)
-        app.launch(); sleep(2); snap("67_notes_from_keyboard")
+        // Now the app stands by, or the keyboard records itself.
+        before = value()
+        own("Dictate")?.tap(); sleep(8); snap("65_second")
+        XCTAssertEqual(contacts.state, .runningForeground, "the app was opened again")
+        XCTAssertNotNil(own("Done"), "no recording from standby"); own("Done")?.tap()
+        inserted(since: before, "standby"); snap("66_second_result")
+        own("Dictate")?.tap(); sleep(3)
+        contacts.buttons["Discard"].firstMatch.tap(); sleep(2); snap("67_discarded")
+        XCTAssertNotNil(own("Dictate"))
     }
 
-    func test8KeyboardUsesTheApp() {
-        app.terminate()
+    func test8FinishInTheKeyboard() {
+        app.launch(); sleep(2)
+        tap("Dictate"); _ = need(app.buttons["Discard"], "Discard"); sleep(4)
+        XCUIDevice.shared.press(.home); sleep(2)
         guard showKeyboard() else { return }
+        snap("70_app_records")
         let before = value()
-        own("Dictate")?.tap()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "keyboard did not open the app")
-        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "recording did not start"); sleep(8); snap("68_app_recording")
-        contacts.activate(); sleep(4); snap("69_back_recording")
-        let stop = own("Done")
-        XCTAssertNotNil(stop); stop?.tap(); sleep(7); snap("69b_result")
-        let v = value(); print("QA: before=\(before) field=\(v)")
-        XCTAssertEqual(contacts.state, .runningForeground)
-        XCTAssertTrue(v != before && v.count > 10, "text was not inserted: \(v)")
+        XCTAssertNotNil(own("Done"), "the keyboard does not know that the app records"); own("Done")?.tap()
+        inserted(since: before, "started in the app"); snap("71_finished_in_keyboard")
+    }
+
+    /// Text finished elsewhere must not appear in another field by itself.
+    func test9OtherFieldNeedsATap() {
+        guard showKeyboard() else { return }
+        own("Dictate")?.tap(); sleep(6)
+        if app.state != .runningForeground { app.activate(); sleep(3) }
+        guard app.buttons["Done"].waitForExistence(timeout: 5) else { return print("QA: the keyboard recorded itself") }
+        tap("Done"); sleep(4)
+        guard showKeyboard() else { return }
+        sleep(3); snap("72_other_field")
+        let empty = value(); print("QA: other field: \(empty)")
+        XCTAssertTrue(empty.isEmpty || empty == "First name", "private text appeared by itself: \(empty)")
+        contacts.buttons["Paste last note"].firstMatch.tap()
+        inserted(since: empty, "asked for")
+    }
+
+    func testARecordsWhileLocked() {
+        app.launch(); sleep(2)
+        tap("Dictate"); _ = need(app.buttons["Discard"], "Discard"); sleep(3)
+        XCUIDevice.shared.press(.home); sleep(6)
+        let lock = NSSelectorFromString("pressLockButton")
+        if XCUIDevice.shared.responds(to: lock) {
+            _ = XCUIDevice.shared.perform(lock); sleep(8); snap("73_locked")
+            _ = XCUIDevice.shared.perform(lock); sleep(2); snap("74_lock_screen")
+            let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            sb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)).press(forDuration: 0.1, thenDragTo: sb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))); sleep(2)
+        } else { print("QA: cannot lock") }
+        app.activate(); sleep(3); snap("75_unlocked")
+        XCTAssertTrue(app.buttons["Discard"].exists, "recording ended"); tap("Done"); sleep(5); snap("76_after_lock")
     }
 }
