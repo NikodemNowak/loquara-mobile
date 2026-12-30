@@ -15,6 +15,14 @@ struct ActivityWave: View {
         var still: Int { self == .wave ? 8 : 9 }
     }
 
+    /// Trial: "wave 1 10000 1" is set, step between frames, radius, step of the small one.
+    static var trial: (set: String, step: Int, radius: CGFloat, spark: Int) {
+        let words = (SharedState.group.defaults.string(forKey: "waveTrial") ?? "wave 1 10000 1").split(separator: " ")
+        return (String(words[0]), Int(words[1])!, CGFloat(Int(words[2])!), Int(words[3])!)
+    }
+
+    private var step: Int { size == .wave ? Self.trial.step : Self.trial.spark }
+
     enum Motion {
         case speaking, calm, flat
     }
@@ -46,12 +54,12 @@ struct ActivityWave: View {
 
     private var moving: AnyView? {
         #if MOVING_WAVE
-            guard !isReduced, !isDimmed, !redaction.contains(.placeholder), let clock = ClockHand(period: Self.loop)
+            guard step > 0, !isReduced, !isDimmed, !redaction.contains(.placeholder), let clock = ClockHand(period: Self.loop)
             else { return nil }
             return AnyView(
                 ZStack {
-                    ForEach(0..<size.frames, id: \.self) { frame in
-                        picture(String(frame)).mask { clock.window(frame, of: size.frames) }
+                    ForEach(0..<size.frames / step, id: \.self) { frame in
+                        picture(String(frame * step)).mask { clock.window(frame, of: size.frames / step) }
                     }
                 }
             )
@@ -61,6 +69,6 @@ struct ActivityWave: View {
     }
 
     private func picture(_ name: String) -> some View {
-        Image("\(size.rawValue)-\(name)").resizable()
+        Image("\(size == .wave ? Self.trial.set : "spark")-\(name)").resizable()
     }
 }

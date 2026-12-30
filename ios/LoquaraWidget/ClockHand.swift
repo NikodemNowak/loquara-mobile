@@ -10,7 +10,7 @@
     /// Shows the frames of a loop one after another, turned by the system even on a locked phone.
     struct ClockHand {
         /// The windows ride on a circle so large that they cross the picture upright and at once.
-        private static let radius: CGFloat = 10_000
+        private static let radius = ActivityWave.trial.radius
 
         private let turn: any ViewModifier
 

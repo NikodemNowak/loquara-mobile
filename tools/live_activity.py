@@ -100,11 +100,11 @@ def save(name, image, scale):
 
 
 def main():
-    for old in [*ASSETS.glob("wave-*.imageset"), *ASSETS.glob("spark-*.imageset"), *ASSETS.glob("logo.imageset")]:
+    for old in [*ASSETS.glob("wave-*.imageset"), *ASSETS.glob("spark-*.imageset"), *ASSETS.glob("low-*.imageset"), *ASSETS.glob("logo.imageset")]:
         shutil.rmtree(old)
     strip = dict(size=(380, 60), scale=2, height=25, line=1.9, unit=182, fade=0, middle=0.49)
     spark = dict(size=(36, 22), scale=3, height=7.6, line=1.0, unit=19, fade=3)
-    for name, look, count in (("wave", strip, 48), ("spark", spark, 32)):
+    for name, look, count in (("wave", strip, 48), ("low", strip | dict(scale=1), 48), ("spark", spark, 32)):
         for frame in range(count):
             save(f"{name}-{frame}", picture(light(phase=(frame + 0.5) / count, **look)), look["scale"])
         save(f"{name}-flat", picture(light(phase=0, loud=lambda phase: 0.06 + 0 * phase, **look)), look["scale"])

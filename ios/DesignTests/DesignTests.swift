@@ -163,6 +163,33 @@ final class DesignTests: XCTestCase {
         snap("lock_done")
     }
 
+    func test8Wave() {
+        app.terminate()
+        app.launchArguments = ["-demo", "activity", "-waveTrial", ProcessInfo.processInfo.environment["WAVE"] ?? ""]
+        app.launch()
+        wait(3)
+        XCUIDevice.shared.press(.home)
+        wait(7)
+        snap("island")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
+        wait(5)
+        snap("expanded")
+        XCUIDevice.shared.press(.home)
+        wait(1)
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        wait(3)
+        snap("locked")
+        XCUIDevice.shared.press(.home)
+        wait(3)
+        snap("woken")
+        let allow = NSPredicate(format: "label IN {'Pozwalaj', 'Allow'}")
+        let button = springboard.buttons.matching(allow).firstMatch
+        print("DESIGN: asks \(button.exists)")
+        if button.exists { button.tap() }
+        wait(12)
+        snap("later")
+    }
+
     func test5LargeText() {
         launch("notes")
         wait(2)

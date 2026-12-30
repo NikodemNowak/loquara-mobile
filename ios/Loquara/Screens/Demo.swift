@@ -79,6 +79,7 @@
 
         /// Every state of the Live Activity, one after another.
         private func showActivity() async {
+            SharedState.group.defaults.set(UserDefaults.standard.string(forKey: "waveTrial"), forKey: "waveTrial")
             typealias Content = DictationActivity.ContentState
             let shown = try? Activity.request(
                 attributes: DictationActivity(startedAt: .now),
