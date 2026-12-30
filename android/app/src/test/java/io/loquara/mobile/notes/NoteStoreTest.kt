@@ -1,0 +1,41 @@
+package io.loquara.mobile.notes
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class NoteStoreTest {
+    private fun open() =
+        NoteStore(ApplicationProvider.getApplicationContext<Context>(), CoroutineScope(UnconfinedTestDispatcher()))
+
+    @Test
+    fun `notes survive a restart, newest first`() {
+        val store = open()
+        val first = store.add(Note(0, "first", 1, 1500, "pl", VoiceTrace(byteArrayOf(0, 100))))
+        val second = store.add(Note(0, "second", 2))
+        store.setText(first.id, "changed")
+        assertEquals(listOf(second, first.copy(text = "changed")), store.notes.value)
+        assertEquals(store.notes.value, open().notes.value)
+    }
+
+    @Test
+    fun `a deleted note can be restored in its place`() {
+        val store = open()
+        val notes = listOf(1L, 2L, 3L).map { store.add(Note(0, "note $it", it)) }
+        store.delete(notes[1].id)
+        assertEquals(listOf(notes[2], notes[0]), open().notes.value)
+        store.restore(notes[1])
+        assertEquals(notes.reversed(), store.notes.value)
+        assertEquals(notes.reversed(), open().notes.value)
+        store.deleteAll()
+        assertEquals(emptyList<Note>(), open().notes.value)
+    }
+}

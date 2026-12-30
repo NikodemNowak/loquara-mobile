@@ -12,7 +12,9 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="@string/app_name"
+        android:label="Loquara"
+        android:localeConfig="@xml/locales_config"
+        android:supportsRtl="true"
         android:theme="@style/Theme.Loquara">
 
         <activity
@@ -27,22 +29,22 @@
 
         <!-- Lets the tile start the microphone without leaving the current app -->
         <activity
-            android:name=".service.DictationStartActivity"
+            android:name=".dictation.DictationStartActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
             android:taskAffinity=""
             android:theme="@style/Theme.Loquara.Invisible" />
 
-        <!-- Android 14/15 compliant microphone foreground service -->
+        <!-- Keeps recording while the user is in another app -->
         <service
-            android:name=".service.DictationService"
+            android:name=".dictation.DictationService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Quick Settings Tile for one-tap background dictation anywhere -->
+        <!-- Quick Settings tile -->
         <service
-            android:name=".service.LoquaraTileService"
+            android:name=".dictation.DictationTileService"
             android:exported="true"
             android:icon="@drawable/ic_mic"
             android:label="@string/tile_label"
@@ -52,11 +54,11 @@
             </intent-filter>
         </service>
 
-        <!-- Voice Input Keyboard (InputMethodService) -->
+        <!-- Voice keyboard -->
         <service
             android:name=".ime.LoquaraImeService"
             android:exported="true"
-            android:label="@string/ime_name"
+            android:label="@string/keyboard_name"
             android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter>
                 <action android:name="android.view.InputMethod" />

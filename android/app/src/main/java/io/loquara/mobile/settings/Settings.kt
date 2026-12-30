@@ -1,0 +1,65 @@
+package io.loquara.mobile.settings
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * @property languages codes of the languages the user dictates in, in the order they were added
+ * @property language the one to dictate in now, or null to detect it among [languages]
+ * @property vocabulary names and terms to prefer when recognizing
+ */
+data class Settings(
+    val languages: List<String> = emptyList(),
+    val language: String? = null,
+    val vocabulary: List<String> = emptyList(),
+    val copyNotes: Boolean = true,
+    val onboarded: Boolean = false
+) {
+    val detectsLanguage get() = language == null && languages.size > 1
+
+    /** Languages to pass to the recognizer. */
+    val activeLanguages get() = language?.let(::listOf) ?: languages
+
+    fun withLanguage(code: String) = if (code in languages) this else copy(languages = languages + code)
+
+    fun withoutLanguage(code: String) = copy(languages = languages - code, language = language.takeIf { it != code })
+
+    /** Cycles through detection and every language, for one-tap switching. */
+    fun withNextLanguage(): Settings {
+        if (languages.size < 2) return this
+        val choices = listOf(null) + languages
+        return copy(language = choices[(choices.indexOf(language) + 1) % choices.size])
+    }
+
+    fun withTerm(raw: String): Settings {
+        val term = raw.trim().replace(Regex("\\s+"), " ")
+        if (term.isEmpty() || vocabulary.any { it.equals(term, ignoreCase = true) }) return this
+        return copy(vocabulary = vocabulary + term)
+    }
+
+    fun withoutTerm(term: String) = copy(vocabulary = vocabulary - term)
+
+    fun toJson(): String = JSONObject()
+        .put("languages", JSONArray(languages))
+        .put("language", language ?: JSONObject.NULL)
+        .put("vocabulary", JSONArray(vocabulary))
+        .put("copyNotes", copyNotes)
+        .put("onboarded", onboarded)
+        .toString()
+
+    companion object {
+        fun fromJson(json: String): Settings {
+            val root = JSONObject(json)
+            val languages = root.optJSONArray("languages").strings()
+            return Settings(
+                languages = languages,
+                language = root.optString("language").takeIf { it in languages },
+                vocabulary = root.optJSONArray("vocabulary").strings(),
+                copyNotes = root.optBoolean("copyNotes", true),
+                onboarded = root.optBoolean("onboarded", false)
+            )
+        }
+
+        private fun JSONArray?.strings() = this?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
+    }
+}
