@@ -11,12 +11,15 @@ const BLOCK: usize = 320;
 const BLOCKS_PER_SECOND: usize = 50;
 /// What the measurements look back on.
 const WINDOW: usize = 3 * BLOCKS_PER_SECOND;
-/// Audio is held back this long, so that the gain fits the first word too.
+/// Audio is held back at most this long until the first speech is measured, so that the gain fits
+/// the first word too.
 const DELAY: usize = BLOCKS_PER_SECOND / 2;
 
 /// Loudness of speech the recognizer gets. It copes with louder speech, so nothing is turned down.
 const TARGET: f32 = -25.0;
 const MAX_GAIN: f32 = 40.0;
+/// No block is raised above this.
+const LOUDEST: f32 = -15.0;
 /// Fastest changes of the gain per block. Down is faster, because too loud speech gets clipped.
 const STEP_UP: f32 = 0.4;
 const STEP_DOWN: f32 = 2.0;
@@ -34,13 +37,15 @@ pub struct Conditioner {
     window: Window,
     /// None until something was said.
     gain: Option<f32>,
+    /// What the last sample was multiplied by.
+    factor: Option<f32>,
     adviser: Adviser,
     /// Loudest block since the last call of [`Self::take_level`].
     loudest: Option<f32>,
 }
 
 impl Conditioner {
-    /// Returns what is ready: everything but the last half second.
+    /// Returns what is ready. Something is held back only before the first words.
     pub fn push(&mut self, samples: &[f32]) -> Vec<f32> {
         let mut out = Vec::with_capacity(samples.len() + BLOCK);
         for &raw in samples {
@@ -49,7 +54,9 @@ impl Conditioner {
             self.delayed.push_back(sample);
             if self.block.add(raw, sample) {
                 self.measure();
-                if self.delayed.len() > DELAY * BLOCK {
+                let is_ready = self.gain.is_some() || self.window.speech(SOME_SPEECH).is_some();
+                let held = if is_ready { 0 } else { DELAY * BLOCK };
+                while self.delayed.len() > held {
                     self.release(&mut out);
                 }
             }
@@ -99,8 +106,12 @@ impl Conditioner {
                 gain + (wanted - gain).clamp(-STEP_DOWN, STEP_UP)
             }));
         }
-        let factor = |gain: Option<f32>| 10_f32.powf(gain.unwrap_or(0.0) / 20.0);
-        let (from, to) = (factor(before), factor(self.gain));
+        // Whoever starts to speak after some noise is not measured yet, but must not be clipped.
+        let blocks = &self.window.blocks;
+        let block = blocks.get(blocks.len() - self.delayed.len() / BLOCK);
+        let highest = block.map_or(MAX_GAIN, |block| (LOUDEST - block.level).max(0.0));
+        let to = 10_f32.powf(self.gain.unwrap_or(0.0).min(highest) / 20.0);
+        let from = self.factor.replace(to).unwrap_or(to);
         let count = self.delayed.len().min(BLOCK);
         out.extend(self.delayed.drain(..count).enumerate().map(|(i, s)| {
             let gain = from + (to - from) * i as f32 / BLOCK as f32;

@@ -108,8 +108,9 @@ char *loquara_transcribe(
 typedef struct loquara_stream loquara_stream;
 
 /**
- * Starts recognizing. `languages` and `vocabulary` are as for loquara_transcribe(); the language is
- * detected after a few seconds of speech, and there are no phrases before that.
+ * Starts recognizing. `languages` and `vocabulary` are as for loquara_transcribe(); with several
+ * languages there is only tentative text in the first seconds, until the spoken one is certain. Put
+ * the likeliest language first, for example the one used last: its text shows up sooner.
  * Returns at once: models are loaded in the background, and later calls report if that failed.
  */
 loquara_stream *loquara_stream_start(
@@ -123,8 +124,10 @@ loquara_stream *loquara_stream_start(
 /**
  * Adds 16 kHz mono samples in [-1, 1], as many as there are. Never waits for the recognition; what
  * it cannot keep up with is kept for later.
- * Returns JSON {"phrases", "level", "advice"} or NULL on failure:
+ * Returns JSON {"phrases", "tentative", "level", "advice"} or NULL on failure:
  * - "phrases": new pieces of the text, without spaces around them. They are final.
+ * - "tentative": the text after all phrases so far, without spaces around it; "" when there is none.
+ *   It replaces the one before and may still change. What became a phrase is no longer in it.
  * - "level": loudness from 0 to 1.
  * - "advice": null, "silent" (the microphone delivers nothing), "tooQuiet", "tooNoisy" or "tooLoud".
  */

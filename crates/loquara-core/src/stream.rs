@@ -22,6 +22,8 @@ const SECOND: usize = 16_000;
 pub struct Update {
     /// New pieces of text; the ones before never change.
     pub phrases: Vec<String>,
+    /// The text after the last phrase. It may still change; empty when there is none.
+    pub tentative: String,
     /// Loudness from 0 to 1.
     pub level: f32,
     pub advice: Option<Advice>,
@@ -32,11 +34,18 @@ pub struct Stream {
     conditioner: Conditioner,
     /// None once the audio has ended.
     audio: Option<Sender<Vec<f32>>>,
-    phrases: Receiver<String>,
+    heard: Receiver<Heard>,
+    tentative: String,
     shared: Arc<Shared>,
     worker: Option<JoinHandle<Result<Transcript, String>>>,
     /// Why the recognition failed.
     failure: Option<String>,
+}
+
+/// News from the worker. Phrases come together with what is tentative after them.
+struct Heard {
+    phrases: Vec<String>,
+    tentative: String,
 }
 
 #[derive(Default)]
@@ -48,7 +57,8 @@ struct Shared {
 
 impl Stream {
     /// Returns at once; the models are loaded in the background. With several `languages` the
-    /// spoken one is detected as soon as enough was said.
+    /// spoken one is detected. Until that is certain all text is tentative. The likeliest language
+    /// should come first, because its text shows up sooner.
     pub fn start(
         recognizer: Arc<Mutex<Recognizer>>,
         languages: &[&str],
@@ -60,7 +70,7 @@ impl Stream {
         let owned = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
         let shared = Arc::new(Shared::default());
         let (audio, queue) = channel();
-        let (sender, phrases) = channel();
+        let (sender, heard) = channel();
         let worker = Worker {
             recognizer,
             languages: owned(languages),
@@ -70,7 +80,8 @@ impl Stream {
                 shared: shared.clone(),
                 piece: Vec::new().into_iter(),
             },
-            phrases: sender,
+            heard: sender,
+            shown: String::new(),
         };
         let worker = thread::Builder::new()
             .name("loquara-stream".to_owned())
@@ -79,7 +90,8 @@ impl Stream {
         Ok(Self {
             conditioner: Conditioner::default(),
             audio: Some(audio),
-            phrases,
+            heard,
+            tentative: String::new(),
             shared,
             worker: Some(worker),
             failure: None,
@@ -92,8 +104,14 @@ impl Stream {
         if !self.send(samples) {
             self.end()?;
         }
+        let mut phrases = Vec::new();
+        for heard in self.heard.try_iter() {
+            phrases.extend(heard.phrases);
+            self.tentative = heard.tentative;
+        }
         Ok(Update {
-            phrases: self.phrases.try_iter().collect(),
+            phrases,
+            tentative: self.tentative.clone(),
             level: self.conditioner.take_level(),
             advice: self.conditioner.advice(),
         })
@@ -183,48 +201,123 @@ struct Worker {
     languages: Vec<String>,
     vocabulary: Vec<String>,
     queue: Queue,
-    phrases: Sender<String>,
+    heard: Sender<Heard>,
+    /// The tentative text sent last.
+    shown: String,
 }
 
 impl Worker {
     fn run(mut self) -> Result<Transcript, String> {
-        let (language, heard) = match self.languages.as_slice() {
-            [only] => (only.clone(), Vec::new()),
-            _ => match self.detect()? {
-                Some(found) => found,
-                None => return Ok(Transcript::default()),
-            },
+        let mut listener = Listener::default();
+        let mut guess = match self.languages.as_slice() {
+            [only] => {
+                listener.is_sure = true;
+                Some(only.clone())
+            }
+            _ => self.guess(&mut listener)?,
         };
-        // Loaded models can be used without holding up others.
-        let engine = self.lock().engine_for(&language)?;
-        let mut live = Live::new(&engine.models, &language, &self.vocabulary, &self.phrases)?;
-        live.push(&heard, 0)?;
-        drop(heard);
-        while let Some(samples) = self.queue.next() {
-            live.push(&samples, self.queue.backlog())?;
+        let vocabulary = std::mem::take(&mut self.vocabulary);
+        while let Some(language) = guess {
+            // Loaded models can be used without holding up others.
+            let engine = self.lock().engine_for(&language)?;
+            let mut live = Live::new(&engine.models, &language, &vocabulary)?;
+            live.push(&listener.audio, 0)?;
+            guess = self.listen(&mut live, &language, &mut listener)?;
+            if guess.is_none() {
+                return Ok(Transcript::new(live.finish(), language));
+            }
         }
+        Ok(Transcript::default())
+    }
+
+    /// Waits for enough speech to try a language. None when nobody said anything.
+    fn guess(&mut self, listener: &mut Listener) -> Result<Option<String>, String> {
+        // So that it is ready when somebody speaks.
+        self.lock().language_id()?;
+        while let Some(samples) = self.queue.next() {
+            let spoken = listener.hear(&samples, self.lock().language_id()?);
+            if listener.is_sure {
+                break;
+            }
+            if spoken < Listener::LIKELY {
+                continue;
+            }
+            let guess = self
+                .lock()
+                .language_id()?
+                .detect(&listener.audio, &self.candidates());
+            if let Some((language, _)) = guess
+                && (spoken >= Listener::ANY || language == self.languages[0])
+            {
+                return Ok(Some(language));
+            }
+        }
+        listener.is_sure = true;
+        self.check_cancelled()?;
+        self.lock().detect(&listener.audio, &self.candidates())
+    }
+
+    /// Recognizes until the audio ends, or returns the language if it turns out to be another.
+    fn listen(
+        &mut self,
+        live: &mut Live,
+        language: &str,
+        listener: &mut Listener,
+    ) -> Result<Option<String>, String> {
+        loop {
+            self.show(live, listener.is_sure);
+            let samples = self.queue.next();
+            self.check_cancelled()?;
+            if let Some(samples) = &samples {
+                live.push(samples, self.queue.backlog())?;
+            }
+            if !listener.is_sure {
+                match &samples {
+                    Some(samples) => {
+                        listener.hear(samples, self.lock().language_id()?);
+                    }
+                    None => listener.is_sure = true,
+                }
+                if listener.is_sure {
+                    let spoken = self.lock().detect(&listener.audio, &self.candidates())?;
+                    if spoken.as_deref().is_some_and(|spoken| spoken != language) {
+                        return Ok(spoken);
+                    }
+                    listener.audio = Vec::new();
+                }
+            }
+            if samples.is_none() {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Everything is tentative until the language is sure.
+    fn show(&mut self, live: &mut Live, is_sure: bool) {
+        let (phrases, tentative) = if is_sure {
+            (std::mem::take(&mut live.phrases), live.tentative.clone())
+        } else {
+            let all = live.phrases.iter().chain([&live.tentative]);
+            let all: Vec<&str> = all.map(String::as_str).filter(|s| !s.is_empty()).collect();
+            (Vec::new(), all.join(" "))
+        };
+        if phrases.is_empty() && tentative == self.shown {
+            return;
+        }
+        self.shown.clone_from(&tentative);
+        // Nobody listens any more when the stream was cancelled.
+        let _ = self.heard.send(Heard { phrases, tentative });
+    }
+
+    fn candidates(&self) -> Vec<&str> {
+        self.languages.iter().map(String::as_str).collect()
+    }
+
+    fn check_cancelled(&self) -> Result<(), String> {
         if self.queue.is_cancelled() {
             return Err("cancelled".to_owned());
         }
-        Ok(Transcript::new(live.finish(), language))
-    }
-
-    /// Listens until it is clear which language is spoken. Returns it with the audio so far.
-    fn detect(&mut self) -> Result<Option<(String, Vec<f32>)>, String> {
-        let mut listener = Listener::default();
-        // So that they are ready when somebody speaks.
-        self.lock().language_id()?;
-        while let Some(samples) = self.queue.next() {
-            if listener.heard_enough(&samples, self.lock().language_id()?) {
-                break;
-            }
-        }
-        if self.queue.is_cancelled() {
-            return Ok(None);
-        }
-        let candidates: Vec<&str> = self.languages.iter().map(String::as_str).collect();
-        let language = self.lock().detect(&listener.audio, &candidates)?;
-        Ok(language.map(|language| (language, listener.audio)))
+        Ok(())
     }
 
     fn lock(&self) -> MutexGuard<'_, Recognizer> {
@@ -239,26 +332,40 @@ impl Worker {
 struct Listener {
     audio: Vec<f32>,
     unchecked: usize,
+    is_sure: bool,
 }
 
 impl Listener {
-    const ENOUGH_SPEECH: usize = 4 * SECOND;
+    /// After that much speech the first language is tried, if it sounds like it ...
+    const LIKELY: usize = SECOND * 5 / 4;
+    /// ... and after that much any.
+    const ANY: usize = 2 * SECOND;
+    /// More speech does not make the detection better.
+    const ENOUGH: usize = 4 * SECOND;
     /// Somebody who said only a word or two wants to see it.
     const LONGEST: usize = 12 * SECOND;
 
-    fn heard_enough(&mut self, samples: &[f32], model: &lid::Model) -> bool {
+    /// Samples after which frames of both 640 and 512 samples begin.
+    const FRAMES: usize = 2560;
+
+    /// Returns how much speech there was so far, or 0 when it is too early to look again.
+    fn hear(&mut self, samples: &[f32], model: &lid::Model) -> usize {
         self.audio.extend_from_slice(samples);
         self.unchecked += samples.len();
-        if self.unchecked < SECOND / 2 {
-            return false;
+        if self.unchecked < SECOND / 4 {
+            return 0;
         }
         self.unchecked = 0;
         let speech = model.speech_ranges(&self.audio).unwrap_or_default();
+        let spoken = speech.iter().map(|(from, to)| to - from).sum();
         // Without the silence before the first word, however long it was.
         let start = speech.first().map_or(self.audio.len(), |(start, _)| *start);
-        self.audio.drain(..start.saturating_sub(SECOND));
-        let spoken: usize = speech.iter().map(|(from, to)| to - from).sum();
-        spoken >= Self::ENOUGH_SPEECH || self.audio.len() >= Self::LONGEST
+        // Cut where the frames of the recognizer and its voice detection begin, or it hears another
+        // text now and then.
+        let start = start.saturating_sub(SECOND) / Self::FRAMES * Self::FRAMES;
+        self.audio.drain(..start);
+        self.is_sure = spoken >= Self::ENOUGH || self.audio.len() >= Self::LONGEST;
+        spoken
     }
 }
 
@@ -267,7 +374,10 @@ struct Live<'a> {
     models: &'a Models,
     language: &'a str,
     vocabulary: Vec<&'a str>,
-    phrases: &'a Sender<String>,
+    /// Final text that was not shown yet.
+    phrases: Vec<String>,
+    /// What follows it so far.
+    tentative: String,
     session: Session<'a>,
     /// See [`Self::PACE`].
     pace: Rc<Cell<f64>>,
@@ -283,11 +393,13 @@ struct Live<'a> {
 
 impl<'a> Live<'a> {
     /// A session recognizes the sentence in progress over and over, waiting in between 1.5 times as
-    /// long as its clock says it took (seconds). For text that is only shown when it is final, doing
-    /// so rarely is enough and saves most of the work.
-    const PACE: f64 = 1.5;
-    /// With that much audio waiting (seconds) it does so even more rarely.
-    const BEHIND: usize = 10;
+    /// long as its clock says it took (seconds), or 0.3 s.
+    const PACE: f64 = 0.6;
+    /// The first words of a sentence come as soon as possible. Until then a session also uses its
+    /// fast pass, which it gives up at the pace above to save work.
+    const PACE_FIRST: f64 = 0.02;
+    /// With that much audio waiting (seconds) it catches up.
+    const BEHIND: usize = 3;
     const PACE_BEHIND: f64 = 6.0;
     /// After that much silence a new session starts, because one keeps the audio of a pause. Speech
     /// that this session might have missed is in the last seconds, which the new one hears too.
@@ -298,7 +410,6 @@ impl<'a> Live<'a> {
         models: &'a Models,
         language: &'a str,
         vocabulary: &'a [String],
-        phrases: &'a Sender<String>,
     ) -> Result<Self, String> {
         let pace = Rc::new(Cell::new(Self::PACE));
         let vocabulary: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
@@ -307,7 +418,8 @@ impl<'a> Live<'a> {
             models,
             language,
             vocabulary,
-            phrases,
+            phrases: Vec::new(),
+            tentative: String::new(),
             pace,
             words: Vec::new(),
             text: String::new(),
@@ -317,10 +429,12 @@ impl<'a> Live<'a> {
     }
 
     fn push(&mut self, samples: &[f32], backlog: usize) -> Result<(), String> {
-        self.pace.set(if backlog < Self::BEHIND {
-            Self::PACE
-        } else {
+        self.pace.set(if backlog >= Self::BEHIND {
             Self::PACE_BEHIND
+        } else if self.tentative.is_empty() {
+            Self::PACE_FIRST
+        } else {
+            Self::PACE
         });
         self.idle += samples.len();
         let events = self.session.push(samples);
@@ -357,15 +471,16 @@ impl<'a> Live<'a> {
                     let phrase = join(&words);
                     if !phrase.is_empty() {
                         self.idle = 0;
-                        // Nobody listens any more when the stream was cancelled.
-                        let _ = self.phrases.send(phrase);
+                        self.phrases.push(phrase);
                     }
+                    self.tentative.clear();
                     self.words.extend(words);
                 }
                 // The same words with paragraphs, at the end.
                 Event::Replace(words) => self.words = words,
                 Event::Partial { open, tail } => {
-                    if !(open.is_empty() && tail.is_empty()) {
+                    self.tentative = join(&[open, tail].concat());
+                    if !self.tentative.is_empty() {
                         self.idle = 0;
                     }
                 }
@@ -401,7 +516,6 @@ fn session<'m>(
     let options = Options {
         // Not the real time, so that the same audio always gives the same text.
         clock: Some(Box::new(move || time.replace(time.get() + pace.get()))),
-        low_cpu: true,
         ..Options::default()
     };
     let mut session = Session::new(models, language, options)?;

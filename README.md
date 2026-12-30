@@ -4,7 +4,7 @@ Offline, ultra-lightweight voice dictation powered by **Telegram TinyASR** (`pl-
 
 ## Architecture
 
-- **`crates/loquara-core/`** — Shared Rust core (`tinyasr` + automatic bounded gain normalization `+24 dB` + native BPE context biasing from vocabulary + `.gz` model downloader with SHA-256 verification + C-ABI `include/loquara_core.h`).
+- **`crates/loquara-core/`** — Shared Rust core (`tinyasr` + live recognition while you speak + conditioning of quiet speech + native BPE context biasing from vocabulary + `.gz` model downloader with SHA-256 verification + C-ABI `include/loquara_core.h`).
 - **`android/`** — Kotlin + Jetpack Compose + Material 3:
   - `DictationService` (`ForegroundService`, `microphone` type for Android 14/15/16)
   - `LoquaraImeService` (`InputMethodService` voice bar with idempotent paste + back-to-keyboard button)
@@ -17,7 +17,7 @@ Offline, ultra-lightweight voice dictation powered by **Telegram TinyASR** (`pl-
 ## How Loquara beats Superwhisper on mobile
 
 - **No duplicate/triple pastes**: monotonic `utterance_id` + `consumed` flag in shared state guarantees every transcript is inserted at most once.
-- **Quiet-mic fix built in**: automatic peak normalization to `-3 dBFS` (capped at `+24 dB`, skipped below `-50 dBFS`).
+- **Quiet-mic fix built in**: the gain follows the loudness of speech (up to `+40 dB`), not clicks or background noise, and rumble below `60 Hz` is removed.
 - **Tiny footprint**: ~30 MiB Polish/Czech/Slovak model pack (`~40 MiB` unpacked) instead of hundreds of MB for Whisper.
 - **Always in clipboard & history**: every finished dictation is copied to the system clipboard and stored locally with `durationMs` and `decodeMs`.
 

@@ -139,3 +139,34 @@ fn a_dropped_stream_stops_soon() {
     println!("{:?}", started.elapsed());
     assert!(started.elapsed().as_secs() < 5);
 }
+
+#[test]
+#[ignore = "downloads the models"]
+fn shows_text_before_it_is_final() {
+    let recognizer = Arc::new(Mutex::new(Recognizer::new(models(), 0)));
+    let mut audio = wav("pl.wav");
+    // A pause makes it final.
+    audio.resize(audio.len() + 4 * 16_000, 0.0);
+    for languages in [&["pl"][..], &["pl", "en"], &["en", "pl"]] {
+        let mut stream = Stream::start(recognizer.clone(), languages, &[]).unwrap();
+        let mut longest = String::new();
+        let mut phrases = Vec::new();
+        for samples in audio.chunks(1600) {
+            // Twice as fast as speech. A stream that falls behind shows less.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let update = stream.push(samples).unwrap();
+            assert_eq!(update.tentative.trim(), update.tentative);
+            if !update.phrases.is_empty() {
+                assert_eq!(update.tentative, "");
+            }
+            if update.tentative.len() > longest.len() {
+                longest = update.tentative;
+            }
+            phrases.extend(update.phrases);
+        }
+        println!("{longest:?} {phrases:?}");
+        assert!(longest.starts_with("Jakiekolwiek korekty"));
+        assert_eq!(phrases.len(), 1);
+        assert_eq!(stream.finish().unwrap().text, phrases[0]);
+    }
+}
