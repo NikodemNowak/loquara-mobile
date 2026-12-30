@@ -1,0 +1,77 @@
+name: iOS port
+on:
+  push:
+    branches: [multilingual-ios]
+concurrency: { group: ios-port, cancel-in-progress: true }
+jobs:
+  sim:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios-sim,aarch64-apple-ios" }
+      - uses: Swatinem/rust-cache@v2
+      - name: Core
+        run: |
+          brew install -q xcodegen
+          cargo build --release --target aarch64-apple-ios-sim --target aarch64-apple-ios -p loquara-core
+          mkdir -p ios/Frameworks
+          xcodebuild -version
+          xcodebuild -create-xcframework -library target/aarch64-apple-ios-sim/release/libloquara_core.a -headers crates/loquara-core/include -library target/aarch64-apple-ios/release/libloquara_core.a -headers crates/loquara-core/include -output ios/Frameworks/LoquaraCore.xcframework
+      - name: Format
+        run: |
+          mkdir -p qa-out
+          xcrun swift-format lint --recursive ios/Activity ios/Core ios/Loquara ios/LoquaraKeyboard ios/LoquaraTests ios/LoquaraWidget ios/Shared 2>&1 | tee qa-out/lint.txt || true
+          xcrun swift-format format --in-place --recursive ios/Activity ios/Core ios/Loquara ios/LoquaraKeyboard ios/LoquaraTests ios/LoquaraWidget ios/Shared
+          git diff > qa-out/format.patch; git checkout -- ios
+      - name: Build
+        run: |
+          cd ios && xcodegen generate -s qa.yml
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for r in sorted(d) if 'iOS' in r for x in d[r] if 'Pro' in x['name'] and 'iPhone' in x['name'] and 'Max' not in x['name']][-1])")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl list devices | grep $UDID; xcrun simctl boot $UDID
+          set -o pipefail
+          for SCHEME in Loquara QA; do
+            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee -a ../qa-out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
+          done
+      - name: Unit tests
+        if: success()
+        run: |
+          set -o pipefail
+          export TEST_RUNNER_LOQUARA_MODELS=$RUNNER_TEMP/models
+          xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build 2>&1 | tee qa-out/unit.txt | grep -E "Test Case.*(passed|failed)|error:|Recognized|Executed|\*\* "
+      - name: Audio loopback
+        if: ${{ !cancelled() && env.UDID != '' }}
+        continue-on-error: true
+        run: |
+          brew install -q switchaudio-osx; brew install --cask blackhole-2ch || true
+          sudo killall coreaudiod || true; sleep 4
+          SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
+      - name: UI
+        if: ${{ !cancelled() && env.UDID != '' }}
+        run: bash ios/qa.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: qa, path: qa-out }
+  device:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-apple-ios }
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install -q xcodegen
+      - name: Same steps as ios.yml
+        run: |
+          python3 - <<'P' > /tmp/steps.sh
+          import subprocess,json
+          s=json.loads(subprocess.check_output(['ruby','-ryaml','-rjson','-e','puts JSON.dump(YAML.load_file(".github/workflows/ios.yml"))']))
+          print('set -eo pipefail; R=$PWD')
+          for x in s['jobs']['ios']['steps']:
+              if 'run' in x and 'brew' not in x['run']: print(f"cd $R/{x.get('working-directory','.')}\n{x['run']}")
+          P
+          bash /tmp/steps.sh > log.txt 2>&1 || { grep -E "error" log.txt | sort -u | head -50; tail -40 log.txt; exit 1; }
+          tail -60 log.txt; /usr/libexec/PlistBuddy -c Print ios/build/Build/Products/Release-iphoneos/Loquara.app/Info.plist
+      - uses: actions/upload-artifact@v4
+        with: { name: ipa, path: ios/Loquara-unsigned.ipa }

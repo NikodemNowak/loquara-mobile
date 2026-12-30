@@ -68,7 +68,7 @@ final class DictationController {
         case AppURL.toggle.path() where shared.keyboardRequest.take():
             // Without the keyboard's mark the URL only opens the app.
             shared.toggleRequest.leave()
-            isKeyboardAsking = true
+            isKeyboardAsking = dictation.state.phase == .idle
             return takeToggleRequest()
         default:
             return nil
