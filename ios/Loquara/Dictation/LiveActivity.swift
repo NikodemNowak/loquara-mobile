@@ -40,9 +40,19 @@ final class LiveActivity {
         await current?.update(content(.transcribing))
     }
 
-    /// Shows the outcome until the microphone closes.
+    /// Shows the outcome for a moment, then only that the microphone stays open. Anyone may see the Lock
+    /// Screen, so the text must not stay there.
     func showStandby(until end: Date, after state: DictationState) async {
-        await current?.update(outcome(state, standsByUntil: end))
+        guard let current else { return }
+        await current.update(outcome(state, standsByUntil: end))
+        Task {
+            try? await Task.sleep(for: .seconds(Self.secondsToRead))
+            // Another dictation may have begun meanwhile.
+            var shown = current.content.state
+            guard shown.stage == .done, shown.standsByUntil == end else { return }
+            shown.text = ""
+            await current.update(ActivityContent(state: shown, staleDate: nil))
+        }
     }
 
     func discard() {

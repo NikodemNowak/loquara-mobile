@@ -127,6 +127,7 @@ private struct Details: View {
                     Text(state.text)
                         .font(Theme.bodyFont)
                         .lineLimit(3)
+                        .privacySensitive(state.stage == .done)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if state.standsByUntil != nil {
                         Button(localized("standby_off"), intent: EndStandbyIntent())
