@@ -2,4 +2,8 @@
     <style name="Theme.Loquara" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#141414</item>
     </style>
+    <style name="Theme.Loquara.Invisible" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
 </resources>

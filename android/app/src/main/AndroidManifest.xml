@@ -25,6 +25,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Lets the tile start the microphone without leaving the current app -->
+        <activity
+            android:name=".service.DictationStartActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Loquara.Invisible" />
+
         <!-- Android 14/15 compliant microphone foreground service -->
         <service
             android:name=".service.DictationService"
