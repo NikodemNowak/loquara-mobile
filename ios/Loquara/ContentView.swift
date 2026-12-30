@@ -1215,6 +1215,13 @@ private struct SettingsTabView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
+                        // The system large title does not appear above this scroll view.
+                        Text("Ustawienia")
+                            .font(.largeTitle.bold())
+                            .foregroundStyle(LoquaraColors.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
+
                         if !LoquaraShared.isAppGroupAvailable {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -1374,7 +1381,7 @@ private struct SettingsTabView: View {
                     .padding(.vertical, 10)
                 }
             }
-            .navigationTitle("Ustawienia")
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSetupSheet) {
                 SetupSheetView()
             }
