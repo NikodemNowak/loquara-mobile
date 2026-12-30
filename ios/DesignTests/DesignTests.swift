@@ -131,26 +131,36 @@ final class DesignTests: XCTestCase {
         open("Dalej", "onboarding_5")
     }
 
+    /// The demo pauses after 50 seconds, writes after 58 and is done after 66.
     func test4Activity() {
         launch("activity")
-        wait(4)
+        let start = Date.now
+        func hold(until second: Double) { wait(max(0, second - Date.now.timeIntervalSince(start))) }
+        wait(3)
         XCUIDevice.shared.press(.home)
-        wait(2)
+        wait(7)
         snap("island")
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
-        wait(1.5)
+        wait(6)
         snap("island_expanded")
         XCUIDevice.shared.press(.home)
         wait(1)
         XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
         wait(2)
         XCUIDevice.shared.press(.home)
-        wait(2)
+        wait(3)
+        snap("lock_first")
+        let allow = NSPredicate(format: "label IN {'Zezwól', 'Zezwalaj', 'Pozwól', 'Allow'}")
+        let button = springboard.buttons.matching(allow).firstMatch
+        if button.exists { button.tap() } else { print("DESIGN: \(springboard.debugDescription)") }
+        wait(3)
         snap("lock")
-        wait(9)
+        hold(until: 54)
+        snap("lock_paused")
+        hold(until: 62)
+        snap("lock_transcribing")
+        hold(until: 70)
         snap("lock_done")
-        wait(2)
-        snap("lock_done2")
     }
 
     func test5LargeText() {

@@ -11,7 +11,7 @@ jobs:
     env:
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-    timeout-minutes: 70
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -45,9 +45,18 @@ jobs:
           xcrun simctl boot $UDID; xcrun simctl list devices | grep -B99 $UDID | grep -E "^--|$UDID" | tail -2 | tee -a ../out/versions.txt
           set -o pipefail
           for SCHEME in Design Loquara; do
-            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee -a ../out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
+            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- LOQUARA_FLAGS=MOVING_WAVE 2>&1 | tee -a ../out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
           done
           echo BUILT=1 >> $GITHUB_ENV
+      - name: Store build
+        run: |
+          cd ios
+          xcodebuild build -project Loquara.xcodeproj -target LoquaraWidget -configuration Release -sdk iphoneos ARCHS=arm64 SYMROOT=$PWD/store CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../out/store.txt | grep -E "error:|BUILD"
+          for APP in store build/Build/Products; do
+            find $APP -path "*LoquaraWidget.appex/*" \( -name LoquaraWidget -o -name "*.dylib" -o -name Assets.car \) | while read FILE; do
+              echo "$FILE $(stat -f %z "$FILE") bytes, mentions of the clock hand: $(strings -a "$FILE" | grep -c ClockHand)"
+            done
+          done | tee ../out/clock.txt
       - name: Look
         if: ${{ !cancelled() && env.BUILT != '' }}
         run: bash ios/design.sh
