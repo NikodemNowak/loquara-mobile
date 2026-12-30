@@ -79,6 +79,12 @@ class UtteranceQueue {
         return true
     }
 
+    /** Drops the utterance when its history entry is deleted, so it cannot be inserted later. */
+    @Synchronized
+    fun remove(id: Long) {
+        if (current?.id == id) current = null
+    }
+
     @Synchronized
     fun clear() {
         current = null
@@ -375,7 +381,10 @@ object DictationStore {
         synchronized(storeLock) {
             val updated = _state.value.history.filterNot { it.id == id }
             saveHistory(context, updated)
-            _state.update { it.copy(history = updated).withLatestFrom(updated) }
+            utteranceQueue.remove(id)
+            _state.update {
+                it.copy(history = updated, pendingUtterance = utteranceQueue.peek()).withLatestFrom(updated)
+            }
         }
     }
 

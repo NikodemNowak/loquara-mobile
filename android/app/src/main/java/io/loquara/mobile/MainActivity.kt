@@ -12,6 +12,7 @@ import android.graphics.drawable.Icon as AndroidIcon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -123,15 +124,28 @@ import io.loquara.mobile.ui.LoquaraMark
 import io.loquara.mobile.ui.LoquaraPillBadge
 import io.loquara.mobile.ui.LoquaraTheme
 import io.loquara.mobile.ui.LoquaraWaveform
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     companion object {
-        private const val ACTION_START_DICTATION = "io.loquara.mobile.action.START_DICTATION"
+        private const val START_REQUEST_TTL_MS = 10_000L
+        private val startRequestedAt = AtomicLong(0L)
 
-        /** Opens the app and starts recording there, asking for the permission when needed. */
-        fun startDictationIntent(context: Context): Intent =
-            Intent(context, MainActivity::class.java).setAction(ACTION_START_DICTATION)
+        /**
+         * Opens the app and starts recording there, asking for the permission when needed.
+         * The activity is exported, so the request itself travels in-process: an intent sent
+         * by another app only opens the home screen and never starts the microphone.
+         */
+        fun startDictationIntent(context: Context): Intent {
+            startRequestedAt.set(SystemClock.elapsedRealtime())
+            return Intent(context, MainActivity::class.java)
+        }
+
+        private fun consumeStartRequest(): Boolean {
+            val requestedAt = startRequestedAt.getAndSet(0L)
+            return requestedAt != 0L && SystemClock.elapsedRealtime() - requestedAt <= START_REQUEST_TTL_MS
+        }
     }
 
     /** True until the screen has handled a request from the tile or the keyboard. */
@@ -140,7 +154,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == ACTION_START_DICTATION) startRequested = true
+        if (consumeStartRequest()) startRequested = true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,7 +164,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#0F0F0F")),
         )
         DictationStore.init(this)
-        if (savedInstanceState == null && intent?.action == ACTION_START_DICTATION) startRequested = true
+        if (consumeStartRequest()) startRequested = true
         val skipSplash = savedInstanceState != null || startRequested
         setContent {
             LoquaraTheme {
