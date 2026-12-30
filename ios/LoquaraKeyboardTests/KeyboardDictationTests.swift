@@ -114,6 +114,25 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertEqual(core.unloads, 1)
     }
 
+    func testNotesDeletedWhileTranscribingStayDeleted() async {
+        core.whileTranscribing = { [shared] in shared.notesDeletedAt = Date(timeIntervalSince1970: 6) }
+        record()
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertEqual(takeNotes(), [])
+        XCTAssertNil(shared.lastNote)
+        XCTAssertEqual(copied, [])
+        XCTAssertEqual(inserted, [])
+        XCTAssertFalse(shared.pending.isWaiting(now: Date(timeIntervalSince1970: 7)))
+        XCTAssertEqual(dictation.status, DictationStatus())
+    }
+
+    func testNotesDeletedWhileSpeakingDoNotConcernThisOne() async {
+        record()
+        shared.notesDeletedAt = Date(timeIntervalSince1970: 4)
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertEqual(takeNotes(), ["Cześć."])
+    }
+
     func testRecordingEndsAtTheLimit() async throws {
         record(16_500)
         for _ in 0..<100 where microphone.isOn { try await Task.sleep(for: .milliseconds(20)) }
@@ -197,6 +216,17 @@ final class NoteInboxTests: XCTestCase {
         inbox.empty { texts = $0.map(\.text) }
         XCTAssertEqual(texts, ["a"])
         inbox.empty { _ in XCTFail("already taken") }
+    }
+
+    func testDeletedNotesAreLeftOut() {
+        let inbox = NoteInbox(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        for text in ["deleted", "new"] {
+            inbox.put(NoteInbox.Entry(text: text, createdAt: .now, duration: 1, language: "pl", trace: []))
+        }
+        var texts: [String] = []
+        inbox.empty(except: { $0.text == "deleted" }) { texts = $0.map(\.text) }
+        XCTAssertEqual(texts, ["new"])
+        inbox.empty { _ in XCTFail("all of them are gone") }
     }
 }
 

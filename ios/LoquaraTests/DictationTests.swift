@@ -7,7 +7,7 @@ final class DictationTests: XCTestCase {
     private let sandbox = Sandbox()
     private let core = FakeSpeechCore()
     private var copied: [String] = []
-    private let now = Date(timeIntervalSince1970: 1_000_000)
+    private var now = Date(timeIntervalSince1970: 1_000_000)
     private let twoSeconds = [Float](repeating: 0.5, count: 2 * Recording.sampleRate)
     private lazy var signal = LiveSignal(file: sandbox.folder.appending(path: "signal"))
     private lazy var recordings = RecordingFolder(url: sandbox.folder.appending(path: "recordings"))
@@ -24,7 +24,7 @@ final class DictationTests: XCTestCase {
         signal: signal,
         recordings: recordings,
         copy: { [unowned self] in copied.append($0) },
-        clock: { [now] in now }
+        clock: { [unowned self] in now }
     )
 
     override func setUp() async throws {
@@ -248,8 +248,43 @@ final class DictationTests: XCTestCase {
         leaveAlone(since: now - 60)
         dictation.forgetAll(recordings: [recordings], inbox: inbox)
         XCTAssertEqual(savedRecordings, 1)
+        now += 1
         await dictation.finish()
         XCTAssertEqual(notes.notes.map(\.text), ["Hi."])
+    }
+
+    func testDictationTranscribedWhileEverythingIsDeletedMakesNoNote() async {
+        let transcribing = expectation(description: "transcribing")
+        let deleted = DispatchSemaphore(value: 0)
+        core.stream = {
+            transcribing.fulfill()
+            deleted.wait()
+            return FakeStream(phrases: ["Too late."])
+        }
+        let sink = dictation.open(["en"])
+        dictation.onRecordingStarted()
+        twoSeconds.withUnsafeBufferPointer(sink)
+        dictation.onTranscribing()
+        let finishing = Task { await dictation.finish() }
+        await fulfillment(of: [transcribing], timeout: 10)
+        await Task.yield()
+        now += 1
+        dictation.forgetAll(recordings: [recordings], inbox: inbox)
+        deleted.signal()
+        await finishing.value
+        XCTAssertEqual(notes.notes, [])
+        XCTAssertEqual(copied, [])
+        XCTAssertEqual(dictation.state, DictationState())
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testSpeechAfterDeletingEverythingIsRecovered() async {
+        recordings.begin(now: now - 100).append(twoSeconds)
+        shared.notesDeletedAt = now - 60
+        leaveAlone(since: now - 30)
+        core.transcript = Transcript(text: "Still speaking.", language: "en")
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes.map(\.text), ["Still speaking."])
     }
 
     func testStateOfAKilledAppIsCleared() {

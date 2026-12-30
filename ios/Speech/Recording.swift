@@ -30,6 +30,14 @@ final class Recording: @unchecked Sendable {
 
     var duration: TimeInterval { Double(count) / Double(Self.sampleRate) }
 
+    /// Roughly when the user stopped speaking.
+    var lastWrittenAt: Date? {
+        var status = stat()
+        guard descriptor >= 0, fstat(descriptor, &status) == 0 else { return nil }
+        let time = status.st_mtimespec
+        return Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000)
+    }
+
     func append(_ samples: [Float]) {
         let integers = samples.map { Int16(max(-1, min(1, $0)) * 32_767) }
         lock.withLock {
@@ -117,13 +125,20 @@ struct RecordingFolder {
         return Recording(file: file, name: name)
     }
 
-    /// Oldest first. Deletes those with nothing to recognize.
-    func leftovers(now: Date = .now) -> [Recording] {
+    /// Oldest first. Deletes those with nothing to recognize or an unknown name, so that no sound stays
+    /// behind unseen.
+    func leftovers(now: Date = .now, except active: UUID? = nil) -> [Recording] {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey]
         let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))
         let recordings = (files ?? []).compactMap { file -> Recording? in
             let changedAt = try? file.resourceValues(forKeys: keys).contentModificationDate
-            guard let name = Name(file), now.timeIntervalSince(changedAt ?? now) >= Self.quietTime else { return nil }
+            guard file.pathExtension == "pcm" else { return nil }
+            guard now.timeIntervalSince(changedAt ?? .distantPast) >= Self.quietTime else { return nil }
+            guard let name = Name(file) else {
+                try? FileManager.default.removeItem(at: file)
+                return nil
+            }
+            guard name.id != active else { return nil }
             let recording = Recording(file: file, name: name)
             guard name.attempts < Self.maxAttempts, recording.count >= Self.shortest else {
                 recording.delete()

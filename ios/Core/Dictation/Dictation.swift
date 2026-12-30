@@ -166,6 +166,7 @@ final class Dictation {
     func finish() async {
         guard let take = close() else { return fail(.recognitionFailed) }
         let id = take.recording.id
+        let finishedAt = clock()
         let transcript: Transcript
         do {
             transcript = try await take.finish()
@@ -176,7 +177,7 @@ final class Dictation {
             return
         }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isDiscarded = shared.orders.isDiscarded(id)
+        let isDiscarded = shared.orders.isDiscarded(id) || shared.isDeleted(spokenUntil: finishedAt)
         guard !text.isEmpty, !isDiscarded else {
             take.discard()
             state = DictationState(error: isDiscarded ? nil : .noSpeech)
@@ -251,7 +252,8 @@ final class Dictation {
         return true
     }
 
-    /// Deletes every trace of earlier dictations. One that is still running stays.
+    /// Deletes every trace of what was said. A dictation in which the user still speaks stays; one that is
+    /// being transcribed, here or in the keyboard, ends without a note.
     func forgetAll(recordings folders: [RecordingFolder], inbox: NoteInbox) {
         shared.notesDeletedAt = clock()
         recovered?.cancel()
@@ -268,14 +270,14 @@ final class Dictation {
     }
 
     private func deleteUnwanted(in folders: [RecordingFolder]) {
-        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) {
-            if recording.id != active?.id, isUnwanted(recording) { delete(recording) }
+        for recording in folders.flatMap({ $0.leftovers(now: clock(), except: active?.id) }) {
+            if isUnwanted(recording) { delete(recording) }
         }
     }
 
     private func isUnwanted(_ recording: Recording) -> Bool {
-        let isDeleted = shared.notesDeletedAt.map { recording.startedAt < $0 } ?? false
-        return isDeleted || shared.orders.isDiscarded(recording.id)
+        shared.isDeleted(spokenUntil: recording.lastWrittenAt ?? recording.startedAt)
+            || shared.orders.isDiscarded(recording.id)
     }
 
     private func delete(_ recording: Recording) {

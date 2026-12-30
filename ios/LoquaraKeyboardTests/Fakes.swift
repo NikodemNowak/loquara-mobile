@@ -16,6 +16,8 @@ final class FakeCore: SpeechCore, @unchecked Sendable {
     )
     var installed: Set<String> = ["pl"]
     var text: String? = " Cześć. "
+    /// Called on the recognizing thread.
+    var whileTranscribing: () -> Void = {}
     private(set) var heard = 0
     private(set) var unloads = 0
 
@@ -27,6 +29,7 @@ final class FakeCore: SpeechCore, @unchecked Sendable {
 
     func transcribe(_ samples: [Float], languages: [String], vocabulary: [String]) throws -> Transcript {
         heard = samples.count
+        whileTranscribing()
         guard let text else { throw RecognitionFailure(reason: "broken model") }
         return Transcript(text: text, language: "pl")
     }

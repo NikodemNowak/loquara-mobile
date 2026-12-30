@@ -195,6 +195,7 @@ final class KeyboardDictation {
     }
 
     private func finish(_ take: Take, isTapped: Bool) async {
+        let finishedAt = clock()
         let transcript = try? await take.finish()
         MemoryUse.log("after recognition")
         recognition.end()
@@ -203,10 +204,14 @@ final class KeyboardDictation {
         defer { take.discard() }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return fail(.noSpeech) }
+        if shared.isDeleted(spokenUntil: finishedAt) {
+            status = DictationStatus()
+            return
+        }
         inbox.put(
             NoteInbox.Entry(
                 text: text,
-                createdAt: clock(),
+                createdAt: finishedAt,
                 duration: take.recording.duration,
                 language: transcript.language,
                 trace: VoiceTrace(levels: levels).bars
@@ -221,6 +226,11 @@ final class KeyboardDictation {
             shared.pending.offer(text, to: TextTarget(document: document), now: clock())
             // This keyboard or its successor may be on the screen again.
             DarwinNotification.stateChanged.post()
+        }
+        // The app may have deleted everything between the check and the writing. It leaves out the note.
+        if shared.isDeleted(spokenUntil: finishedAt) {
+            shared.lastNote = nil
+            shared.pending.forgetOffer()
         }
     }
 

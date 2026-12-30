@@ -116,6 +116,18 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()).count, 1)
     }
 
+    func testSoundWithAnUnknownNameIsDeleted() throws {
+        _ = folder.begin(now: start)
+        let active = folder.begin(now: start + 1)
+        try Data(count: 64_000).write(to: folder.url.appending(path: "1767110400000-0.pcm"))
+        try Data(count: 64_000).write(to: folder.url.appending(path: "whatever.pcm"))
+        XCTAssertEqual(folder.leftovers().count, 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()).count, 4, "too young")
+        XCTAssertEqual(folder.leftovers(now: .now + 60, except: active.id).count, 0)
+        XCTAssertEqual(folder.ids, [active.id])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()).count, 1)
+    }
+
     func testRecordingThatEndsTheProcessIsGivenUp() {
         folder.begin(now: start).append([Float](repeating: 0.5, count: 16_000))
         for _ in 0..<RecordingFolder.maxAttempts {

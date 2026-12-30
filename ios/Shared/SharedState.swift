@@ -40,10 +40,15 @@ struct SharedState {
         nonmutating set { defaults.set(newValue, forKey: "lastNote") }
     }
 
-    /// Recordings from before then must not become notes any more.
+    /// When the user last deleted all notes. The keyboard may have been transcribing at that moment.
     var notesDeletedAt: Date? {
         get { defaults.object(forKey: "notesDeletedAt") as? Date }
         nonmutating set { defaults.set(newValue, forKey: "notesDeletedAt") }
+    }
+
+    /// Whether the user deleted what was said. Speech that went on afterwards is still wanted.
+    func isDeleted(spokenUntil end: Date) -> Bool {
+        notesDeletedAt.map { end <= $0 } ?? false
     }
 
     private func read<Value: Decodable>(_ key: String) -> Value? {

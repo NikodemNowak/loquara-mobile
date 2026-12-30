@@ -6,6 +6,7 @@ import os
 struct NoteInbox {
     struct Entry: Codable, Equatable {
         let text: String
+        /// When the user finished speaking.
         let createdAt: Date
         let duration: TimeInterval
         let language: String
@@ -31,13 +32,14 @@ struct NoteInbox {
         for file in files ?? [] { try? FileManager.default.removeItem(at: file) }
     }
 
-    /// Deletes the waiting notes once `save` has kept them.
-    func empty(into save: ([Entry]) throws -> Void) {
+    /// Deletes the waiting notes once `save` has kept them. Leaves out what `isDeleted`.
+    func empty(except isDeleted: (Entry) -> Bool = { _ in false }, into save: ([Entry]) throws -> Void) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         let entries = files.compactMap { try? JSONDecoder().decode(Entry.self, from: Data(contentsOf: $0)) }
         guard !entries.isEmpty else { return }
         do {
-            try save(entries)
+            let wanted = entries.filter { !isDeleted($0) }
+            if !wanted.isEmpty { try save(wanted) }
             for file in files { try? FileManager.default.removeItem(at: file) }
         } catch {
             Logger.loquara.error("Notes from the keyboard could not be saved: \(String(describing: error))")
