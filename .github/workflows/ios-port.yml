@@ -58,27 +58,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: qa, path: qa-out }
-  device:
-    runs-on: macos-latest
-    env:
-      # The C code of the core otherwise targets the newest iOS.
-      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: aarch64-apple-ios }
-      - uses: Swatinem/rust-cache@v2
-      - run: brew install -q xcodegen
-      - name: Same steps as ios.yml
-        run: |
-          python3 - <<'P' > /tmp/steps.sh
-          import subprocess,json
-          s=json.loads(subprocess.check_output(['ruby','-ryaml','-rjson','-e','puts JSON.dump(YAML.load_file(".github/workflows/ios.yml"))']))
-          print('set -eo pipefail; R=$PWD')
-          for x in s['jobs']['ios']['steps']:
-              if 'run' in x and 'brew' not in x['run']: print(f"cd $R/{x.get('working-directory','.')}\n{x['run']}")
-          P
-          bash /tmp/steps.sh > log.txt 2>&1 || { grep -E "error" log.txt | sort -u | head -50; tail -40 log.txt; exit 1; }
-          tail -60 log.txt; /usr/libexec/PlistBuddy -c Print ios/build/Build/Products/Release-iphoneos/Loquara.app/Info.plist
-      - uses: actions/upload-artifact@v4
-        with: { name: ipa, path: ios/Loquara-unsigned.ipa }

@@ -95,8 +95,9 @@ final class QATests: XCTestCase {
         let lib = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Loquara'")).firstMatch
         if lib.waitForExistence(timeout: 5) { lib.tap(); sleep(3) }
         snap("41_shortcuts_loquara")
-        let items = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dictate'")).allElementsBoundByIndex
-        if let item = items.last(where: { $0.frame.minY > 200 && $0.isHittable }) { item.tap() } else { print("QA: \(shortcuts.debugDescription)") }
+        shortcuts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 270)).tap(); sleep(2); snap("41b_tapped")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for a in [shortcuts, springboard] { for l in ["Allow", "OK", "Continue"] where a.buttons[l].exists { print("QA: prompt \(l)"); a.buttons[l].tap() } }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "intent did not open the app")
         XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "intent did not start recording")
         snap("42_intent"); if app.buttons["Discard"].exists { app.buttons["Discard"].tap() }
@@ -143,7 +144,9 @@ final class QATests: XCTestCase {
         if add.waitForExistence(timeout: 5) { add.tap() }
         let field = contacts.textFields["First name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 6)); field.tap(); sleep(2)
-        for l in ["Continue", "OK"] where contacts.buttons[l].exists { contacts.buttons[l].tap() }
+        contacts.typeText("a"); sleep(1)
+        let tutorial = contacts.descendants(matching: .any).matching(NSPredicate(format: "label == 'Continue'")).firstMatch
+        if tutorial.waitForExistence(timeout: 3) { tutorial.tap(); sleep(1) }
         func own(_ l: String) -> XCUIElement? { contacts.buttons.matching(identifier: l).allElementsBoundByIndex.first { $0.frame.width > 100 } }
         let space = contacts.buttons["Paste last note"].firstMatch
         for _ in 0..<4 where !space.exists {
@@ -153,8 +156,8 @@ final class QATests: XCTestCase {
         snap("60_keyboard")
         guard space.exists else { print("QA: \(contacts.debugDescription)"); return XCTFail("keyboard not shown") }
         func value() -> String { contacts.textFields.firstMatch.value as? String ?? "" }
-        XCTAssertEqual(value(), "First name", "in-app dictation was inserted")
-        space.tap(); sleep(1); let pasted = value(); print("QA: pasted=\(pasted)"); XCTAssertNotEqual(pasted, "First name")
+        XCTAssertEqual(value().lowercased(), "a", "in-app dictation was inserted")
+        space.tap(); sleep(1); let pasted = value(); print("QA: pasted=\(pasted)"); XCTAssertGreaterThan(pasted.count, 5)
         contacts.buttons["Delete character"].firstMatch.press(forDuration: 6); sleep(1); print("QA: after backspace=\(value())"); snap("61_backspace")
         let language = contacts.buttons["Dictate in"].firstMatch
         if language.exists { print("QA: language=\(language.value ?? "")"); language.tap(); sleep(1); print("QA: language=\(language.value ?? "")"); snap("62_language") } else { XCTFail("no language key") }
