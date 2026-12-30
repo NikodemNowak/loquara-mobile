@@ -18,7 +18,7 @@ final class DictationController {
     private let settings: SettingsStore
     private let shared: SharedState
     private let activity: LiveActivity?
-    private let isActive: () -> Bool
+    private let isActive: @MainActor () -> Bool
     private var observers: [NSObjectProtocol] = []
 
     init(
@@ -28,7 +28,7 @@ final class DictationController {
         microphone: AudioCapture,
         shared: SharedState,
         activity: LiveActivity?,
-        isActive: @escaping () -> Bool = { UIApplication.shared.applicationState == .active }
+        isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }
     ) {
         self.dictation = dictation
         self.packs = packs

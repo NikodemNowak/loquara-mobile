@@ -6,6 +6,9 @@ concurrency: { group: ios-port, cancel-in-progress: true }
 jobs:
   sim:
     runs-on: macos-latest
+    env:
+      # The C code of the core otherwise targets the newest iOS.
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +38,7 @@ jobs:
           for SCHEME in Loquara QA; do
             xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee -a ../qa-out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
           done
+          echo BUILT=1 >> $GITHUB_ENV
       - name: Unit tests
         if: success()
         run: |
@@ -42,20 +46,23 @@ jobs:
           export TEST_RUNNER_LOQUARA_MODELS=$RUNNER_TEMP/models
           xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build 2>&1 | tee qa-out/unit.txt | grep -E "Test Case.*(passed|failed)|error:|Recognized|Executed|\*\* "
       - name: Audio loopback
-        if: ${{ !cancelled() && env.UDID != '' }}
+        if: ${{ !cancelled() && env.BUILT != '' }}
         continue-on-error: true
         run: |
           brew install -q switchaudio-osx; brew install --cask blackhole-2ch || true
           sudo killall coreaudiod || true; sleep 4
           SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
       - name: UI
-        if: ${{ !cancelled() && env.UDID != '' }}
+        if: ${{ !cancelled() && env.BUILT != '' }}
         run: bash ios/qa.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: qa, path: qa-out }
   device:
     runs-on: macos-latest
+    env:
+      # The C code of the core otherwise targets the newest iOS.
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

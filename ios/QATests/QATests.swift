@@ -163,7 +163,7 @@ final class QATests: XCTestCase {
         XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "recording did not start"); sleep(5); snap("63_app_recording")
         contacts.activate(); sleep(4); snap("64_back_recording")
         let before = value()
-        let stop = contacts.buttons["Done"].allElementsBoundByIndex.last
+        let stop = contacts.buttons.matching(identifier: "Done").allElementsBoundByIndex.last
         XCTAssertNotNil(stop); stop?.tap()
         sleep(7); snap("65_result")
         let v = value()
