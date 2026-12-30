@@ -10,6 +10,7 @@ import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.settings.SettingsStore
 import io.loquara.mobile.speech.LanguagePacks
 import io.loquara.mobile.speech.LoquaraCore
+import io.loquara.mobile.speech.SpeechCore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,10 +18,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /** Holds what the screen, the keyboard, the tile and the service share. */
-class LoquaraApp : Application() {
+open class LoquaraApp : Application() {
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val core by lazy { LoquaraCore(File(filesDir, "packs")) }
+    protected open fun createCore(): SpeechCore = LoquaraCore(File(filesDir, "packs"))
+
+    private val core by lazy(::createCore)
     val settings by lazy { SettingsStore(File(filesDir, "settings.json")) }
 
     /** One thread, so changes reach the database in order. */

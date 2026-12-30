@@ -60,6 +60,7 @@
     <string name="settings_delete_all_confirm">Usunąć wszystkie notatki? Tego nie można cofnąć.</string>
     <string name="settings_privacy">Prywatność</string>
     <string name="settings_privacy_body">Mowa jest rozpoznawana na tym telefonie. Internet służy tylko do pobierania języków.</string>
+    <string name="settings_privacy_policy">Polityka prywatności</string>
     <string name="settings_source">Kod źródłowy</string>
     <string name="settings_licenses">Licencje</string>
     <string name="settings_version">Wersja %1$s</string>

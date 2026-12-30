@@ -58,6 +58,7 @@
 "settings_delete_all_confirm" = "Usunąć wszystkie notatki? Tego nie można cofnąć.";
 "settings_privacy" = "Prywatność";
 "settings_privacy_body" = "Mowa jest rozpoznawana na tym telefonie. Internet służy tylko do pobierania języków.";
+"settings_privacy_policy" = "Polityka prywatności";
 "settings_source" = "Kod źródłowy";
 "settings_licenses" = "Licencje";
 "settings_version" = "Wersja %1$@";

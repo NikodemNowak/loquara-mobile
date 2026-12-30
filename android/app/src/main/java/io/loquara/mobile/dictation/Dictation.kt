@@ -23,6 +23,9 @@ enum class DictationError {
     /** The microphone could not be opened or stopped working. */
     MicrophoneFailed,
     NoLanguage,
+
+    /** The language is still downloading. */
+    LanguageNotReady,
     NoSpeech,
     RecognitionFailed
 }

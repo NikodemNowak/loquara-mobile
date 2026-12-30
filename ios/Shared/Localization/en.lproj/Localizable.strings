@@ -58,6 +58,7 @@
 "settings_delete_all_confirm" = "Delete all notes? This cannot be undone.";
 "settings_privacy" = "Privacy";
 "settings_privacy_body" = "Speech is recognized on this phone. The internet is used only to download languages.";
+"settings_privacy_policy" = "Privacy policy";
 "settings_source" = "Source code";
 "settings_licenses" = "Licenses";
 "settings_version" = "Version %1$@";

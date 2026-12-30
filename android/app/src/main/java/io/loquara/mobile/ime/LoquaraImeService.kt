@@ -1,0 +1,129 @@
+package io.loquara.mobile.ime
+
+import android.content.Intent
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import io.loquara.mobile.MainActivity
+import io.loquara.mobile.app
+import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.ui.theme.LoquaraTheme
+import kotlinx.coroutines.launch
+
+/** Voice keyboard: dictated text goes straight into the field the user is in. */
+class LoquaraImeService :
+    InputMethodService(),
+    LifecycleOwner,
+    SavedStateRegistryOwner {
+    private val registry = LifecycleRegistry(this)
+    private val savedState = SavedStateRegistryController.create(this)
+    override val lifecycle: Lifecycle get() = registry
+    override val savedStateRegistry get() = savedState.savedStateRegistry
+
+    override fun onCreate() {
+        super.onCreate()
+        savedState.performRestore(null)
+        registry.currentState = Lifecycle.State.CREATED
+        lifecycleScope.launch { app.dictation.state.collect { insertPending() } }
+    }
+
+    override fun onCreateInputView(): View {
+        // Compose looks for its owners at the root of the window.
+        window.window!!.decorView.let {
+            it.setViewTreeLifecycleOwner(this)
+            it.setViewTreeSavedStateRegistryOwner(this)
+        }
+        return ComposeView(this).apply {
+            setContent {
+                LoquaraTheme {
+                    Keyboard(
+                        app,
+                        KeyboardActions(
+                            onDictate = ::dictate,
+                            onInsert = ::insert,
+                            onKey = ::sendDownUpKeyEvents,
+                            onEnter = ::enter,
+                            onSwitchKeyboard = ::switchKeyboard
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        registry.currentState = Lifecycle.State.RESUMED
+        // The text may have been dictated while the keyboard was hidden.
+        insertPending()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        registry.currentState = Lifecycle.State.CREATED
+    }
+
+    override fun onDestroy() {
+        registry.currentState = Lifecycle.State.DESTROYED
+        super.onDestroy()
+    }
+
+    private fun insertPending() {
+        if (!isInputViewShown || isPasswordField()) return
+        app.dictation.pending.deliver(System.currentTimeMillis(), ::insert)
+    }
+
+    private fun insert(text: String): Boolean {
+        val field = currentInputConnection ?: return false
+        val before = field.getTextBeforeCursor(1, 0)
+        val space = if (before.isNullOrEmpty() || before.last().isWhitespace()) "" else " "
+        return field.commitText(space + text, 1)
+    }
+
+    private fun dictate() {
+        when {
+            app.dictation.state.value.phase == Phase.Recording -> DictationService.finish(this)
+            DictationService.canStart(this) -> DictationService.start(this)
+            else -> startActivity(MainActivity.dictate(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun enter() {
+        // Performs the field's own action, such as "Send", when it has one.
+        if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+    }
+
+    private fun switchKeyboard() {
+        val switched = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && switchToPreviousInputMethod()
+        if (!switched) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+    }
+
+    private fun isPasswordField(): Boolean {
+        val type = currentInputEditorInfo?.inputType ?: return false
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        return when (type and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_TEXT ->
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+
+            else -> false
+        }
+    }
+}
