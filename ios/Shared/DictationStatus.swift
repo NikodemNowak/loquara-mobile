@@ -32,11 +32,19 @@ struct DictationStatus: Codable, Equatable {
     var phase = DictationPhase.idle
     var error: DictationError?
     var startedAt: Date?
-    /// Pieces of text recognized so far, in order. They do not change once they are here.
+    /// The newest pieces of text recognized so far, in order.
     var phrases: [String] = []
     /// Another app or a call holds the microphone; recording goes on afterwards.
     var isPaused = false
     var advice: SoundAdvice?
     /// The app holds the microphone open, so a dictation can start without opening it.
     var isStandingBy = false
+}
+
+extension DictationStatus {
+    /// What is still true when the app may be gone. iOS suspends an app that waits for the microphone, and
+    /// it goes on later.
+    func ifAlive(_ isAlive: Bool) -> DictationStatus {
+        isAlive || isPaused || (phase == .idle && !isStandingBy) ? self : DictationStatus()
+    }
 }

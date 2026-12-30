@@ -8,11 +8,20 @@ struct SharedState {
 
     var pending: PendingText { PendingText(defaults: defaults) }
 
-    /// Left by the keyboard. Any app can open a loquara:// URL, so the URL alone must not start the
-    /// microphone.
-    var keyboardRequest: Request { Request(key: "keyboardRequestAt", maxAge: 10, defaults: defaults) }
+    /// Left by the keyboard before it asks the app to start. Any app can open a loquara:// URL or post a
+    /// Darwin notification, so these alone must not start the microphone.
+    var keyboardRequest: TargetedRequest { targeted("keyboardRequestAt", maxAge: 10) }
 
-    /// Left by an App Intent or the keyboard, for the app to start or finish dictating once it is active.
+    /// Left by the keyboard in which the user taps Done, so that the text appears there and nowhere else.
+    var finishRequest: TargetedRequest { targeted("finishRequestAt", maxAge: 10) }
+
+    /// Left by the keyboard before it asks the app to discard, for the same reason.
+    var discardRequest: Request { Request(key: "discardRequestAt", maxAge: 5, defaults: defaults) }
+
+    /// The keyboard's request, accepted by the app until it is active.
+    var startRequest: TargetedRequest { targeted("pendingStartAt", maxAge: 30) }
+
+    /// Left by an App Intent, for the app to start or finish dictating once it is active.
     var toggleRequest: Request { Request(key: "pendingToggleAt", maxAge: 30, defaults: defaults) }
 
     var status: DictationStatus {
@@ -33,6 +42,10 @@ struct SharedState {
     var lastNote: String? {
         get { defaults.string(forKey: "lastNote") }
         nonmutating set { defaults.set(newValue, forKey: "lastNote") }
+    }
+
+    private func targeted(_ key: String, maxAge: TimeInterval) -> TargetedRequest {
+        TargetedRequest(request: Request(key: key, maxAge: maxAge, defaults: defaults))
     }
 
     private func read<Value: Decodable>(_ key: String) -> Value? {
@@ -59,10 +72,29 @@ struct SharedState {
             return (0...maxAge).contains(now.timeIntervalSince1970 - leftAt)
         }
     }
+
+    /// A request of a keyboard, together with the place that waits for the text.
+    struct TargetedRequest {
+        fileprivate let request: Request
+
+        private var targetKey: String { request.key + ".target" }
+
+        func leave(for target: TextTarget, now: Date = .now) {
+            request.defaults.set(try? JSONEncoder().encode(target), forKey: targetKey)
+            request.leave(now: now)
+        }
+
+        func take(now: Date = .now) -> TextTarget? {
+            let target = request.defaults.data(forKey: targetKey)
+                .flatMap { try? JSONDecoder().decode(TextTarget.self, from: $0) }
+            request.defaults.removeObject(forKey: targetKey)
+            return request.take(now: now) ? target ?? TextTarget() : nil
+        }
+    }
 }
 
 enum AppURL {
     static let open = URL(string: "loquara://open")!
-    static let toggle = URL(string: "loquara://record/toggle?source=keyboard")!
+    static let start = URL(string: "loquara://record/start")!
     static let finish = URL(string: "loquara://record/stop")!
 }

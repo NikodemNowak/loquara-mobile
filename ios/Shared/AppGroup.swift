@@ -27,11 +27,18 @@ enum AppGroup {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) != nil
     }
 
+    /// An extension lies in PlugIns of the app, whose profile serves both with some tools.
     private static func provisionedIDs() -> [String] {
-        // The profile is a signed container with a plain XML plist inside.
+        let bundle = Bundle.main.bundleURL
+        let app = bundle.deletingLastPathComponent().deletingLastPathComponent()
+        let bundles = bundle.pathExtension == "appex" ? [bundle, app] : [bundle]
+        return bundles.flatMap { groups(in: $0.appending(path: "embedded.mobileprovision")) }
+    }
+
+    /// The profile is a signed container with a plain XML plist inside.
+    static func groups(in profile: URL) -> [String] {
         guard
-            let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-            let data = try? Data(contentsOf: url),
+            let data = try? Data(contentsOf: profile),
             let start = data.range(of: Data("<?xml".utf8)),
             let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
             let plist = try? PropertyListSerialization.propertyList(

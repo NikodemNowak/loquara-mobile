@@ -7,9 +7,14 @@ enum DarwinNotification: String {
     case stateChanged = "io.loquara.mobile.stateChanged"
     /// The keyboard changed the settings file.
     case settingsChanged = "io.loquara.mobile.settingsChanged"
-    /// The app keeps running in the background while it records, so it can finish without being opened.
+    /// The app runs in the background while it stands by, so it can start without being opened. It checks
+    /// for the keyboard's mark, as any app can post this.
+    case startRequested = "io.loquara.mobile.startRequested"
+    /// The same while it records. Anybody may finish.
     case finishRequested = "io.loquara.mobile.stopRequested"
+    /// Needs a mark too.
     case discardRequested = "io.loquara.mobile.discardRequested"
+    case keyboardAppeared = "io.loquara.mobile.keyboardAppeared"
 
     var name: Notification.Name { Notification.Name(rawValue) }
 
