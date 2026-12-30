@@ -198,6 +198,7 @@ final class KeyboardViewController: UIInputViewController {
     @objc private func onRecordTapped() {
         triggerLightHaptic()
         guard LoquaraShared.isRecording else {
+            LoquaraShared.authorizeKeyboardRequest()
             openApp(LoquaraShared.urlSchemeKeyboard)
             return
         }

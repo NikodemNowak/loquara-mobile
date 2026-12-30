@@ -54,6 +54,17 @@ class UtteranceQueueTest {
     }
 
     @Test
+    fun removeDropsOnlyTheMatchingUtterance() {
+        val queue = UtteranceQueue()
+        queue.enqueue(5L, "Usunięte z historii")
+        queue.remove(4L)
+        assertNotNull(queue.peek())
+        queue.remove(5L)
+        assertNull(queue.peek())
+        assertNull(queue.consume())
+    }
+
+    @Test
     fun peekAndMarkConsumedPreservesUtteranceUntilCommitted() {
         val queue = UtteranceQueue()
         queue.enqueue(77L, "Tekst do wklejenia")

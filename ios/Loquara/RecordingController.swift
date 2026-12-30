@@ -244,7 +244,8 @@ public final class RecordingController: ObservableObject {
         guard url.scheme == "loquara", url.host == "record" else { return }
         if url.path == "/stop" {
             stopAndTranscribe()
-        } else if url.path == "/toggle" {
+        } else if url.path == "/toggle", LoquaraShared.consumeKeyboardRequest() {
+            // Without the keyboard's mark the URL only opens the app.
             LoquaraShared.requestPendingToggle()
             processPendingToggle()
         }

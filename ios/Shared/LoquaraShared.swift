@@ -52,6 +52,7 @@ public enum LoquaraShared {
     private static let defaults = UserDefaults(suiteName: appGroupId) ?? .standard
     private static let pendingKey = "pendingUtterance"
     private static let pendingToggleKey = "pendingToggleAt"
+    private static let keyboardRequestKey = "keyboardRequestAt"
     private static let lastTextKey = "lastText"
     private static let recordingKey = "isRecording"
     private static let transcribingKey = "isTranscribing"
@@ -181,6 +182,11 @@ public enum LoquaraShared {
 
     public static func deleteHistoryItem(id: String) {
         var items = history
+        if let data = defaults.data(forKey: pendingKey),
+           let packet = try? JSONDecoder().decode(UtterancePacket.self, from: data),
+           items.contains(where: { $0.id == id && $0.text == packet.text }) {
+            defaults.removeObject(forKey: pendingKey)
+        }
         items.removeAll { $0.id == id }
         history = items
     }
@@ -189,7 +195,20 @@ public enum LoquaraShared {
         historyLock.lock()
         defer { historyLock.unlock() }
         try? FileManager.default.removeItem(at: historyFileURL())
+        defaults.removeObject(forKey: pendingKey)
         defaults.removeObject(forKey: historyKey)
+    }
+
+    /// Any app can open a `loquara://` URL, so the URL alone must not start the
+    /// microphone. The keyboard also leaves this mark in the App Group.
+    public static func authorizeKeyboardRequest() {
+        defaults.set(Date().timeIntervalSince1970, forKey: keyboardRequestKey)
+    }
+
+    public static func consumeKeyboardRequest(maxAge: TimeInterval = 10) -> Bool {
+        let ts = defaults.double(forKey: keyboardRequestKey)
+        defaults.removeObject(forKey: keyboardRequestKey)
+        return (0...maxAge).contains(Date().timeIntervalSince1970 - ts)
     }
 
     /// Asks the app to toggle recording as soon as it is active.
