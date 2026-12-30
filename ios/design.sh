@@ -12,11 +12,14 @@ run() { # name, look, tests...
   xcrun xcresulttool export attachments --path $O/$NAME.xcresult --output-path $O/$NAME-shots; mv $O/$NAME.xcresult $RUNNER_TEMP/
 }
 watch() { # name, look: the Live Activity with a film, its memory and what the system says about it
+  local START=$(date "+%Y-%m-%d %H:%M:%S"); touch $O/mark
   $S io $UDID recordVideo --codec h264 --force $O/$1.mov & local P=$!
-  (while :; do date +%T; ps -axo rss=,command= | grep -E "LoquaraWidget.appex|SpringBoard.app/|chronod$" | grep -v grep | cut -c1-200; sleep 3; done) > $O/$1-memory.txt & local M=$!
+  (while :; do date +%T; ps -axo rss=,command= | grep -E "LoquaraWidget.appex|WidgetRenderer|/SpringBoard$|chronod$" | grep -v grep | sed -E 's/ \/.*\// /'; sleep 2; done) > $O/$1-memory.txt & local M=$!
   run $1 $2 $D/test4Activity
   kill $M; kill -INT $P; wait $P
-  $S spawn $UDID log show --last 4m --style compact --predicate 'eventMessage CONTAINS[c] "loquara" OR process == "LoquaraWidget"' | grep -iE "archive|error|fault|exceed|too large|memory|budget" | cut -c1-400 | tail -300 > $O/$1-log.txt
+  $S spawn $UDID log show --start "$START" --info --style compact --predicate 'process IN {"chronod", "LoquaraWidget", "liveactivitiesd"}' | grep -iE "loquara|error|fault|accepted" | cut -c1-600 > $O/$1-log.txt
+  find "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data" -newer $O/mark -name "*.activity-archive" -exec ls -l {} + > $O/$1-files.txt
+  footprint LoquaraWidget > $O/$1-footprint.txt 2>&1
 }
 film() { # name, demo
   $S terminate $UDID io.loquara.mobile
@@ -32,22 +35,24 @@ $S spawn $UDID defaults write -g AppleLocale pl_PL
 $S shutdown $UDID; $S bootstatus $UDID -b >/dev/null
 $S status_bar $UDID override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
 sleep 20
-# Trial
-$S ui $UDID appearance dark
-CONTAINERS=$(cd "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data" && pwd)
-N=0
-for WAVE in "wave 1 10000 1" "wave 1 40000 0" "wave 2 40000 1" "low 1 40000 1" "low 2 40000 0" "wave 0 10000 0"; do
-  N=$((N+1)); export TEST_RUNNER_WAVE="$WAVE"; echo "TRIAL $N $WAVE" | tee -a $O/tests.txt
-  START=$(date "+%Y-%m-%d %H:%M:%S"); touch $O/mark
-  $S io $UDID recordVideo --codec h264 --force $O/trial$N.mov & P=$!
-  (while :; do date +%T; ps -axo rss=,pid=,command= | grep -E "LoquaraWidget.appex|WidgetRenderer|MacOS/SpringBoard|/SpringBoard$|chronod$" | grep -v grep | sed -E 's/ \/.*\// /'; sleep 2; done) > $O/trial$N-memory.txt & M=$!
-  run trial$N t$N $D/test8Wave
-  kill $M; kill -INT $P; wait $P
-  $S spawn $UDID log show --start "$START" --info --style compact --predicate 'process IN {"chronod", "LoquaraWidget", "liveactivitiesd", "WidgetRenderer"} OR (process == "SpringBoard" AND (subsystem CONTAINS "activity" OR subsystem CONTAINS "chrono" OR category CONTAINS "Activit" OR eventMessage CONTAINS "Loquara" OR eventMessage CONTAINS "loquara"))' > $O/trial$N-log.txt
-  find "$CONTAINERS" -newer $O/mark -type f -size +40k \( -ipath "*chrono*" -o -ipath "*activit*" -o -ipath "*widget*" \) -exec ls -l {} + > $O/trial$N-files.txt
-  $S spawn $UDID footprint -p LoquaraWidget > $O/trial$N-footprint.txt 2>&1 || footprint LoquaraWidget > $O/trial$N-footprint.txt 2>&1
+for LOOK in dark light; do
+  $S ui $UDID appearance $LOOK
+  watch activity_$LOOK $LOOK
+  run typing-$LOOK $LOOK $D/test7Typing
 done
-cp ~/Library/Logs/DiagnosticReports/* $O/ 2>/dev/null
+for LOOK in dark light; do
+  $S ui $UDID appearance $LOOK
+  film play_$LOOK play
+  run $LOOK $LOOK $D/test1Recording $D/test2Screens
+done
+run onboarding light $D/test3Onboarding
+$S ui $UDID appearance dark
+$S ui $UDID content_size accessibility-extra-large
+run large dark $D/test5LargeText
+$S ui $UDID content_size large
+$S ui $UDID appearance light
+run states x LoquaraKeyboardTests/KeyboardLook
+cp ~/Library/Logs/DiagnosticReports/Loquara* $O/ 2>/dev/null
 python3 - <<'P'
 import glob, json, os, shutil
 os.makedirs('out/shots', exist_ok=True)

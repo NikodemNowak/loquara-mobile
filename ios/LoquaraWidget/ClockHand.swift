@@ -9,8 +9,8 @@
 
     /// Shows the frames of a loop one after another, turned by the system even on a locked phone.
     struct ClockHand {
-        /// The windows ride on a circle so large that they cross the picture upright and at once.
-        private static let radius = ActivityWave.trial.radius
+        /// Wide windows pass quickly, so their edges hardly show. The Lock Screen draws none of 10 000 points.
+        private static let width: CGFloat = 5_000
 
         private let turn: any ViewModifier
 
@@ -34,13 +34,14 @@
 
         /// A mask that uncovers what is behind it only during its part of the loop.
         func window(_ index: Int, of count: Int) -> some View {
-            // A little wider than its part, so that nothing flickers between two windows.
-            let width = 2 * Self.radius * tan(.pi / CGFloat(count)) * 1.02
+            // They ride on a circle so large that they cross the picture upright.
+            let radius = Self.width / (2 * tan(.pi / CGFloat(count)))
             let hand = Rectangle()
-                .frame(width: width, height: 400)
-                .offset(y: -Self.radius)
+                // A little wider than its part, so that nothing flickers between two windows.
+                .frame(width: Self.width + 8, height: 400)
+                .offset(y: -radius)
                 .rotationEffect(.degrees(-360 * (Double(index) + 0.5) / Double(count)))
-            return Self.turning(hand, turn).offset(y: Self.radius)
+            return Self.turning(hand, turn).offset(y: radius)
         }
 
         private static func turning(_ hand: some View, _ turn: some ViewModifier) -> AnyView {

@@ -133,61 +133,28 @@ final class DesignTests: XCTestCase {
 
     /// The demo pauses after 50 seconds, writes after 58 and is done after 66.
     func test4Activity() {
-        launch("activity")
-        let start = Date.now
-        func hold(until second: Double) { wait(max(0, second - Date.now.timeIntervalSince(start))) }
-        wait(3)
-        XCUIDevice.shared.press(.home)
-        wait(7)
-        snap("island")
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
-        wait(6)
-        snap("island_expanded")
-        XCUIDevice.shared.press(.home)
-        wait(1)
-        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-        wait(2)
-        XCUIDevice.shared.press(.home)
-        wait(3)
-        snap("lock_first")
-        let allow = NSPredicate(format: "label IN {'Zezwól', 'Zezwalaj', 'Pozwól', 'Allow'}")
-        let button = springboard.buttons.matching(allow).firstMatch
-        if button.exists { button.tap() } else { print("DESIGN: \(springboard.debugDescription)") }
-        wait(3)
-        snap("lock")
-        hold(until: 54)
-        snap("lock_paused")
-        hold(until: 62)
-        snap("lock_transcribing")
-        hold(until: 70)
-        snap("lock_done")
-    }
-
-    func test8Wave() {
-        app.terminate()
-        app.launchArguments = ["-demo", "activity", "-waveTrial", ProcessInfo.processInfo.environment["WAVE"] ?? ""]
-        app.launch()
-        wait(3)
-        XCUIDevice.shared.press(.home)
-        wait(7)
-        snap("island")
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
-        wait(5)
-        snap("expanded")
-        XCUIDevice.shared.press(.home)
-        wait(1)
-        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-        wait(3)
-        snap("locked")
-        XCUIDevice.shared.press(.home)
-        wait(3)
-        snap("woken")
-        let allow = NSPredicate(format: "label IN {'Pozwalaj', 'Allow'}")
-        let button = springboard.buttons.matching(allow).firstMatch
-        print("DESIGN: asks \(button.exists)")
-        if button.exists { button.tap() }
-        wait(12)
-        snap("later")
+        for state in ["", "Paused", "Transcribing", "Done"] {
+            launch("activity" + state)
+            wait(4)
+            XCUIDevice.shared.press(.home)
+            wait(6)
+            snap("island" + state)
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
+            wait(state.isEmpty ? 10 : 3)
+            snap("expanded" + state)
+            XCUIDevice.shared.press(.home)
+            wait(1)
+            XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+            wait(3)
+            snap("locked" + state)
+            XCUIDevice.shared.press(.home)
+            wait(3)
+            let allow = NSPredicate(format: "label IN {'Pozwalaj', 'Zawsze pozwalaj', 'Allow', 'Always Allow'}")
+            let button = springboard.buttons.matching(allow).firstMatch
+            if button.exists { button.tap() }
+            wait(state.isEmpty ? 20 : 3)
+            snap("woken" + state)
+        }
     }
 
     func test5LargeText() {
