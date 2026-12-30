@@ -72,25 +72,40 @@ final class RustSpeechCore: SpeechCore, @unchecked Sendable {
     }
 
     func transcribe(_ samples: [Float], languages: [String], vocabulary: [String]) throws -> Transcript {
-        var reason = [CChar](repeating: 0, count: Self.reasonLength)
-        let result = loquara_transcribe(
-            recognizer,
-            samples,
-            samples.count,
-            languages.joined(separator: "\n"),
-            vocabulary.joined(separator: "\n"),
-            &reason,
-            Self.reasonLength
-        )
-        guard let json = Self.take(result) else {
-            let failure = RecognitionFailure(reason: String(cString: reason))
-            Logger.loquara.error("Recognition failed: \(failure.reason)")
-            throw failure
+        try Self.decode {
+            loquara_transcribe(
+                recognizer,
+                samples,
+                samples.count,
+                languages.joined(separator: "\n"),
+                vocabulary.joined(separator: "\n"),
+                $0,
+                $1
+            )
         }
-        return try JSONDecoder().decode(Transcript.self, from: Data(json.utf8))
+    }
+
+    func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream {
+        try RustStream(recognizer: recognizer, languages: languages, vocabulary: vocabulary)
     }
 
     private static let reasonLength = 512
+
+    /// Calls a function that explains in a buffer why it returned nothing.
+    static func attempt<Result>(_ call: (UnsafeMutablePointer<CChar>, Int) -> Result?) throws -> Result {
+        var reason = [CChar](repeating: 0, count: reasonLength)
+        if let result = call(&reason, reasonLength) { return result }
+        let failure = RecognitionFailure(reason: String(cString: reason))
+        Logger.loquara.error("Recognition failed: \(failure.reason)")
+        throw failure
+    }
+
+    static func decode<Value: Decodable>(
+        _ call: (UnsafeMutablePointer<CChar>, Int) -> UnsafeMutablePointer<CChar>?
+    ) throws -> Value {
+        let json = take(try attempt(call)) ?? ""
+        return try JSONDecoder().decode(Value.self, from: Data(json.utf8))
+    }
 
     private static func take(_ text: UnsafeMutablePointer<CChar>?) -> String? {
         guard let text else { return nil }

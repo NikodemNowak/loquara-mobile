@@ -29,6 +29,8 @@ final class Microphone: AudioCapture {
     private var engine: AVAudioEngine?
     private let outlet = Outlet()
     private var use = Use.off
+    /// Tells a start that still waits for sound from a newer one.
+    private var starts = 0
     private var choice = MicrophoneChoice.automatic
     private var isPaused = false
     private var resuming: Task<Void, Never>?
@@ -59,20 +61,29 @@ final class Microphone: AudioCapture {
         let wasStandingBy = use == .standby && engine?.isRunning == true
         self.choice = choice
         use = .recording
+        starts += 1
+        let start = starts
+        /// After every wait: the user may have stopped meanwhile, and nothing may open the microphone then.
+        func checkWanted() throws {
+            guard use == .recording, starts == start else { throw CancellationError() }
+        }
         if wasStandingBy {
             try? configure()
-            if await deliversSound() { return watch() }
+            let isAlive = await deliversSound()
+            try checkWanted()
+            if isAlive { return watch() }
             Diary.note("microphone: standby was dead")
         }
         var delays = Self.startDelays[...]
         while true {
             do {
                 try open()
-                guard await deliversSound() else { throw NoSound() }
+                let isAlive = await deliversSound()
+                try checkWanted()
+                guard isAlive else { throw NoSound() }
                 return watch()
             } catch {
-                // Stopped meanwhile.
-                guard use == .recording else { throw CancellationError() }
+                try checkWanted()
                 Diary.note("microphone: did not start, \(error), \(route)")
                 guard let delay = delays.popFirst() else {
                     stop()
@@ -82,7 +93,7 @@ final class Microphone: AudioCapture {
                 closeEngine()
                 try? session.setActive(false)
                 try? await Task.sleep(for: delay)
-                guard use == .recording else { throw CancellationError() }
+                try checkWanted()
             }
         }
     }
@@ -119,6 +130,7 @@ final class Microphone: AudioCapture {
     // MARK: - Session
 
     private func open() throws {
+        guard use != .off else { throw CancellationError() }
         try configure()
         try session.setActive(true)
         // Only an active session knows its microphones.

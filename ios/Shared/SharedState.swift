@@ -34,6 +34,17 @@ struct SharedState {
         nonmutating set { write(newValue, "languages") }
     }
 
+    /// Code of the language spoken last.
+    var lastLanguage: String? {
+        get { defaults.string(forKey: "lastLanguage") }
+        nonmutating set { defaults.set(newValue, forKey: "lastLanguage") }
+    }
+
+    /// Words of the first language appear sooner while the spoken one is not certain yet.
+    func likeliestFirst(_ languages: [String]) -> [String] {
+        languages.filter { $0 == lastLanguage } + languages.filter { $0 != lastLanguage }
+    }
+
     /// The newest note, for pasting.
     var lastNote: String? {
         get { defaults.string(forKey: "lastNote") }

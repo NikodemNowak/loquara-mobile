@@ -10,6 +10,8 @@ struct DictationState: Equatable {
     var startedAt: Date?
     /// Pieces of text recognized so far, in order. They change only when another language is chosen.
     var phrases: [String] = []
+    /// What follows them and may still change, many times a second.
+    var tentative = ""
     /// Another app or a call holds the microphone; recording goes on afterwards.
     var isPaused = false
     var advice: SoundAdvice?
@@ -27,7 +29,12 @@ final class Dictation {
     private static let sharedPhrases = 10
 
     private(set) var state = DictationState() {
-        didSet { if state != oldValue { publish() } }
+        didSet {
+            var old = oldValue
+            // Only for the screen of the app.
+            old.tentative = state.tentative
+            if state != old { publish() }
+        }
     }
 
     /// The app holds the microphone open for the keyboard.
@@ -184,6 +191,7 @@ final class Dictation {
             shared.orders.forget(id)
             return
         }
+        shared.lastLanguage = transcript.language
         if settings.value.copyNotes { copy(text) }
         let note = save(
             Note(
@@ -212,7 +220,13 @@ final class Dictation {
             }
             guard !languages.isEmpty else { return }
             recording.beginAttempt()
-            let take = Take(recording: recording, recognition: worker, openStream: stream(in: languages))
+            // Nobody watches, and a stream for live words would read the whole recording into memory.
+            let vocabulary = settings.value.vocabulary
+            let take = Take(
+                recording: recording,
+                recognition: worker,
+                openStream: { [core] in SegmentStream(core: core, languages: languages, vocabulary: vocabulary) }
+            )
             recovered = take
             defer { recovered = nil }
             do {
@@ -287,6 +301,7 @@ final class Dictation {
 
     private func stream(in languages: [String]) -> @Sendable () throws -> SpeechStream {
         let vocabulary = settings.value.vocabulary
+        let languages = shared.likeliestFirst(languages)
         return { [core] in try core.openStream(languages: languages, vocabulary: vocabulary) }
     }
 
@@ -303,8 +318,11 @@ final class Dictation {
         case .levels(let new):
             levels += new
             onSound(state.advice)
-        case .phrases(let phrases):
-            state.phrases = phrases
+        case .text(let phrases, let tentative):
+            var new = state
+            new.phrases = phrases
+            new.tentative = tentative
+            state = new
         case .advice(let advice):
             state.advice = advice
         case .full:

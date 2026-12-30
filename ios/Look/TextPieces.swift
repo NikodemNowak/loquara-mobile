@@ -5,6 +5,7 @@ import UIKit
 struct TextPiece: Identifiable, Equatable {
     /// Where it begins in the whole text.
     let id: Int
+    /// Its number.
     let phrase: Int
     /// Counts the rows of the phrase.
     let row: Int

@@ -42,6 +42,17 @@ final class RecognitionTests: XCTestCase {
         XCTAssertTrue(english.text.contains("satellite"), english.text)
         print("Recognized: \(polish) \(english)")
 
+        let stream = try core.openStream(languages: ["pl", "en"], vocabulary: [])
+        let speech = try samples("pl") + [Float](repeating: 0, count: 10 * Recording.sampleRate)
+        let piece = Recording.sampleRate / 10
+        var textBeforeTheEnd = ""
+        for start in stride(from: 0, to: speech.count - piece, by: piece) where textBeforeTheEnd.isEmpty {
+            let update = try stream.push(Array(speech[start..<start + piece]))
+            textBeforeTheEnd = (update.phrases + [update.tentative]).joined()
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertFalse(textBeforeTheEnd.isEmpty, "words appear while somebody speaks")
+
         let silence = [Float](repeating: 0, count: Recording.sampleRate)
         XCTAssertEqual(try core.transcribe(silence, languages: ["pl"], vocabulary: []), Transcript())
         core.unload()

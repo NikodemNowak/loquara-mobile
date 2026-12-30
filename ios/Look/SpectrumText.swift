@@ -1,14 +1,11 @@
 import SwiftUI
 
-/// Text that arrives phrase by phrase: sharp at once, with a short trail of split light below it.
+/// Text that arrives word by word: sharp at once, with a short trail of split light below it.
 ///
-/// Phrases that are there from the beginning, or that replace others, simply stand there.
+/// Words that are there from the beginning, or that replace others, simply stand there.
 struct SpectrumText: View {
-    @Environment(\.colorScheme) private var colorScheme
     @State private var clock = FrameClock()
-    @State private var known: [String] = []
-    /// When a phrase came, by its index.
-    @State private var births: [Int: TimeInterval] = [:]
+    @State private var arrivals = Arrivals()
     @State private var isShown = false
 
     let phrases: [String]
@@ -19,42 +16,44 @@ struct SpectrumText: View {
     var arrivesAtOnce = false
 
     var body: some View {
-        let text = TextPieces(phrases, font: font, width: width, maximumRows: maximumRows)
+        let words = Arrivals.words(in: TextPieces.join(phrases))
+        let arrivals = arrivals(of: words.count)
+        let text = TextPieces(arrivals.split(words), font: font, width: width, maximumRows: maximumRows)
         ZStack(alignment: .topLeading) {
             ForEach(text.pieces) { piece in
-                ArrivingText(piece: piece, birth: birth(of: piece), font: font, clock: clock)
+                ArrivingText(piece: piece, birth: arrivals.groups[piece.phrase].birth, font: font, clock: clock)
             }
         }
         .frame(width: width, height: text.height, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TextPieces.join(phrases))
         .onChange(of: phrases, initial: true) { welcome() }
-        .task(id: births) {
-            guard !births.isEmpty else { return }
+        .task(id: arrivals) {
+            guard self.arrivals.isMoving else { return clock.stop() }
             clock.run()
             try? await Task.sleep(for: .seconds(ArrivingText.longest))
             guard !Task.isCancelled else { return }
-            clock.stop()
-            births = [:]
+            self.arrivals.settle()
         }
         .onDisappear { clock.stop() }
     }
 
-    /// Nil once it has arrived. A phrase that is not known yet waits for the next update, unseen.
-    private func birth(of piece: TextPiece) -> TimeInterval? {
-        if piece.phrase >= known.count { return .infinity }
-        return births[piece.phrase]
+    /// Words that were not welcomed yet wait for the next update, unseen.
+    private func arrivals(of words: Int) -> Arrivals {
+        var arrivals = arrivals
+        arrivals.follow(words, birth: .infinity)
+        return arrivals
     }
 
     private func welcome() {
-        let continues = phrases.count > known.count && Array(phrases.prefix(known.count)) == known
-        let isNew = isShown || arrivesAtOnce
         let now = CACurrentMediaTime()
-        births = births.filter { continues && now - $0.value < ArrivingText.longest }
-        if continues, isNew {
-            for index in known.count..<phrases.count { births[index] = now }
-        }
-        known = phrases
+        var new = arrivals
+        new.settle(until: now - ArrivingText.longest)
+        new.follow(
+            Arrivals.words(in: TextPieces.join(phrases)).count,
+            birth: isShown || arrivesAtOnce ? now : nil
+        )
+        arrivals = new
         isShown = true
     }
 }

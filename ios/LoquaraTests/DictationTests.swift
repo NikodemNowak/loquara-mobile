@@ -108,11 +108,13 @@ final class DictationTests: XCTestCase {
         dictation.onRecordingStarted()
         [Float](repeating: 0.5, count: Recording.sampleRate / 5).withUnsafeBufferPointer(sink)
         try await wait { dictation.state.phrases == ["One."] }
+        XCTAssertEqual(dictation.state.tentative, "Two.")
         [Float](repeating: 0.5, count: Recording.sampleRate / 5).withUnsafeBufferPointer(sink)
         try await wait { dictation.state.phrases == ["One.", "Two."] }
         XCTAssertEqual(shared.status.phrases, ["One.", "Two."])
         await dictation.finish()
         XCTAssertEqual(notes.notes.map(\.text), ["One. Two."])
+        XCTAssertEqual(shared.likeliestFirst(["cs", "en", "pl"]), ["en", "cs", "pl"])
     }
 
     func testPauseReachesTheKeyboard() {

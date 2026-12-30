@@ -18,6 +18,8 @@ struct RecognitionFailure: Error {
 struct StreamUpdate: Codable, Equatable {
     /// New pieces of text; the ones before never change.
     var phrases: [String] = []
+    /// What follows all pieces so far and may still change.
+    var tentative = ""
     /// Loudness from 0 to 1.
     var level: Float = 0
     var advice: SoundAdvice?

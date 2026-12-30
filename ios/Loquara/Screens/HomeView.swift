@@ -132,7 +132,8 @@ struct HomeView: View {
 
     private func follow() {
         if state.phase != .idle {
-            if !state.phrases.isEmpty { spoken = state.phrases }
+            let words = (state.phrases + [state.tentative]).filter { !$0.isEmpty }
+            if !words.isEmpty { spoken = words }
         } else if let note = state.lastNote {
             guard note.id != freshNote else { return }
             freshNote = note.id

@@ -67,7 +67,7 @@ final class FakeSpeechCore: SpeechCore, @unchecked Sendable {
     }
 }
 
-/// Recognizes one phrase for every tenth of a second or more.
+/// Recognizes one phrase for every tenth of a second or more, and guesses the next one.
 final class FakeStream: SpeechStream, @unchecked Sendable {
     private var coming: [String]
     private var said: [String] = []
@@ -84,7 +84,7 @@ final class FakeStream: SpeechStream, @unchecked Sendable {
         if let failsAfter, heard > failsAfter { throw RecognitionFailure(reason: "broken stream") }
         guard !coming.isEmpty else { return StreamUpdate() }
         said.append(coming.removeFirst())
-        return StreamUpdate(phrases: [said.last!])
+        return StreamUpdate(phrases: [said.last!], tentative: coming.first ?? "")
     }
 
     func finish() throws -> Transcript {

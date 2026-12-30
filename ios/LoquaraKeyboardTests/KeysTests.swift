@@ -163,6 +163,24 @@ final class BackspaceTests: XCTestCase {
     }
 }
 
+final class ArrivalsTests: XCTestCase {
+    func testOnlyAddedWordsArrive() {
+        var arrivals = Arrivals()
+        arrivals.follow(2, birth: nil)
+        XCTAssertFalse(arrivals.isMoving)
+        arrivals.follow(3, birth: 1)
+        arrivals.follow(3, birth: 2)
+        arrivals.follow(5, birth: 3)
+        XCTAssertEqual(arrivals.split(Arrivals.words(in: "a b c\n\nd e")), ["a b ", "c\n\n", "d e"])
+        arrivals.settle(until: 1)
+        XCTAssertEqual(arrivals.groups, [.init(words: 3), .init(words: 2, birth: 3)])
+        arrivals.follow(2, birth: 4)
+        XCTAssertEqual(arrivals.groups, [.init(words: 2)])
+        arrivals.follow(0, birth: 5)
+        XCTAssertEqual(arrivals.groups, [])
+    }
+}
+
 final class TextPiecesTests: XCTestCase {
     private let font = UIFont.systemFont(ofSize: 32)
 

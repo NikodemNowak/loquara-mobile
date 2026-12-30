@@ -143,6 +143,7 @@ final class KeyboardDictation {
 
     private func stream(in languages: [String]) -> @Sendable () throws -> SpeechStream {
         let vocabulary = settings.value.vocabulary
+        let languages = shared.likeliestFirst(languages)
         return { [core] in try core.openStream(languages: languages, vocabulary: vocabulary) }
     }
 
@@ -215,7 +216,7 @@ final class KeyboardDictation {
         guard id == takeID else { return }
         switch event {
         case .levels(let new): levels += new
-        case .phrases(let phrases): status.phrases = phrases
+        case .text(let phrases, _): if status.phrases != phrases { status.phrases = phrases }
         case .advice(let advice): status.advice = advice
         case .full: finish(isTapped: false)
         }
@@ -245,6 +246,7 @@ final class KeyboardDictation {
             )
         )
         shared.lastNote = text
+        shared.lastLanguage = transcript.language
         if settings.value.copyNotes { copy(text) }
         status = DictationStatus()
         if isTapped, !isDismissed {

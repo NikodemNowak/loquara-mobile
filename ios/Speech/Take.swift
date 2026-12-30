@@ -8,8 +8,8 @@ import os
 final class Take: @unchecked Sendable {
     enum Event: Sendable {
         case levels([Float])
-        /// Everything recognized so far.
-        case phrases([String])
+        /// Everything recognized so far, and what may still change after it.
+        case text([String], tentative: String)
         case advice(SoundAdvice?)
         /// The recording is as long as it can be.
         case full
@@ -42,6 +42,7 @@ final class Take: @unchecked Sendable {
     private var hasFailed = false
     private var position = 0
     private var phrases: [String] = []
+    private var tentative = ""
 
     /// `openStream` may take as long as loading a model. `report` is called on background threads.
     init(
@@ -73,7 +74,7 @@ final class Take: @unchecked Sendable {
         recognition.async {
             self.openStream = openStream
             self.startOver()
-            self.report(.phrases([]))
+            self.report(.text([], tentative: ""))
         }
         scheduleRecognition()
     }
@@ -144,9 +145,10 @@ final class Take: @unchecked Sendable {
             guard samples.count >= smallest else { return }
             position += samples.count
             let update = try stream.push(samples)
-            if !update.phrases.isEmpty {
+            if !update.phrases.isEmpty || update.tentative != tentative {
                 phrases += update.phrases
-                report(.phrases(phrases))
+                tentative = update.tentative
+                report(.text(phrases, tentative: tentative))
             }
             if !samples.allSatisfy({ $0 == 0 }) { report(.advice(update.advice)) }
         }
@@ -173,6 +175,7 @@ final class Take: @unchecked Sendable {
         stream = nil
         position = 0
         phrases = []
+        tentative = ""
         hasFailed = false
     }
 }
