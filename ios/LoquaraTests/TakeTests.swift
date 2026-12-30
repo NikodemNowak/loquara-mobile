@@ -197,14 +197,32 @@ final class LiveSignalTests: XCTestCase {
     func testLevelsReachTheOtherProcess() {
         let app = LiveSignal(file: file)
         let keyboard = LiveSignal(file: file)
+        var seen: UInt32 = 0
         app.add([0.1, 0.2])
-        XCTAssertEqual(keyboard.levels(after: 0), [0.1, 0.2])
-        let seen = keyboard.levelCount
-        XCTAssertEqual(keyboard.levels(after: seen), [])
+        XCTAssertEqual(keyboard.levels(after: &seen), [0.1, 0.2])
+        XCTAssertEqual(keyboard.levels(after: &seen), [])
         app.add([0.3])
-        XCTAssertEqual(keyboard.levels(after: seen), [0.3])
+        XCTAssertEqual(keyboard.levels(after: &seen), [0.3])
         app.add([Float](repeating: 0.5, count: 100))
-        XCTAssertEqual(keyboard.levels(after: seen).count, 64, "older ones are gone")
+        XCTAssertEqual(keyboard.levels(after: &seen).count, 64, "older ones are gone")
+    }
+
+    func testDamagedValuesDecideNothing() throws {
+        let app = LiveSignal(file: file)
+        app.beat()
+        app.add([.nan, 7, -1])
+        var seen: UInt32 = 0
+        XCTAssertEqual(app.levels(after: &seen), [0, 1, 0])
+        XCTAssertTrue(app.isAlive)
+
+        // Half of the sign of life is of another moment.
+        let handle = try FileHandle(forWritingTo: file)
+        let now = Date.now.timeIntervalSince1970 + 1
+        try handle.write(contentsOf: withUnsafeBytes(of: now) { Data($0) })
+        try handle.close()
+        XCTAssertFalse(app.isAlive)
+        app.beat()
+        XCTAssertTrue(app.isAlive)
     }
 
     func testClosedAppIsNoticed() {

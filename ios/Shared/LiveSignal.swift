@@ -3,14 +3,18 @@ import os
 
 /// What changes too often for UserDefaults: how loud the app hears the user, and that the app still lives.
 /// A few bytes of a file that the app and the keyboard both have in memory.
+///
+/// Nothing orders what one process writes and the other reads. For the levels that means a wrong bar in the
+/// wave at worst. The sign of life decides more, so it is written twice and counts only if both agree.
 final class LiveSignal: @unchecked Sendable {
     static let group = LiveSignal(file: AppGroup.container.appending(path: "signal"))
 
     /// Without a sign of life for this long the app was closed or suspended.
     static let patience: TimeInterval = 3
     private static let capacity = 64
-    private static let countOffset = 8
-    private static let levelsOffset = 16
+    private static let checkOffset = 8
+    private static let countOffset = 16
+    private static let levelsOffset = 24
     private static let size = levelsOffset + capacity * MemoryLayout<Float>.size
 
     private let memory: UnsafeMutableRawPointer
@@ -37,7 +41,13 @@ final class LiveSignal: @unchecked Sendable {
     var isAlive: Bool { isAlive(at: .now) }
 
     func isAlive(at now: Date) -> Bool {
-        abs(now.timeIntervalSince1970 - memory.load(as: Double.self)) < Self.patience
+        // The next try succeeds unless the app was closed in the middle of writing.
+        for _ in 0..<3 {
+            let bits = memory.load(as: UInt64.self)
+            guard ~bits == memory.load(fromByteOffset: Self.checkOffset, as: UInt64.self) else { continue }
+            return abs(now.timeIntervalSince1970 - Double(bitPattern: bits)) < Self.patience
+        }
+        return false
     }
 
     func startBeating() {
@@ -60,7 +70,9 @@ final class LiveSignal: @unchecked Sendable {
     }
 
     func beat(at now: Date = .now) {
-        memory.storeBytes(of: now.timeIntervalSince1970, as: Double.self)
+        let bits = now.timeIntervalSince1970.bitPattern
+        memory.storeBytes(of: bits, as: UInt64.self)
+        memory.storeBytes(of: ~bits, toByteOffset: Self.checkOffset, as: UInt64.self)
     }
 
     /// How many levels were ever added.
@@ -76,11 +88,15 @@ final class LiveSignal: @unchecked Sendable {
         memory.storeBytes(of: count, toByteOffset: Self.countOffset, as: UInt32.self)
     }
 
-    /// The levels after the first `seen` ones, as far as they are still there.
-    func levels(after seen: UInt32) -> [Float] {
+    /// The levels after the first `seen` ones, as far as they are still there. Counts them as seen.
+    func levels(after seen: inout UInt32) -> [Float] {
         let count = levelCount
         let new = min(count &- seen, UInt32(Self.capacity))
-        return (0..<new).map { memory.load(fromByteOffset: Self.offset(of: count &- new &+ $0), as: Float.self) }
+        seen = count
+        return (0..<new).map {
+            let level = memory.load(fromByteOffset: Self.offset(of: count &- new &+ $0), as: Float.self)
+            return level.isFinite ? min(1, max(0, level)) : 0
+        }
     }
 
     private static func offset(of index: UInt32) -> Int {

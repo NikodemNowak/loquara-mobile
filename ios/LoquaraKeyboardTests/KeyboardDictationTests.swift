@@ -231,6 +231,22 @@ final class KeyboardModelTests: XCTestCase {
         signal.add([0.1, 0.2])
         for _ in 0..<100 where model.levels.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(model.levels, [0.1, 0.2])
+        for _ in 0..<100 where !model.levels.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.levels, [], "nothing new came")
+
+        signal.add([0.3])
+        for _ in 0..<100 where model.levels.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.levels, [0.3])
+        signal.beat()
+        shared.status = DictationStatus(phase: .recording, isPaused: true)
+        model.refresh()
+        XCTAssertEqual(model.levels, [], "paused")
+        signal.add([0.4])
+        shared.status = DictationStatus(phase: .recording)
+        model.refresh()
+        signal.add([0.5])
+        for _ in 0..<100 where model.levels.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.levels, [0.5], "only what is heard now")
 
         signal.beat(at: .now - LiveSignal.patience)
         for _ in 0..<100 where model.status.phase != .idle { try await Task.sleep(for: .milliseconds(20)) }

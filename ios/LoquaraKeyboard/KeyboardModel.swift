@@ -7,10 +7,14 @@ import Observation
 final class KeyboardModel {
     /// As many as any wave can show.
     private static let maxLevels = 300
+    private static let pollInterval: Duration = .milliseconds(60)
+    /// Older levels no longer show what the microphone hears.
+    private static let levelPatience: Duration = .milliseconds(500)
 
     /// The keyboard's own dictation, or the one that runs in the app.
     var status: DictationStatus { dictation.status == DictationStatus() ? appStatus : dictation.status }
-    /// Loudness of the running recording from 0 to 1, about 30 times a second, newest last.
+    /// Loudness of the running recording from 0 to 1, about 30 times a second, newest last. Empty while
+    /// nothing is heard.
     var levels: [Float] { dictation.status.phase == .recording ? dictation.levels : appLevels }
     private(set) var appStatus = DictationStatus()
     private var appLevels: [Float] = []
@@ -26,6 +30,7 @@ final class KeyboardModel {
     private let shared: SharedState
     private let signal: LiveSignal
     private var seenLevels: UInt32 = 0
+    private var levelsAt = ContinuousClock.now
     private var watching: Task<Void, Never>?
 
     init(settings: SettingsStore, dictation: KeyboardDictation, shared: SharedState, signal: LiveSignal) {
@@ -52,7 +57,7 @@ final class KeyboardModel {
                 guard let self else { return }
                 follow()
                 let isRecording = appStatus.phase == .recording
-                try? await Task.sleep(for: isRecording ? .milliseconds(33) : .milliseconds(500))
+                try? await Task.sleep(for: isRecording ? Self.pollInterval : .milliseconds(500))
             }
         }
     }
@@ -60,25 +65,35 @@ final class KeyboardModel {
     func stopWatching() {
         watching?.cancel()
         watching = nil
+        appLevels = []
     }
 
     private func follow() {
         // Also notices when the app is gone, which it cannot announce.
         if appStatus != DictationStatus() || signal.isAlive { readStatus() }
-        guard appStatus.phase == .recording else { return }
-        let new = signal.levels(after: seenLevels)
-        seenLevels = signal.levelCount
-        if !new.isEmpty { appLevels = (appLevels + new).suffix(Self.maxLevels) }
+        guard isAppHearing else { return }
+        let new = signal.levels(after: &seenLevels)
+        if !new.isEmpty {
+            appLevels = (appLevels + new).suffix(Self.maxLevels)
+            levelsAt = .now
+        } else if !appLevels.isEmpty, ContinuousClock.now - levelsAt > Self.levelPatience {
+            appLevels = []
+        }
+    }
+
+    private var isAppHearing: Bool {
+        appStatus.phase == .recording && !appStatus.isPaused && dictation.status.phase == .idle
     }
 
     private func readStatus() {
         let status = shared.status.ifAlive(signal.isAlive)
         guard status != appStatus else { return }
-        if status.phase == .recording, appStatus.phase != .recording {
+        let wasHearing = isAppHearing
+        appStatus = status
+        if isAppHearing != wasHearing {
             appLevels = []
             seenLevels = signal.levelCount
         }
-        appStatus = status
     }
 
     /// Nil while there is nothing to switch between.

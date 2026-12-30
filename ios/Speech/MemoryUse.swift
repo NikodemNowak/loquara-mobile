@@ -19,9 +19,8 @@ enum MemoryUse {
     static func log(_ moment: String) {
         let megabytes = { (bytes: Int) in String(format: "%.1f", Double(bytes) / 1_048_576) }
         let left = available.map(megabytes) ?? "unlimited"
-        Logger.loquara.notice(
-            "Memory \(moment, privacy: .public): \(megabytes(footprint), privacy: .public) MB, peak \(megabytes(peak), privacy: .public) MB, left \(left, privacy: .public)"
-        )
+        let use = "\(megabytes(footprint)) MB, peak \(megabytes(peak)) MB, left \(left)"
+        Logger.loquara.notice("Memory \(moment, privacy: .public): \(use, privacy: .public)")
     }
 
     private static func read<Value>(_ field: KeyPath<task_vm_info_data_t, Value>) -> Value? {
