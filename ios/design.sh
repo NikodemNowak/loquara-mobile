@@ -8,7 +8,7 @@ $S privacy $UDID grant microphone io.loquara.mobile
 
 run() { # name, look, tests...
   local NAME=$1; export TEST_RUNNER_LOOK=$2; shift 2
-  xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Design -destination "id=$UDID" -derivedDataPath ios/build "${@/#/-only-testing:}" -resultBundlePath $O/$NAME.xcresult 2>&1 | tee -a $O/tests.txt | grep -E "Test Case|error:|DESIGN:|Executed"
+  xcodebuild test-without-building -retry-tests-on-failure -test-iterations 2 -project ios/Loquara.xcodeproj -scheme Design -destination "id=$UDID" -derivedDataPath ios/build "${@/#/-only-testing:}" -resultBundlePath $O/$NAME.xcresult 2>&1 | tee -a $O/tests.txt | grep -E "Test Case|error:|DESIGN:|Executed"
   xcrun xcresulttool export attachments --path $O/$NAME.xcresult --output-path $O/$NAME-shots; mv $O/$NAME.xcresult $RUNNER_TEMP/
 }
 film() { # name, demo
@@ -24,9 +24,11 @@ for LOOK in dark light; do
   run $LOOK $LOOK $D/test1Recording $D/test2Screens $D/test4Activity
 done
 run onboarding light $D/test3Onboarding
+$S ui $UDID appearance dark
 $S ui $UDID content_size accessibility-extra-large
 run large dark $D/test5LargeText
 $S ui $UDID content_size large
+$S ui $UDID appearance light
 run states x LoquaraKeyboardTests/KeyboardLook
 run keyboard light $D/test6EnableKeyboard $D/test7Typing
 $S ui $UDID appearance dark

@@ -212,16 +212,15 @@ final class DesignTests: XCTestCase {
         field.tap()
         wait(2)
         let microphone = app.buttons["Dyktuj"].firstMatch
-        for _ in 0..<6 where !microphone.exists {
-            for label in ["Dalej", "Continue", "Następna klawiatura", "Next keyboard", "Next Keyboard", "Emoji"]
-            where app.buttons[label].exists {
-                app.buttons[label].firstMatch.tap()
-                break
-            }
+        // The system's keyboards have a button named "Dyktuj" as well.
+        let own = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Usuń znak'")).firstMatch
+        let globe = NSPredicate(format: "label IN {'Dalej', 'Continue'} OR label CONTAINS[c] 'klawiatur' OR label CONTAINS[c] 'keyboard'")
+        for _ in 0..<6 where !own.exists {
+            app.buttons.matching(globe).firstMatch.tap()
             wait(2)
         }
         snap("typing_1_start")
-        guard microphone.exists else {
+        guard own.exists else {
             print("DESIGN: \(app.debugDescription)")
             return XCTFail("keyboard not shown")
         }
