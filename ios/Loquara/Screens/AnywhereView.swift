@@ -21,7 +21,8 @@ struct KeyboardSteps: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var isOn = Self.findKeyboard()
-    @State private var hasAccess = KeyboardAccess.isConfirmed
+    /// Only what the keyboard saw when it was last used: iOS does not tell when access is taken away.
+    @State private var hadAccess = KeyboardAccess.wasSeen
     @State private var trial = ""
 
     var body: some View {
@@ -33,8 +34,10 @@ struct KeyboardSteps: View {
                 .buttonStyle(CapsuleStyle(isMain: false))
             }
             Step(number: 2, text: localized("anywhere_ios_keyboard_turn_on"), isDone: isOn)
-            Step(number: 3, text: localized("anywhere_ios_keyboard_access"), isDone: isOn && hasAccess)
-            Step(number: 4, text: localized("anywhere_ios_keyboard_try"), isDone: isOn && hasAccess) {
+            Step(number: 3, text: localized("anywhere_ios_keyboard_access")) {
+                if isOn && hadAccess { Caption(localized("anywhere_ios_keyboard_access_seen")) }
+            }
+            Step(number: 4, text: localized("anywhere_ios_keyboard_try"), isDone: isOn && hadAccess) {
                 if isOn {
                     TextField(localized("anywhere_ios_keyboard_try_field"), text: $trial, axis: .vertical)
                         .font(Theme.bodyFont)
@@ -46,12 +49,12 @@ struct KeyboardSteps: View {
         }
         .onChange(of: scenePhase) { look() }
         .onChange(of: trial) { look() }
-        .animation(.smooth(duration: 0.3), value: [isOn, hasAccess])
+        .animation(.smooth(duration: 0.3), value: [isOn, hadAccess])
     }
 
     private func look() {
         isOn = Self.findKeyboard()
-        hasAccess = KeyboardAccess.isConfirmed
+        hadAccess = KeyboardAccess.wasSeen
     }
 
     /// iOS has no call for this, but lists the enabled keyboards in the defaults.

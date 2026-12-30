@@ -80,6 +80,7 @@
   "anywhere_ios_keyboard_open": "Otwórz Loquara w Ustawieniach i dotknij Klawiatury.",
   "anywhere_ios_keyboard_turn_on": "Włącz klawiaturę Loquara głosowa.",
   "anywhere_ios_keyboard_access": "Zezwól na pełny dostęp. Bez niego można pisać, ale nie dyktować.",
+  "anywhere_ios_keyboard_access_seen": "Klawiatura miała już pełny dostęp.",
   "anywhere_ios_keyboard_try": "Dotknij pola tekstowego, przytrzymaj klawisz z globusem i wybierz Loquara głosowa.",
   "anywhere_ios_keyboard_try_field": "Wypróbuj tutaj",
   "anywhere_ios_action_button": "Przycisk czynności",

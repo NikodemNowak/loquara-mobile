@@ -80,6 +80,7 @@
   "anywhere_ios_keyboard_open": "Open Loquara in Settings and tap Keyboards.",
   "anywhere_ios_keyboard_turn_on": "Turn on Loquara voice.",
   "anywhere_ios_keyboard_access": "Allow full access. Without it you can type, but not dictate.",
+  "anywhere_ios_keyboard_access_seen": "The keyboard has had full access before.",
   "anywhere_ios_keyboard_try": "Tap a text field, hold the globe key and choose Loquara voice.",
   "anywhere_ios_keyboard_try_field": "Try it here",
   "anywhere_ios_action_button": "Action Button",

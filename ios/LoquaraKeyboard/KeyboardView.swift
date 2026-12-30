@@ -32,7 +32,7 @@ struct KeyboardView: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .onAppear {
             isDark = controller?.textDocumentProxy.keyboardAppearance == .dark
-            if model.hasFullAccess { KeyboardAccess.confirm() }
+            if model.hasFullAccess { KeyboardAccess.leaveWord() }
         }
     }
 
