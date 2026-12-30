@@ -1,6 +1,6 @@
 set -x
 O=qa/out; mkdir -p $O; A=io.loquara.mobile; S="xcrun simctl"
-APP=ios/build/Build/Products/Release-iphonesimulator/Loquara.app
+APP=ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
 $S bootstatus $UDID -b >/dev/null
 $S install $UDID $APP
 $S get_app_container $UDID $A groups | tee $O/groups.txt
@@ -13,7 +13,7 @@ $S terminate $UDID $A
 $S privacy $UDID grant microphone $A
 ( while true; do afplay qa/pl.wav; sleep 1; done ) & P=$!
 set +e
-xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r.xcresult 2>&1 | grep -E "Test Case|error:|QA:|Executed|\*\* " | tee $O/tests.txt
+xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r.xcresult 2>&1 | tee $O/xcodebuild.txt | grep -E "Test Case|error:|QA:|Executed|\*\* " | tee $O/tests.txt
 kill $P
 xcrun xcresulttool export attachments --path $O/r.xcresult --output-path $O/shots; rm -rf $O/r.xcresult
 cat "$G/Loquara/history.json" | head -c 3000; echo
