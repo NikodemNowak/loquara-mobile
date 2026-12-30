@@ -40,6 +40,12 @@ struct SharedState {
         nonmutating set { defaults.set(newValue, forKey: "lastNote") }
     }
 
+    /// Written by the app, which iOS tells about changes at once.
+    var isMicrophoneAllowed: Bool {
+        get { defaults.bool(forKey: "isMicrophoneAllowed") }
+        nonmutating set { defaults.set(newValue, forKey: "isMicrophoneAllowed") }
+    }
+
     /// When the user last deleted all notes. The keyboard may have been transcribing at that moment.
     var notesDeletedAt: Date? {
         get { defaults.object(forKey: "notesDeletedAt") as? Date }

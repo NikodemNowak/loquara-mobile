@@ -45,7 +45,7 @@ jobs:
           xcrun simctl boot $UDID; xcrun simctl list devices | grep -B99 $UDID | grep -E "^--|$UDID" | tail -2 | tee -a ../out/versions.txt
           set -o pipefail
           for SCHEME in Design Loquara; do
-            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- LOQUARA_FLAGS=MOVING_WAVE 2>&1 | tee -a ../out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
+            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee -a ../out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
           done
           echo BUILT=1 >> $GITHUB_ENV
       - name: Store build

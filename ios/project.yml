@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: 4
+    MARKETING_VERSION: "0.4.1"
+    CURRENT_PROJECT_VERSION: 5
     ENABLE_BITCODE: NO
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_IDENTITY: ""
@@ -67,9 +67,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.widget
-        # MOVING_WAVE moves the wave of the Live Activity in a way the App Store may refuse. Off by default.
-        LOQUARA_FLAGS: ""
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(LOQUARA_FLAGS)
 
   LoquaraTests:
     type: bundle.unit-test

@@ -126,32 +126,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         return KeyboardModel(settings: settings, dictation: dictation, shared: shared, signal: .group)
     }
 
+    /// `extensionContext.open` does nothing in a keyboard, but one of its responders is the application.
     func open(_ url: URL) {
-        guard let extensionContext else { return openThroughResponders(url) }
-        extensionContext.open(url) { [weak self] isOpened in
-            if !isOpened {
-                DispatchQueue.main.async { self?.openThroughResponders(url) }
-            }
-        }
-    }
-
-    /// Keyboards may not open apps directly, but one of their responders is the application.
-    private func openThroughResponders(_ url: URL) {
         var responder: UIResponder? = self
         while let current = responder {
             if let application = current as? UIApplication {
-                application.open(url)
+                application.open(url) { Diary.note("keyboard: opens the app, \($0)") }
                 return
             }
             responder = current.next
         }
+        Diary.note("keyboard: found no way to open the app")
     }
 
     // MARK: - KeyboardHost
 
-    /// The app asks for the microphone, and iOS gives it to a keyboard only with full access.
+    /// The app asks for the microphone, and iOS gives it to a keyboard only with full access. A keyboard that
+    /// was already running when the user allowed the microphone still sees the old answer, but the app knows.
     var canRecord: Bool {
-        hasFullAccess && AppGroup.isAvailable && AVAudioApplication.shared.recordPermission == .granted
+        let isPermitted = AVAudioApplication.shared.recordPermission == .granted || shared.isMicrophoneAllowed
+        Diary.note("keyboard: full access \(hasFullAccess), group \(AppGroup.isAvailable), microphone \(isPermitted)")
+        return hasFullAccess && AppGroup.isAvailable && isPermitted
     }
 
     var isOnScreen: Bool { view.window != nil }
@@ -164,6 +159,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     }
 
     func insertDictated(_ text: String) {
+        Diary.note("keyboard: inserts text")
         let previous = textDocumentProxy.documentContextBeforeInput?.last
         insert(model.settings.value.style.insertion(of: text, after: previous))
     }

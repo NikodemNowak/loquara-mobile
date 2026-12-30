@@ -5,6 +5,8 @@ const RATE = 16000;
 const CHUNKS_PER_SECOND = 30;
 // Without a beat for this long the keyboard is gone, and nobody would turn the microphone off.
 const PATIENCE_MS = 3000;
+// A message or an alarm may take the sound for a moment.
+const INTERRUPTION_MS = 5000;
 
 const keyboard = window.webkit.messageHandlers.microphone;
 let recording = null;
@@ -23,7 +25,22 @@ function stop(reason = 'requested') {
 }
 
 function beat() {
-  if (recording) recording.beatAt = performance.now();
+  if (!recording) return;
+  recording.beatAt = performance.now();
+  goOn();
+}
+
+// WebKit does not always continue by itself after another sound.
+function goOn() {
+  const { context, isRunning } = recording;
+  if (!isRunning) return;
+  if (context.state === 'running') {
+    recording.pausedAt = null;
+    return;
+  }
+  recording.pausedAt ??= performance.now();
+  if (performance.now() - recording.pausedAt > INTERRUPTION_MS) return stop('interrupted');
+  context.resume().catch(() => {});
 }
 
 async function start() {
@@ -50,8 +67,9 @@ async function start() {
     await context.audioWorklet.addModule('downsampler.js');
     await context.resume();
     if (recording !== mine) return;
+    mine.isRunning = true;
     context.onstatechange = () => {
-      if (context.state !== 'running') stopMine('interrupted');
+      if (recording === mine) goOn();
     };
 
     const processorOptions = { rate: RATE, chunkLength: Math.floor(RATE / CHUNKS_PER_SECOND) };

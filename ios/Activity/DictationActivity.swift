@@ -15,6 +15,8 @@ struct DictationActivity: ActivityAttributes {
         var startedAt = Date.now
         /// Another app or a call holds the microphone.
         var isPaused = false
+        /// Somebody speaks.
+        var isHeard = false
         /// The microphone stays open until then. `EndStandbyIntent` closes it earlier.
         var standsByUntil: Date?
     }

@@ -128,7 +128,7 @@ final class DesignTests: XCTestCase {
             wait(1)
         }
         snap("onboarding_4")
-        open("Dalej", "onboarding_5")
+        open("Później", "onboarding_5")
     }
 
     /// The demo pauses after 50 seconds, writes after 58 and is done after 66.

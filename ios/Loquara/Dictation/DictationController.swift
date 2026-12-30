@@ -72,6 +72,7 @@ final class DictationController {
     // MARK: - Requests
 
     private func onActive() {
+        shared.isMicrophoneAllowed = microphone.isPermitted
         resume()
         startFeedback.prepare()
         if takeRequest() == nil { microphone.prepare() }
@@ -164,6 +165,7 @@ final class DictationController {
         standby?.cancel()
         defer { isStarting = false }
         startedFromKeyboard = request != nil
+        Diary.note("app: starts, for the keyboard \(request != nil), active \(isActive())")
         shared.pending.expect(request?.target)
         dictation.dismissError()
         let languages = await packs.usableLanguages()
@@ -171,7 +173,7 @@ final class DictationController {
             return fail(settings.value.languages.isEmpty ? .noLanguage : .languageNotReady)
         }
         if !microphone.isPermitted {
-            guard await microphone.requestPermission() else { return fail(.microphoneDenied) }
+            guard await requestMicrophone() else { return fail(.microphoneDenied) }
         }
         if isAbandoned { return abandonStart() }
         // First, because iOS lets an intent record in the background only while a Live Activity shows it.
@@ -222,6 +224,7 @@ final class DictationController {
             await dictation.finish()
             Self.log("Done to text", since: requestedAt)
             let succeeded = dictation.state.error == nil
+            Diary.note("app: finished, error \(dictation.state.error.map(String.init(describing:)) ?? "none")")
             UINotificationFeedbackGenerator().notificationOccurred(succeeded ? .success : .warning)
             // It may have ended meanwhile.
             if standsBy, let standsByUntil {
@@ -275,8 +278,11 @@ final class DictationController {
     }
 
     /// Asks the user the first time.
+    @discardableResult
     func requestMicrophone() async -> Bool {
-        await microphone.requestPermission()
+        let isAllowed = await microphone.requestPermission()
+        shared.isMicrophoneAllowed = isAllowed
+        return isAllowed
     }
 
     /// Keeps the microphone open if the next dictation is likely to come from the keyboard too.
@@ -302,6 +308,7 @@ final class DictationController {
     }
 
     private func onSound(_ advice: SoundAdvice?) {
+        activity?.showVoice(dictation.levels)
         guard settings.value.microphone == .automatic, microphone.usesHeadset else { return }
         if watch.shouldSwitch(advice, now: clock()) { microphone.switchToPhone() }
     }

@@ -83,6 +83,9 @@ struct SettingsView: View {
         .padding(.top, 32)
         Link(destination: Self.repository) { Row(title: localized("settings_source")) }
         web("settings_licenses", "THIRD_PARTY.md")
+        ShareLink(item: Report(), preview: SharePreview("Loquara")) {
+            Row(title: localized("settings_ios_diary"), detail: localized("settings_ios_diary_body"))
+        }
         Caption(localized("settings_version", version)).padding(.top, 20)
     }
 
@@ -116,6 +119,17 @@ struct SettingsView: View {
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+}
+
+/// Written only when the user shares it.
+private struct Report: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .plainText) { _ in
+            let file = URL.temporaryDirectory.appending(path: "Loquara.txt")
+            try Diary.text().write(to: file, atomically: true, encoding: .utf8)
+            return SentTransferredFile(file)
+        }
     }
 }
 

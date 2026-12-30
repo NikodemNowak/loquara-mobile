@@ -20,6 +20,8 @@ final class QATests: XCTestCase {
 
     func tap(_ label: String, _ t: TimeInterval = 8) { let b = app.buttons[label].firstMatch; if need(b, label, t) { b.tap() } }
 
+    func back() { for l in ["Back", "Close"] where app.buttons[l].exists { return app.buttons[l].firstMatch.tap() }; app.navigationBars.buttons.firstMatch.tap() }
+
     func test1Onboarding() {
         app.launchArguments = ["-AppleLanguages", "(en-US, de-DE)"]
         app.launch(); sleep(2); snap("01_welcome")
@@ -31,7 +33,11 @@ final class QATests: XCTestCase {
         if need(german, "German") { german.tap() }
         print("QA: \(download.label)")
         if need(download, "download") { download.tap() }
-        sleep(1); snap("03_microphone"); tap("Allow microphone"); sleep(2); snap("04_anywhere"); tap("Done")
+        sleep(1); snap("03_microphone"); tap("Allow microphone"); sleep(2); snap("04_keyboard")
+        // iOS closes the app when its switches change in Settings.
+        app.terminate(); app.launch(); sleep(2)
+        XCTAssertTrue(app.buttons["Later"].exists, "the introduction began anew"); snap("04_keyboard_again")
+        tap("Later"); sleep(1); snap("04_button"); tap("Done")
         sleep(1); snap("05_notes_downloading")
         XCTAssertTrue(app.staticTexts["old note one"].exists, "old notes not imported")
         let preparing = app.staticTexts["Your language is still downloading."]
@@ -64,19 +70,19 @@ final class QATests: XCTestCase {
         tap("Delete"); sleep(1); snap("23_deleted"); tap("Undo"); sleep(1); snap("24_undone")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'old note one' AND label CONTAINS 'X'")).firstMatch.exists, "edit or undo lost")
         let search = app.searchFields.firstMatch
-        if !search.exists { app.swipeDown() }
+        tap("Search notes"); sleep(1)
         if need(search, "search") { search.tap(); search.typeText("two"); sleep(1); snap("25_search"); search.typeText("zzz"); sleep(1); snap("26_no_results")
             for l in ["Cancel", "Close", "close"] where app.buttons[l].exists { app.buttons[l].firstMatch.tap(); break } }
         sleep(1); tap("Settings"); sleep(1); snap("30_settings")
         tap("Languages"); sleep(1); snap("31_languages")
-        tap("Add a language"); sleep(1); snap("32_add")
+        if app.buttons["Add a language"].exists { tap("Add a language"); sleep(1) }; snap("32_add")
         let s2 = app.searchFields.firstMatch
         if need(s2, "language search") { s2.tap(); s2.typeText("ukr"); sleep(1); snap("33_add_search")
             app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ukrainian'")).firstMatch.tap(); sleep(2); snap("34_adding"); if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap(); sleep(2) } else { print("QA: downloaded before it could be cancelled") }; snap("35_cancelled") }
-        for _ in 0..<3 where !app.buttons["Vocabulary"].exists { app.navigationBars.buttons.firstMatch.tap(); sleep(1) }
+        for _ in 0..<3 where !app.buttons["Vocabulary"].exists { back(); sleep(1) }
         tap("Vocabulary"); sleep(1); XCTAssertTrue(app.staticTexts["Łódź"].exists, "old vocabulary not imported"); snap("36_vocabulary")
-        app.navigationBars.buttons.firstMatch.tap(); sleep(1); tap("Dictate in any app"); sleep(1); snap("37_anywhere")
-        app.navigationBars.buttons.firstMatch.tap(); sleep(1); app.swipeUp(); sleep(1); snap("38_settings_bottom")
+        back(); sleep(1); tap("Dictate in any app"); sleep(1); snap("37_anywhere")
+        back(); sleep(1); app.swipeUp(); sleep(1); snap("38_settings_bottom")
     }
 
     func test4ForeignURLDoesNotRecord() {

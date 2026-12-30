@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import os
 
 /// A dictation that runs inside the keyboard, from the microphone to the text.
 @MainActor
@@ -26,6 +25,9 @@ final class KeyboardDictation {
     private let copy: (String) -> Void
     private let recognition: RecognitionGuard
     private let maxSamples: Int
+    /// How long the first sound may take before the app records instead.
+    private let patience: Duration
+    private var waiting: Task<Void, Never>?
     private let clock: () -> Date
     private let worker = Worker("recognition")
     private var take: Take?
@@ -46,6 +48,7 @@ final class KeyboardDictation {
         recognition: RecognitionGuard,
         copy: @escaping (String) -> Void,
         maxSamples: Int = Take.maxSamples,
+        patience: Duration = .seconds(3),
         clock: @escaping () -> Date = { .now }
     ) {
         self.core = core
@@ -57,6 +60,7 @@ final class KeyboardDictation {
         self.recognition = recognition
         self.copy = copy
         self.maxSamples = maxSamples
+        self.patience = patience
         self.clock = clock
         microphone.onEvent = { [weak self] in self?.handle($0) }
     }
@@ -65,7 +69,13 @@ final class KeyboardDictation {
     func start(in document: UUID? = nil) -> Bool {
         guard status.phase == .idle, !isStarting else { return true }
         languages = usableLanguages()
-        guard !isMicrophoneBroken, recognition.isAllowed, !languages.isEmpty else { return false }
+        guard !isMicrophoneBroken, recognition.isAllowed, !languages.isEmpty else {
+            Diary.note(
+                "keyboard: cannot dictate, broken \(isMicrophoneBroken), allowed \(recognition.isAllowed), "
+                    + "languages \(languages.count), memory \(MemoryUse.available ?? -1)"
+            )
+            return false
+        }
         status = DictationStatus()
         levels = []
         silence = SilenceDetector()
@@ -73,7 +83,20 @@ final class KeyboardDictation {
         self.document = document
         isStarting = true
         microphone.start()
+        waitForSound()
         return true
+    }
+
+    /// A web page may fail without a word.
+    private func waitForSound() {
+        waiting?.cancel()
+        waiting = Task { [weak self, patience] in
+            try? await Task.sleep(for: patience)
+            guard !Task.isCancelled, let self else { return }
+            guard isStarting || (status.phase == .recording && !silence.hasHeardSound) else { return }
+            Diary.note("keyboard: no sound, was starting \(isStarting)")
+            giveUp()
+        }
     }
 
     /// `isTapped` when the user wants the text right here.
@@ -88,6 +111,7 @@ final class KeyboardDictation {
 
     func discard() {
         guard status.phase == .recording || isStarting else { return }
+        waiting?.cancel()
         microphone.stop()
         close()?.discard()
         recognition.end()
@@ -130,7 +154,7 @@ final class KeyboardDictation {
         case .samples(let samples) where status.phase == .recording:
             hear(samples)
         case .stopped(let reason):
-            Logger.loquara.error("The keyboard's microphone stopped: \(reason, privacy: .public)")
+            Diary.note("keyboard: microphone stopped, \(reason)")
             if isStarting || (status.phase == .recording && !silence.hasHeardSound) {
                 giveUp()
             } else {
@@ -161,10 +185,13 @@ final class KeyboardDictation {
         let heardBefore = silence.hasHeardSound
         silence.hear(samples)
         if silence.hasHeardSound {
-            if !heardBefore { recognition.microphoneWorks() }
+            if !heardBefore {
+                recognition.microphoneWorks()
+                Diary.note("keyboard: hears sound")
+            }
             take?.append(samples)
         } else if silence.isSilent {
-            Logger.loquara.error("The keyboard's microphone delivers only silence")
+            Diary.note("keyboard: microphone delivers only silence")
             recognition.microphoneIsSilent()
             giveUp()
         }

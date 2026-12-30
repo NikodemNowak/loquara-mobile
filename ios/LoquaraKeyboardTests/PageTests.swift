@@ -153,7 +153,26 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(events.last, "interrupted")
     }
 
-    func testInterruptionStopsTheMicrophone() throws {
+    func testGoesOnAfterAShortInterruption() throws {
+        try startRecording()
+        page.evaluateScript("var resumed = 0; recording.context.resume = async () => { resumed += 1; }")
+        page.evaluateScript("recording.context.state = 'interrupted'; recording.context.onstatechange()")
+        page.evaluateScript("now = 2000; beat()")
+        XCTAssertEqual(page.evaluateScript("resumed").toInt32(), 2)
+        page.evaluateScript("recording.context.state = 'running'; recording.context.onstatechange()")
+        page.evaluateScript("now = 9000; beat()")
+        XCTAssertEqual(events, ["ready", "started"])
+    }
+
+    func testEndsWithALongInterruption() throws {
+        try startRecording()
+        page.evaluateScript("recording.context.state = 'interrupted'; recording.context.onstatechange()")
+        page.evaluateScript("now = 5100; beat()")
+        XCTAssertEqual(stoppedTracks, 1)
+        XCTAssertEqual(events.last, "interrupted")
+    }
+
+    func testLostMicrophoneStops() throws {
         try startRecording()
         page.evaluateScript("track.onended()")
         XCTAssertEqual(stoppedTracks, 1)

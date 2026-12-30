@@ -3,7 +3,8 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// A dictation on the Lock Screen and in the Dynamic Island. The voice is the picture, words stay small.
+/// A dictation on the Lock Screen and in the Dynamic Island: whether Loquara hears you, for how long, and the
+/// buttons.
 struct DictationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DictationActivity.self) { context in
@@ -19,17 +20,17 @@ struct DictationLiveActivity: Widget {
                     Headline(state: context.state).frame(height: 28).padding(.leading, 18)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Clock(state: context.state).font(Theme.labelFont).frame(height: 28).padding(.trailing, 18)
+                    Clock(state: context.state).font(Theme.headlineFont).frame(height: 28).padding(.trailing, 18)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Details(state: context.state, waveHeight: 46, buttonHeight: 38, margin: 14)
+                    Details(state: context.state, buttonHeight: 42, margin: 14).padding(.top, 6)
                 }
             } compactLeading: {
-                Spark(state: context.state).padding(.leading, 2)
+                Spark(state: context.state).padding(.leading, 4)
             } compactTrailing: {
                 CompactStage(state: context.state).padding(.trailing, 4)
             } minimal: {
-                Spark(state: context.state, width: 24)
+                Spark(state: context.state)
             }
             .contentMargins(.horizontal, 0, for: .expanded)
             .keylineTint(.white)
@@ -38,33 +39,22 @@ struct DictationLiveActivity: Widget {
     }
 }
 
-extension DictationActivity.ContentState {
-    /// Nil once there is an outcome.
-    fileprivate var motion: ActivityWave.Motion? {
-        switch stage {
-        case .recording: isPaused ? .flat : .speaking
-        case .transcribing: .calm
-        case .done, .failed: nil
-        }
-    }
-}
-
 private struct LockScreenView: View {
     let state: DictationActivity.ContentState
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 14) {
             HStack {
                 Headline(state: state)
                 Spacer(minLength: 8)
-                Clock(state: state).font(Theme.labelFont)
+                Clock(state: state).font(Theme.headlineFont)
             }
-            .frame(minHeight: 22)
+            .frame(minHeight: 26)
             .padding(.horizontal, 20)
-            Details(state: state, waveHeight: 56, buttonHeight: 42, margin: 14)
+            Details(state: state, buttonHeight: 44, margin: 14)
         }
         .foregroundStyle(Theme.text)
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
         // The card may be no taller than 160 points.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
@@ -76,7 +66,7 @@ private struct Headline: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if state.motion == nil { Logo(size: 26) }
+            Mark().fill(VoiceLight.colours).frame(width: 24, height: 24).accessibilityHidden(true)
             Text(title).font(Theme.labelFont).lineLimit(1).minimumScaleFactor(0.75)
         }
     }
@@ -85,7 +75,8 @@ private struct Headline: View {
         if state.standsByUntil != nil { return state.title }
         return switch state.stage {
         case .recording where state.isPaused: localized("record_ios_paused")
-        case .recording, .transcribing: state.title
+        case .recording: localized(state.isHeard ? "record_ios_heard" : "record_listening")
+        case .transcribing: state.title
         case .done: localized(Self.copiesNotes ? "record_copied" : "record_finish")
         case .failed: "Loquara"
         }
@@ -98,21 +89,17 @@ private struct Headline: View {
     }
 }
 
-/// The voice and the buttons, then the words or what went wrong.
+/// The light and the buttons, then the words or what went wrong.
 private struct Details: View {
     let state: DictationActivity.ContentState
-    let waveHeight: CGFloat
     let buttonHeight: CGFloat
     let margin: CGFloat
 
     var body: some View {
-        VStack(spacing: 6) {
-            if let motion = state.motion {
-                // From edge to edge, like in the app.
-                ActivityWave(size: .wave, motion: motion).frame(height: waveHeight)
-            }
+        VStack(spacing: 14) {
             switch state.stage {
             case .recording:
+                VoiceLight(isHeard: state.isHeard && !state.isPaused).padding(.horizontal, 20)
                 HStack(spacing: 10) {
                     Button(localized("record_discard"), intent: DiscardDictationIntent())
                         .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
@@ -121,7 +108,7 @@ private struct Details: View {
                 }
                 .padding(.horizontal, margin)
             case .transcribing:
-                EmptyView()
+                VoiceLight(isHeard: false).padding(.horizontal, 20)
             case .done, .failed:
                 HStack(spacing: 12) {
                     Text(state.text)
@@ -171,33 +158,18 @@ private struct Clock: View {
     }
 }
 
-private struct Logo: View {
-    let size: CGFloat
-
-    var body: some View {
-        Image("logo")
-            .resizable()
-            .frame(width: size, height: size)
-            .clipShape(.rect(cornerRadius: size * 0.26, style: .continuous))
-            .accessibilityHidden(true)
-    }
-}
-
-/// The voice where there is hardly any room, then the logo.
+/// The logo where there is hardly any room, lit while Loquara hears somebody.
 private struct Spark: View {
     let state: DictationActivity.ContentState
-    var width: CGFloat = 36
 
     var body: some View {
-        Group {
-            if let motion = state.motion {
-                ActivityWave(size: .spark, motion: motion).frame(width: width, height: width * 22 / 36)
-            } else {
-                Logo(size: 22)
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel(state.title)
+        Mark()
+            .fill(VoiceLight.colours)
+            .frame(width: 21, height: 21)
+            .opacity(state.stage == .recording && !state.isHeard ? 0.55 : 1)
+            .animation(.easeOut(duration: 0.4), value: state.isHeard)
+            .accessibilityElement()
+            .accessibilityLabel(state.title)
     }
 }
 

@@ -1,12 +1,14 @@
 import SwiftUI
 
 struct OnboardingView: View {
-    private enum Stage {
+    private enum Stage: String {
         case welcome, languages, microphone, keyboard, button
     }
 
     @Environment(AppModel.self) private var app
-    @State private var stage = Stage.welcome
+    /// Kept, because iOS closes the app when the user changes its switches in Settings.
+    @AppStorage("onboardingStage") private var stage = Stage.welcome
+    @State private var keyboardSetup = KeyboardSetup()
     @State private var selected: [String] = []
     /// They stay on top of the list even when they are taken out, so that no row jumps away from the finger.
     @State private var suggested: [String] = []
@@ -30,13 +32,7 @@ struct OnboardingView: View {
         OnboardingPage(title: "onboarding_title", text: "onboarding_body", hasMark: true) {
             EmptyView()
         } button: {
-            Button(localized("common_continue")) {
-                // Languages kept from an older version come first.
-                let kept = app.settings.value.languages
-                selected = kept + app.packs.catalogue.suggested().filter { !kept.contains($0) }
-                suggested = selected
-                stage = .languages
-            }
+            Button(localized("common_continue")) { stage = .languages }
         }
     }
 
@@ -51,6 +47,13 @@ struct OnboardingView: View {
         } button: {
             Button(downloadTitle, action: download).disabled(selected.isEmpty)
         }
+        .onAppear {
+            guard suggested.isEmpty else { return }
+            // Languages kept from an older version come first.
+            let kept = app.settings.value.languages
+            selected = kept + app.packs.catalogue.suggested().filter { !kept.contains($0) }
+            suggested = selected
+        }
     }
 
     private var microphone: some View {
@@ -59,7 +62,7 @@ struct OnboardingView: View {
         } button: {
             Button(localized("onboarding_microphone_button")) {
                 Task {
-                    _ = await app.recording.requestMicrophone()
+                    await app.recording.requestMicrophone()
                     stage = .keyboard
                 }
             }
@@ -67,10 +70,23 @@ struct OnboardingView: View {
     }
 
     private var keyboard: some View {
-        OnboardingPage(title: "onboarding_ios_keyboard_title", text: "onboarding_ios_keyboard_body") {
-            KeyboardSteps()
+        OnboardingPage(
+            title: keyboardSetup.isOn ? "onboarding_ios_keyboard_try_title" : "onboarding_ios_keyboard_title",
+            text: keyboardSetup.isOn ? "onboarding_ios_keyboard_try_body" : "onboarding_ios_keyboard_body"
+        ) {
+            KeyboardGuide(setup: $keyboardSetup, focuses: true)
         } button: {
-            Button(localized("common_continue")) { stage = .button }
+            VStack(spacing: 4) {
+                if keyboardSetup.isDone {
+                    Button(localized("common_continue")) { stage = .button }
+                } else {
+                    if !keyboardSetup.isOn { KeyboardSettingsButton() }
+                    Button(localized("onboarding_ios_later")) { stage = .button }
+                        .buttonStyle(PressedStyle())
+                        .font(Theme.labelFont)
+                        .frame(minHeight: Theme.minimumTarget)
+                }
+            }
         }
     }
 

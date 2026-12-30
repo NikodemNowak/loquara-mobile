@@ -9,6 +9,7 @@ final class LiveActivity {
 
     private var current: Activity<DictationActivity>?
     private var startedAt = Date.now
+    private var voice = VoiceWatch()
 
     init() {
         // If iOS killed the app while it was recording, its activity would stay there.
@@ -22,6 +23,7 @@ final class LiveActivity {
     @discardableResult
     func start() async -> Bool {
         startedAt = .now
+        voice = VoiceWatch()
         let content = content(.recording)
         if let current, current.activityState == .active {
             await current.update(content)
@@ -30,6 +32,19 @@ final class LiveActivity {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
         current = try? Activity.request(attributes: DictationActivity(startedAt: startedAt), content: content)
         return current != nil
+    }
+
+    /// Call for every new sound. The system would drop updates that come too often.
+    func showVoice(_ levels: [Float]) {
+        guard let current, voice.hasChanged(levels, now: .now) else { return }
+        var state = current.content.state
+        guard state.stage == .recording, !state.isPaused else { return }
+        state.isHeard = voice.isHeard
+        Task {
+            // It may have ended meanwhile.
+            guard current.content.state.stage == .recording else { return }
+            await current.update(ActivityContent(state: state, staleDate: nil))
+        }
     }
 
     func showPaused(_ isPaused: Bool) async {

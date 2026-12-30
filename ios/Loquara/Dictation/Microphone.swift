@@ -1,16 +1,22 @@
 import AVFoundation
-import os
 
 @MainActor
 final class Microphone: AudioCapture {
     private struct NotReady: Error {}
+    /// The engine claims to run, but no sound arrives.
+    private struct NoSound: Error {}
 
     private enum Use {
         case off, standby, recording
     }
 
     /// iOS may still be closing another audio session, such as Siri's or that of a call.
-    private static let startDelays: [Duration] = [.milliseconds(100), .milliseconds(200), .milliseconds(400)]
+    private static let startDelays: [Duration] = [.zero, .milliseconds(200), .milliseconds(400)]
+    /// How long the first sound may take. Bluetooth has to open a line first.
+    private static let patience: Duration = .milliseconds(900)
+    private static let headsetPatience: Duration = .milliseconds(2500)
+    /// Between two tries to bring a microphone back that went dead while recording.
+    private static let repairDelays: [TimeInterval] = [0, 1, 2, 4, 8]
     private static let resumeDelays: [Duration] = [
         .milliseconds(300), .seconds(1), .seconds(2), .seconds(3), .seconds(5),
     ]
@@ -19,12 +25,14 @@ final class Microphone: AudioCapture {
     var beforeResuming: () -> Void = {}
 
     private let session = AVAudioSession.sharedInstance()
-    private var engine = AVAudioEngine()
+    /// Every opening gets a new one: after a change of route an old one may run without ever delivering sound.
+    private var engine: AVAudioEngine?
     private let outlet = Outlet()
     private var use = Use.off
     private var choice = MicrophoneChoice.automatic
     private var isPaused = false
     private var resuming: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
     init() {
@@ -48,28 +56,33 @@ final class Microphone: AudioCapture {
 
     func start(_ choice: MicrophoneChoice, into sink: @escaping SampleSink) async throws {
         outlet.open(sink)
-        if use == .standby, engine.isRunning {
-            use = .recording
-            // Connecting a headset would interrupt what is already recorded.
-            self.choice = choice == .automatic ? .phone : choice
-            try? configure()
-            return
-        }
+        let wasStandingBy = use == .standby && engine?.isRunning == true
         self.choice = choice
         use = .recording
+        if wasStandingBy {
+            try? configure()
+            if await deliversSound() { return watch() }
+            Diary.note("microphone: standby was dead")
+        }
         var delays = Self.startDelays[...]
         while true {
             do {
-                return try open()
+                try open()
+                guard await deliversSound() else { throw NoSound() }
+                return watch()
             } catch {
+                // Stopped meanwhile.
+                guard use == .recording else { throw CancellationError() }
+                Diary.note("microphone: did not start, \(error), \(route)")
                 guard let delay = delays.popFirst() else {
-                    Logger.loquara.error("The microphone did not start: \(error)")
                     stop()
                     throw error
                 }
+                // Lets iOS set everything up anew.
+                closeEngine()
+                try? session.setActive(false)
                 try? await Task.sleep(for: delay)
-                // Stopped meanwhile.
-                if use != .recording { throw CancellationError() }
+                guard use == .recording else { throw CancellationError() }
             }
         }
     }
@@ -97,9 +110,9 @@ final class Microphone: AudioCapture {
         use = .off
         isPaused = false
         resuming?.cancel()
+        watching?.cancel()
         outlet.close()
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        closeEngine()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -121,8 +134,9 @@ final class Microphone: AudioCapture {
         var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]
         if use == .recording {
             options.insert(.duckOthers)
-            // Only now, because it makes music on the headset sound like a phone call.
-            if choice != .phone { options.insert(.allowBluetoothHFP) }
+            // Only on request: opening the line takes seconds, it narrows the sound, and music on the headset
+            // turns into a phone call. The phone usually hears better.
+            if choice == .headset { options.insert(.allowBluetoothHFP) }
         }
         if #available(iOS 26, *), options.contains(.allowBluetoothHFP) {
             // Refused where it is not offered, as in the EU.
@@ -139,29 +153,88 @@ final class Microphone: AudioCapture {
     }
 
     private func choosePort() throws {
-        let phone = session.availableInputs?.first { $0.portType == .builtInMic }
-        try session.setPreferredInput(choice == .phone ? phone : nil)
+        let inputs = session.availableInputs ?? []
+        let phone = inputs.first { $0.portType == .builtInMic }
+        let wired = inputs.first { [.headsetMic, .usbAudio, .carAudio].contains($0.portType) }
+        let input =
+            switch choice {
+            case .automatic: wired ?? phone
+            case .phone: phone
+            case .headset: inputs.first { $0.portType != .builtInMic }
+            }
+        try session.setPreferredInput(input)
     }
 
     // MARK: - Engine
 
     private func startEngine() throws {
-        engine.stop()
+        closeEngine()
+        let engine = AVAudioEngine()
+        self.engine = engine
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw NotReady() }
-        input.removeTap(onBus: 0)
         // Without a format the tap follows the hardware. A stale explicit format raises an
         // Objective-C exception that Swift cannot catch.
         input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: Self.tap(into: outlet))
         engine.prepare()
         try engine.start()
+        Diary.note("microphone: opened, \(Int(format.sampleRate)) Hz, \(route)")
+    }
+
+    private func closeEngine() {
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+
+    private var route: String {
+        session.currentRoute.inputs.map(\.portType.rawValue).joined(separator: "+")
+    }
+
+    /// Waits for the first sound. Nothing of it is lost, as the outlet is already open.
+    private func deliversSound() async -> Bool {
+        let before = outlet.arrivals
+        let start = ContinuousClock.now
+        let patience = usesHeadset ? Self.headsetPatience : Self.patience
+        while ContinuousClock.now - start < patience {
+            if outlet.arrivals != before { return true }
+            try? await Task.sleep(for: .milliseconds(15))
+            guard use != .off else { return false }
+        }
+        return false
+    }
+
+    /// iOS does not report every microphone that goes dead, so this looks for itself and opens it again.
+    private func watch() {
+        watching?.cancel()
+        watching = Task {
+            var arrivals = outlet.arrivals
+            var repairs = 0
+            var repairedAt = Date.distantPast
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, use != .off else { return }
+                defer { arrivals = outlet.arrivals }
+                guard !isPaused, outlet.arrivals == arrivals || outlet.isSilent else {
+                    if !isPaused { repairs = 0 }
+                    continue
+                }
+                let delay = Self.repairDelays[min(repairs, Self.repairDelays.count - 1)]
+                guard Date.now.timeIntervalSince(repairedAt) > delay else { continue }
+                Diary.note("microphone: \(outlet.arrivals == arrivals ? "went dead" : "delivers zeros"), \(route)")
+                repairs += 1
+                repairedAt = .now
+                reopen()
+            }
+        }
     }
 
     /// Runs on the audio thread.
     private nonisolated static func tap(into outlet: Outlet) -> AVAudioNodeTapBlock {
         let resampler = Resampler()
         return { buffer, _ in
+            outlet.note(buffer)
             guard let sink = outlet.sink else { return }
             guard let converted = resampler.convert(buffer) else { return }
             guard let channel = converted.floatChannelData?[0] else { return }
@@ -176,7 +249,7 @@ final class Microphone: AudioCapture {
         do {
             try open()
         } catch {
-            Logger.loquara.error("The microphone did not continue: \(error)")
+            Diary.note("microphone: did not continue, \(error)")
             pause()
         }
     }
@@ -185,8 +258,9 @@ final class Microphone: AudioCapture {
 
     private func pause() {
         guard use != .off, !isPaused else { return }
+        Diary.note("microphone: taken away")
         isPaused = true
-        engine.stop()
+        closeEngine()
         onPaused(true)
         resumeSoon()
     }
@@ -223,7 +297,7 @@ final class Microphone: AudioCapture {
             center.observe(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in
                 guard let self else { return }
                 // Everything made before is unusable now.
-                engine = AVAudioEngine()
+                engine = nil
                 reopen()
             },
             center.observe(.AVAudioEngineConfigurationChange) { [weak self] in
@@ -266,7 +340,7 @@ final class Microphone: AudioCapture {
     }
 
     private func reopenIfStopped() {
-        if !engine.isRunning { reopen() }
+        if engine?.isRunning != true { reopen() }
     }
 }
 
@@ -274,6 +348,23 @@ final class Microphone: AudioCapture {
 private final class Outlet: @unchecked Sendable {
     private let lock = NSLock()
     private var current: SampleSink?
+    private var count = 0
+    private var silentSince: Date?
+
+    /// How many pieces of sound came so far, heard by somebody or not.
+    var arrivals: Int { lock.withLock { count } }
+
+    /// Only zeros for a while. A working microphone always hears some noise.
+    var isSilent: Bool { lock.withLock { silentSince.map { -$0.timeIntervalSinceNow > 2 } ?? false } }
+
+    func note(_ buffer: AVAudioPCMBuffer) {
+        let samples = UnsafeBufferPointer(start: buffer.floatChannelData?[0], count: Int(buffer.frameLength))
+        let hasSound = samples.contains { $0 != 0 }
+        lock.withLock {
+            count += 1
+            silentSince = hasSound ? nil : silentSince ?? .now
+        }
+    }
 
     var sink: SampleSink? { lock.withLock { current } }
 
@@ -282,6 +373,9 @@ private final class Outlet: @unchecked Sendable {
     }
 
     func close() {
-        lock.withLock { current = nil }
+        lock.withLock {
+            current = nil
+            silentSince = nil
+        }
     }
 }
