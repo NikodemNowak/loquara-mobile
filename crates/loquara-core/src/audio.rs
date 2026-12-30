@@ -417,6 +417,16 @@ mod tests {
     }
 
     #[test]
+    fn does_not_clip_speech_after_something_quiet() {
+        let mut input = speech(2.0, -65.0);
+        let start = input.len();
+        input.extend(speech(1.0, -20.0));
+        let out = condition(&input);
+        assert!(level(&out[start - 4800..start]) > -40.0);
+        assert!(level(&out[start + BLOCK..start + 3200]) < LOUDEST + 1.0);
+    }
+
+    #[test]
     fn takes_away_an_offset_and_rumble() {
         let rumble: Vec<f32> = (0..SECOND)
             .map(|i| 0.2 + 0.1 * (i as f32 * 0.006).sin())
