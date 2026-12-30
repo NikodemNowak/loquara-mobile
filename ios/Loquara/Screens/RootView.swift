@@ -40,10 +40,10 @@ struct RootView: View {
     }
 
     #if DEBUG
-    private var state: DictationState { Demo.shared?.state ?? app.dictation.state }
-    private var levels: [Float] { Demo.shared?.levels ?? app.dictation.levels }
+        private var state: DictationState { Demo.shared?.state ?? app.dictation.state }
+        private var levels: [Float] { Demo.shared?.levels ?? app.dictation.levels }
     #else
-    private var state: DictationState { app.dictation.state }
-    private var levels: [Float] { app.dictation.levels }
+        private var state: DictationState { app.dictation.state }
+        private var levels: [Float] { app.dictation.levels }
     #endif
 }

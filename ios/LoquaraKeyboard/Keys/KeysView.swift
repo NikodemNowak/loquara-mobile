@@ -82,7 +82,7 @@ final class KeysView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         // iOS holds back touches near the edges to look for its own gestures. Keys there would feel late.
-        window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
+        for recognizer in window?.gestureRecognizers ?? [] { recognizer.delaysTouchesBegan = false }
         if window != nil { refresh() } else { release() }
     }
 
@@ -109,7 +109,7 @@ final class KeysView: UIView {
                 if cap.superview == nil { insertSubview(cap, at: 0) }
                 caps[placed.key] = cap
             }
-            unused.values.forEach { $0.removeFromSuperview() }
+            for cap in unused.values { cap.removeFromSuperview() }
             relabel()
         }
         accessibilityElements = plane.keys.compactMap { caps[$0.key] }
@@ -258,7 +258,7 @@ final class KeysView: UIView {
             UISelectionFeedbackGenerator().selectionChanged()
         case .space:
             press.cursorX = presses.first { $0.value === press }?.key.location(in: self).x
-            caps.values.forEach { $0.alpha = 0.35 }
+            for cap in caps.values { cap.alpha = 0.35 }
         default:
             break
         }
@@ -286,7 +286,9 @@ final class KeysView: UIView {
         press.balloon = nil
         caps[press.placed.key]?.isPressed = false
         caps[press.start]?.isPressed = false
-        if press.cursorX != nil { caps.values.forEach { $0.alpha = 1 } }
+        if press.cursorX != nil {
+            for cap in caps.values { cap.alpha = 1 }
+        }
     }
 
     private func finish(_ touch: UITouch) {
@@ -357,6 +359,7 @@ final class KeysView: UIView {
 }
 
 /// Keys click like the system's, if the user has that turned on.
+// swift-format-ignore: AvoidRetroactiveConformances
 extension UIInputView: @retroactive UIInputViewAudioFeedback {
     public var enableInputClicksWhenVisible: Bool { true }
 }

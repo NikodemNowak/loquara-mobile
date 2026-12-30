@@ -27,7 +27,7 @@ struct Notices: View {
 
     private var preparing: String? {
         #if DEBUG
-        if Demo.shared != nil { return nil }
+            if Demo.shared != nil { return nil }
         #endif
         return app.settings.value.languages.first { app.packs.download(of: $0) != nil }
     }
