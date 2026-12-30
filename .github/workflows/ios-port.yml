@@ -32,8 +32,10 @@ jobs:
       - name: Build
         run: |
           cd ios && xcodegen generate -s qa.yml
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and r['platform']=='iOS'][-1])")
-          UDID=$(xcrun simctl create "QA iPhone 17 Pro" "iPhone 17 Pro" $RUNTIME); echo "$RUNTIME"
+          xcrun simctl list runtimes; xcrun simctl list devicetypes | grep "iPhone 17"
+          for RUNTIME in $(xcrun simctl list runtimes -j | python3 -c "import json,sys;print(*[r['identifier'] for r in sorted(json.load(sys.stdin)['runtimes'],key=lambda r:[int(n) for n in r['version'].split('.')],reverse=True) if r['isAvailable'] and r['platform']=='iOS'])"); do
+            UDID=$(xcrun simctl create "QA iPhone 17 Pro" "iPhone 17 Pro" $RUNTIME) && echo "Testing on $RUNTIME" && break
+          done
           echo "UDID=$UDID" >> $GITHUB_ENV
           xcrun simctl list devices | grep $UDID; xcrun simctl boot $UDID
           set -o pipefail
