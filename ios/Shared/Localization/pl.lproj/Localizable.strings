@@ -27,6 +27,7 @@
 "notes_yesterday" = "Wczoraj";
 "notes_copied" = "Skopiowano";
 "notes_deleted" = "Usunięto notatkę";
+"notes_text" = "Tekst notatki";
 "record_start" = "Dyktuj";
 "record_finish" = "Gotowe";
 "record_discard" = "Odrzuć";
@@ -79,8 +80,10 @@
 "keyboard_open_app" = "Otwórz Loquara";
 "keyboard_ios_full_access" = "Aby tu dyktować, zezwól Loquara na pełny dostęp w Ustawieniach.";
 "keyboard_ios_return" = "Wróć do swojej aplikacji i mów.";
+"keyboard_ios_next" = "Następna klawiatura";
 "intent_ios_dictate" = "Dyktuj z Loquara";
 "intent_ios_dictate_body" = "Zaczyna dyktowanie albo je kończy, jeśli już mówisz.";
+"intent_ios_phrase" = "Dyktuj w %1$@";
 "ios_microphone_reason" = "Loquara zamienia Twoją mowę na tekst na tym telefonie.";
 "error_microphone_denied" = "Loquara nie ma dostępu do mikrofonu. Możesz to zmienić w ustawieniach telefonu.";
 "error_microphone_blocked" = "Telefon zablokował mikrofon w tle. Dotknij mikrofonu tutaj.";

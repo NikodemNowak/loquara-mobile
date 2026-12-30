@@ -29,6 +29,7 @@
     <string name="notes_yesterday">Wczoraj</string>
     <string name="notes_copied">Skopiowano</string>
     <string name="notes_deleted">Usunięto notatkę</string>
+    <string name="notes_text">Tekst notatki</string>
     <string name="record_start">Dyktuj</string>
     <string name="record_finish">Gotowe</string>
     <string name="record_discard">Odrzuć</string>

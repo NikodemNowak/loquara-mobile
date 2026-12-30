@@ -27,6 +27,7 @@
 "notes_yesterday" = "Yesterday";
 "notes_copied" = "Copied";
 "notes_deleted" = "Note deleted";
+"notes_text" = "Note text";
 "record_start" = "Dictate";
 "record_finish" = "Done";
 "record_discard" = "Discard";
@@ -79,8 +80,10 @@
 "keyboard_open_app" = "Open Loquara";
 "keyboard_ios_full_access" = "Allow full access for Loquara in Settings to dictate here.";
 "keyboard_ios_return" = "Go back to your app and speak.";
+"keyboard_ios_next" = "Next keyboard";
 "intent_ios_dictate" = "Dictate with Loquara";
 "intent_ios_dictate_body" = "Starts dictation, or finishes it if you are already speaking.";
+"intent_ios_phrase" = "Dictate in %1$@";
 "ios_microphone_reason" = "Loquara turns your speech into text on this phone.";
 "error_microphone_denied" = "Loquara is not allowed to use the microphone. You can change this in the phone’s settings.";
 "error_microphone_blocked" = "The phone blocked the microphone in the background. Tap the microphone here instead.";

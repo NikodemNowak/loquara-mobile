@@ -1,0 +1,132 @@
+import Observation
+import UIKit
+import os
+
+enum Screen: Hashable {
+    case note(Int64)
+    case settings, languages, addLanguage, vocabulary, anywhere
+}
+
+/// Holds what the screens and the parts working in the background share.
+@MainActor
+@Observable
+final class AppModel {
+    static let shared = AppModel()
+
+    let settings = SettingsStore()
+    let notes: NoteStore
+    let packs: LanguagePacks
+    let dictation: Dictation
+    let recording: DictationController
+
+    var path: [Screen] = []
+
+    /// Can be put back for a moment.
+    var deletedNote: Note?
+
+    private let state = SharedState.group
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let folder = URL.applicationSupportDirectory
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        notes = Self.openNotes(folder.appending(path: "notes.db"))
+        LegacyImport(container: AppGroup.container, defaults: state.defaults).run(notes: notes, settings: settings)
+
+        let core = RustSpeechCore(root: Self.packsFolder(in: folder))
+        packs = LanguagePacks(core: core, settings: settings)
+        dictation = Dictation(
+            core: core,
+            packs: packs,
+            settings: settings,
+            notes: notes,
+            shared: state,
+            copy: { UIPasteboard.general.string = $0 }
+        )
+        recording = DictationController(
+            dictation: dictation,
+            packs: packs,
+            microphone: Microphone(),
+            shared: state,
+            activity: LiveActivity()
+        )
+        informKeyboard()
+        observeSystem()
+    }
+
+    func delete(_ note: Note) {
+        notes.delete(note.id)
+        state.pending.forget(noteID: note.id)
+        deletedNote = note
+    }
+
+    func restoreDeletedNote() {
+        if let deletedNote { notes.restore(deletedNote) }
+        deletedNote = nil
+    }
+
+    func deleteAllNotes() {
+        notes.deleteAll()
+        state.pending.forget()
+        deletedNote = nil
+    }
+
+    /// Also continues downloads that were interrupted when the app was closed.
+    func downloadMissing() {
+        guard settings.value.onboarded else { return }
+        let time = BackgroundTask("download")
+        let downloads = packs.downloadMissing()
+        Task {
+            await downloads.value
+            time.end()
+        }
+    }
+
+    private func informKeyboard() {
+        notes.onChange = { [state] in state.lastNote = $0.first?.text }
+        notes.onChange(notes.notes)
+        settings.onChange = { [state, packs] in state.languages = $0.languages.compactMap(packs.catalogue.language) }
+        settings.onChange(settings.value)
+    }
+
+    private func observeSystem() {
+        for notification in [DarwinNotification.settingsChanged, .finishRequested, .discardRequested] {
+            notification.startReceiving()
+        }
+        let center = NotificationCenter.default
+        observers = [
+            center.observe(DarwinNotification.settingsChanged.name) { [weak self] _ in self?.settings.reload() },
+            center.observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in
+                self?.settings.reload()
+                self?.downloadMissing()
+            },
+            center.observe(UIApplication.didEnterBackgroundNotification) { [weak self] _ in self?.releaseModel() },
+            center.observe(UIApplication.didReceiveMemoryWarningNotification) { [weak self] _ in self?.releaseModel() }
+        ]
+    }
+
+    private func releaseModel() {
+        Task { await dictation.unloadIfIdle() }
+    }
+
+    private static func openNotes(_ file: URL) -> NoteStore {
+        do {
+            return try NoteStore(path: file.path(percentEncoded: false))
+        } catch {
+            Logger.loquara.fault("Notes could not be opened: \(String(describing: error))")
+            // Dictation keeps working, only without saving. The file stays for the next start.
+            // swift-format-ignore: NeverUseForceTry
+            return try! NoteStore(path: ":memory:")
+        }
+    }
+
+    /// The packs can be downloaded again, so they stay out of backups.
+    private static func packsFolder(in folder: URL) -> URL {
+        var packs = folder.appending(path: "packs", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: packs, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? packs.setResourceValues(values)
+        return packs
+    }
+}
