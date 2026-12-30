@@ -25,3 +25,9 @@ Offline, ultra-lightweight voice dictation powered by **Telegram TinyASR** (`pl-
 
 - **Android**: Push to GitHub → Actions → **Build Android APK** → download `Loquara-Android-APK`.
 - **iOS**: Push to GitHub → Actions → **Build iOS Unsigned IPA (Sideloadly)** → download `Loquara-unsigned.ipa` and install via **Sideloadly** (refresh weekly with free Apple ID, or add Apple Developer certs for TestFlight).
+
+## License
+
+Loquara Mobile is licensed under the [Apache License 2.0](LICENSE). The Loquara name and logo are not covered by the license.
+
+Speech recognition uses [TinyASR](https://github.com/dkaraush/tinyasr) and the [TinyASR models](https://huggingface.co/TelegramMessenger/TinyASR) (Apache-2.0). The models are downloaded at first run and are not part of this repository.

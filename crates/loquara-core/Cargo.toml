@@ -2,7 +2,7 @@
 name = "loquara-core"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "Apache-2.0"
 description = "Shared cross-platform offline speech-to-text core for Loquara Mobile (powered by Telegram TinyASR)."
 
 [lib]
