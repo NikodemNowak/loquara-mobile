@@ -74,13 +74,14 @@ final class QATests: XCTestCase {
         if need(search, "search") { search.tap(); search.typeText("two"); sleep(1); snap("25_search"); search.typeText("zzz"); sleep(1); snap("26_no_results")
             for l in ["Cancel", "Close", "close"] where app.buttons[l].exists { app.buttons[l].firstMatch.tap(); break } }
         sleep(1); tap("Settings"); sleep(1); snap("30_settings")
-        tap("Languages"); sleep(1); snap("31_languages")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Languages'")).firstMatch.tap(); sleep(1); snap("31_languages")
         if app.buttons["Add a language"].exists { tap("Add a language"); sleep(1) }; snap("32_add")
+        let vocabulary = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vocabulary'")).firstMatch
         let s2 = app.textFields.firstMatch
         if need(s2, "language search") { s2.tap(); s2.typeText("ukr"); sleep(1); snap("33_add_search")
             app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ukrainian'")).firstMatch.tap(); sleep(2); snap("34_adding"); if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap(); sleep(2) } else { print("QA: downloaded before it could be cancelled") }; snap("35_cancelled") }
-        for _ in 0..<3 where !app.buttons["Vocabulary"].exists { back(); sleep(1) }
-        tap("Vocabulary"); sleep(1); XCTAssertTrue(app.staticTexts["Łódź"].exists, "old vocabulary not imported"); snap("36_vocabulary")
+        for _ in 0..<3 where !vocabulary.exists { back(); sleep(1) }
+        vocabulary.tap(); sleep(1); XCTAssertTrue(app.staticTexts["Łódź"].exists, "old vocabulary not imported"); snap("36_vocabulary")
         back(); sleep(1); tap("Dictate in any app"); sleep(1); snap("37_anywhere")
         back(); sleep(1); app.swipeUp(); sleep(1); snap("38_settings_bottom")
     }
@@ -161,9 +162,13 @@ final class QATests: XCTestCase {
     func value() -> String { contacts.textFields.firstMatch.value as? String ?? "" }
 
     /// The keyboard's button and not one of Contacts with the same name.
-    func own(_ l: String) -> XCUIElement? {
+    func own(_ l: String) -> CGRect? {
+        func find(_ e: XCUIElementSnapshot) -> CGRect? {
+            if e.elementType == .button, e.label == l, (350..<700).contains(e.frame.minY) { return e.frame }
+            return e.children.lazy.compactMap(find).first
+        }
         for _ in 0..<4 {
-            if let e = contacts.buttons.matching(identifier: l).allElementsBoundByIndex.first(where: { (350..<700).contains($0.frame.minY) }) { place = e.frame; return e }
+            if let screen = try? contacts.snapshot(), let frame = find(screen) { place = frame; return frame }
             sleep(1)
         }
         return nil
@@ -173,8 +178,7 @@ final class QATests: XCTestCase {
 
     /// After a change of apps the test sometimes does not see the keyboard's elements, though they are on the screen.
     func press(_ l: String) {
-        if let e = own(l) { return e.tap() }
-        print("QA: \(l) is not in the tree, tapping its place"); XCTAssertNotEqual(place, .zero)
+        if own(l) == nil { print("QA: \(l) is not in the tree, tapping its place"); XCTAssertNotEqual(place, .zero) }
         contacts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
     }
 
@@ -235,7 +239,7 @@ final class QATests: XCTestCase {
         press("Done")
         inserted(since: before, "standby"); snap("66_second_result")
         press("Dictate"); sleep(3)
-        contacts.buttons["Discard"].firstMatch.tap(); sleep(2); snap("67_discarded")
+        press("Discard"); sleep(2); snap("67_discarded")
         XCTAssertNotNil(own("Dictate"))
     }
 

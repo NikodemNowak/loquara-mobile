@@ -230,7 +230,7 @@ final class Microphone: AudioCapture {
                 guard !Task.isCancelled, use != .off else { return }
                 defer { arrivals = outlet.arrivals }
                 guard !isPaused, outlet.arrivals == arrivals || outlet.isSilent else {
-                    if !isPaused { repairs = 0 }
+                    if !isPaused, outlet.hasHeardSound { repairs = 0 }
                     continue
                 }
                 let delay = Self.repairDelays[min(repairs, Self.repairDelays.count - 1)]
@@ -367,6 +367,9 @@ private final class Outlet: @unchecked Sendable {
 
     /// How many pieces of sound came so far, heard by somebody or not.
     var arrivals: Int { lock.withLock { count } }
+
+    /// Since the microphone was opened.
+    var hasHeardSound: Bool { lock.withLock { hasHeard } }
 
     /// Only zeros for a while, though a microphone always hears some noise. One that worked gets more time:
     /// headsets may be silent between words, and opening it again would cost the next ones.
