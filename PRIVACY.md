@@ -10,7 +10,8 @@ of its own.
 - **Notes, vocabulary and settings.** Stored only in the app on your phone. They leave it when you
   copy, share or export them yourself. Deleting the app deletes them.
 - **Clipboard.** New text is copied so that you can paste it. You can turn this off in Settings.
-- **Keyboard.** The Loquara keyboard inserts the text you dictate. It does not record what you type
+- **Keyboard.** The Loquara keyboard inserts the text you dictate. On an iPhone it can
+  listen itself, under the same rules, once you allow it full access. It does not record what you type
   or read what is on the screen.
 - **Internet.** Used only to download language packs from
   [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR). As with any download, the server

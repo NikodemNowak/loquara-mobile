@@ -1,33 +1,68 @@
-//! Loads models into file-backed memory.
+//! Keeps big blocks of memory in temporary files.
 //!
 //! iOS ends a keyboard that uses more than some tens of megabytes, but counts only memory it could
-//! not write back to a file. TinyASR repacks every weight while loading, so mapping the model file
-//! itself would not help. Instead, big blocks allocated within [`load`] live in unlinked temporary
-//! files.
+//! not write back to a file. Recognition needs several times that: TinyASR repacks every weight while
+//! loading, so mapping the model file itself would not help, and works with big buffers. After
+//! [`enable`] all of that lives in unlinked files instead.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ptr;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// Smaller blocks are not worth a file of their own.
-const MIN_SIZE: usize = 64 * 1024;
+/// The memory page of Apple's phones. Smaller blocks stay in ordinary memory.
+const PAGE: usize = 16 * 1024;
 
-thread_local! {
-    static LOADING: Cell<bool> = const { Cell::new(false) };
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+static BLOCKS: Mutex<Blocks> = Mutex::new(Blocks {
+    used: BTreeMap::new(),
+    free: BTreeMap::new(),
+});
+
+/// Applies to the whole process, for as long as it runs.
+pub fn enable() {
+    ENABLED.store(true, Ordering::Release);
 }
 
-/// Runs `body`; the big blocks it allocates on this thread are file-backed for as long as they live.
-pub fn load<T>(body: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            LOADING.set(self.0);
-        }
+/// Gives back the blocks that are kept for reuse.
+pub fn trim() {
+    let free = std::mem::take(&mut blocks().free);
+    for ((size, address), ()) in free {
+        unsafe { libc::munmap(ptr::with_exposed_provenance_mut(address), size) };
     }
-    let _restore = Restore(LOADING.replace(true));
-    body()
+}
+
+/// Sizes and addresses of the file-backed blocks. The maps themselves need only small pieces of
+/// memory, so changing them never comes back here.
+struct Blocks {
+    /// Address to size.
+    used: BTreeMap<usize, usize>,
+    /// Making a file for every buffer would take longer than the recognition.
+    free: BTreeMap<(usize, usize), ()>,
+}
+
+impl Blocks {
+    fn take_free(&mut self, size: usize) -> Option<*mut u8> {
+        let (&(found, address), ()) = self.free.range((size, 0)..(2 * size, 0)).next()?;
+        self.free.remove(&(found, address));
+        self.used.insert(address, found);
+        Some(ptr::with_exposed_provenance_mut(address))
+    }
+
+    fn is_used(&self, block: *mut u8) -> bool {
+        self.used.contains_key(&block.addr())
+    }
+}
+
+fn blocks() -> MutexGuard<'static, Blocks> {
+    BLOCKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether blocks of this size may be file-backed.
+fn is_big(size: usize) -> bool {
+    size >= PAGE && ENABLED.load(Ordering::Acquire)
 }
 
 struct Allocator;
@@ -35,68 +70,57 @@ struct Allocator;
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
 
-/// Addresses of the file-backed blocks. Its own memory is far below [`MIN_SIZE`], so changing it
-/// never comes back here.
-static BLOCKS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-static BLOCK_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-fn remember(block: *mut u8) {
-    let mut blocks = BLOCKS.lock().unwrap_or_else(PoisonError::into_inner);
-    blocks.push(block.addr());
-    BLOCK_COUNT.store(blocks.len(), Ordering::Release);
+impl Allocator {
+    /// The flag tells whether the block is new, and so zeroed.
+    fn take(&self, size: usize) -> Option<(*mut u8, bool)> {
+        let size = size.checked_next_multiple_of(PAGE)?;
+        if let Some(block) = blocks().take_free(size) {
+            return Some((block, false));
+        }
+        let block = map(size)?;
+        blocks().used.insert(block.expose_provenance(), size);
+        Some((block, true))
+    }
 }
 
-fn is_mapped(block: *mut u8, size: usize) -> bool {
-    size >= MIN_SIZE
-        && BLOCK_COUNT.load(Ordering::Acquire) > 0
-        && BLOCKS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&block.addr())
-}
-
-fn forget(block: *mut u8) {
-    let mut blocks = BLOCKS.lock().unwrap_or_else(PoisonError::into_inner);
-    blocks.retain(|&b| b != block.addr());
-    BLOCK_COUNT.store(blocks.len(), Ordering::Release);
-}
-
-fn wants_file(size: usize) -> bool {
-    size >= MIN_SIZE && LOADING.try_with(Cell::get).unwrap_or(false)
-}
-
-// SAFETY: every block comes from `System` or from `map`, and goes back to where it came from. Mapped
-// blocks are zeroed and aligned to a page, which is more than any `Layout` here asks for.
+// SAFETY: every block comes from `System` or from `map` and goes back to where it came from. Mapped
+// blocks start at a page, which is more than any alignment asked for here.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if wants_file(layout.size())
-            && let Some(block) = map(layout.size())
+        if is_big(layout.size())
+            && let Some((block, _)) = self.take(layout.size())
         {
-            remember(block);
             return block;
         }
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if wants_file(layout.size()) {
-            return unsafe { self.alloc(layout) };
+        if is_big(layout.size())
+            && let Some((block, is_new)) = self.take(layout.size())
+        {
+            if !is_new {
+                unsafe { ptr::write_bytes(block, 0, layout.size()) };
+            }
+            return block;
         }
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        if is_mapped(block, layout.size()) {
-            // First, as another thread may get the same address right after.
-            forget(block);
-            unsafe { libc::munmap(block.cast(), layout.size()) };
-        } else {
-            unsafe { System.dealloc(block, layout) }
+        if is_big(layout.size()) {
+            let mut blocks = blocks();
+            if let Some(size) = blocks.used.remove(&block.addr()) {
+                blocks.free.insert((size, block.addr()), ());
+                return;
+            }
         }
+        unsafe { System.dealloc(block, layout) }
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if !wants_file(new_size) && !is_mapped(block, layout.size()) {
+        let is_mapped = is_big(layout.size()) && blocks().is_used(block);
+        if !is_mapped && !is_big(new_size) {
             return unsafe { System.realloc(block, layout, new_size) };
         }
         unsafe {
@@ -121,7 +145,7 @@ fn map(size: usize) -> Option<*mut u8> {
             return None;
         }
         libc::unlink(path.as_ptr().cast());
-        // A write to a mapping cannot fail politely, so the space is taken in advance.
+        // Running out of space later, while writing to memory, would crash.
         let mut space = libc::fstore_t {
             fst_flags: libc::F_ALLOCATEALL,
             fst_posmode: libc::F_PEOFPOSMODE,
@@ -147,33 +171,41 @@ mod tests {
     use super::*;
 
     fn is_file_backed(v: &[u8]) -> bool {
-        is_mapped(v.as_ptr().cast_mut(), v.len())
+        blocks().is_used(v.as_ptr().cast_mut())
     }
 
     #[test]
-    fn only_big_blocks_allocated_while_loading_are_file_backed() {
-        let (big, small) = load(|| (vec![7_u8; MIN_SIZE], vec![7_u8; 100]));
+    fn only_big_blocks_are_file_backed() {
+        let before = vec![1_u8; PAGE];
+        enable();
+        let big = vec![7_u8; PAGE];
         assert!(is_file_backed(&big));
-        assert!(!is_file_backed(&small));
-        assert!(!is_file_backed(&vec![7_u8; MIN_SIZE]));
+        assert!(!is_file_backed(&vec![7_u8; PAGE - 1]));
         assert!(big.iter().all(|&b| b == 7));
+        drop(before);
     }
 
     #[test]
     fn blocks_keep_their_content_when_they_move() {
-        let mut data = load(|| vec![1_u8; MIN_SIZE]);
-        data.resize(3 * MIN_SIZE, 2);
+        let mut data = vec![1_u8; 100];
+        enable();
+        data.resize(3 * PAGE, 2);
+        assert!(is_file_backed(&data));
+        data.truncate(200);
+        data.shrink_to_fit();
         assert!(!is_file_backed(&data));
-        load(|| data.resize(4 * MIN_SIZE, 3));
-        let sums: Vec<_> = data
-            .chunks(MIN_SIZE)
-            .map(|c| (c[0], c[MIN_SIZE - 1]))
-            .collect();
-        assert_eq!(sums, [(1, 1), (2, 2), (2, 2), (3, 3)]);
+        assert_eq!((data[99], data[100], data[199]), (1, 2, 2));
     }
 
     #[test]
-    fn zeroed_blocks_are_zeroed() {
-        assert!(load(|| vec![0_u8; MIN_SIZE]).iter().all(|&b| b == 0));
+    fn reused_blocks_are_zeroed_when_asked() {
+        enable();
+        for _ in 0..3 {
+            let mut data = vec![0_u8; 5 * PAGE];
+            assert!(data.iter().all(|&b| b == 0));
+            data.fill(9);
+        }
+        trim();
+        assert!(vec![0_u8; 5 * PAGE].iter().all(|&b| b == 0));
     }
 }

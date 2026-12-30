@@ -10,9 +10,11 @@ final class RustSpeechCore: SpeechCore, @unchecked Sendable {
     /// Never closed: it lives as long as the process and holds no model until one is needed.
     private let recognizer: OpaquePointer?
 
-    init(root: URL) {
+    /// `savesMemory` keeps models out of the memory iOS counts, for extensions.
+    init(root: URL, savesMemory: Bool = false) {
         self.root = root.path(percentEncoded: false)
         recognizer = loquara_open(self.root, 0)
+        if savesMemory { loquara_save_memory(recognizer) }
         do {
             catalogue = try Catalogue(json: Self.take(loquara_catalogue_json()) ?? "")
         } catch {

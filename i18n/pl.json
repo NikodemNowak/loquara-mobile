@@ -79,7 +79,7 @@
   "anywhere_android_tile": "Kafelek szybkich ustawień",
   "anywhere_android_tile_body": "Przesuń palcem od góry ekranu i dotknij, aby dyktować. Tekst trafi do schowka.",
   "anywhere_android_tile_add": "Dodaj kafelek",
-  "anywhere_ios_keyboard_body": "W Ustawieniach otwórz Klawiatury, włącz Loquara i zezwól na pełny dostęp. Bez niego Loquara nie przekaże Ci podyktowanego tekstu.",
+  "anywhere_ios_keyboard_body": "W Ustawieniach otwórz Klawiatury, włącz Loquara i zezwól na pełny dostęp. Bez niego Loquara nie użyje tam mikrofonu ani nie wstawi tekstu.",
   "anywhere_ios_action_button": "Przycisk czynności",
   "anywhere_ios_action_button_body": "W Ustawieniach otwórz Przycisk czynności, wybierz Skrót, a potem Dyktuj z Loquara.",
   "anywhere_ios_control": "Centrum sterowania",

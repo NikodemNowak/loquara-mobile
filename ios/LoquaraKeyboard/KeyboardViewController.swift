@@ -1,8 +1,9 @@
+import AVFAudio
 import SwiftUI
 import UIKit
 
-/// iOS forbids the microphone in keyboards, so dictation runs in the app: the keyboard opens it, the
-/// user comes back and speaks, and finishing takes only a Darwin notification. The app announces the
+/// Dictates within the keyboard where it can. Otherwise dictation runs in the app: the keyboard opens it,
+/// the user comes back and speaks, and finishing takes only a Darwin notification. The app announces the
 /// text the same way, and the keyboard inserts it.
 final class KeyboardViewController: UIInputViewController {
     private static let height: CGFloat = 216
@@ -12,8 +13,9 @@ final class KeyboardViewController: UIInputViewController {
 
     private static let receiveOnce: Void = DarwinNotification.stateChanged.startReceiving()
 
-    private let model = KeyboardModel(shared: .group)
     private let shared = SharedState.group
+    private let microphone = WebMicrophone()
+    private lazy var model = makeModel()
     private var observer: NSObjectProtocol?
 
     override func viewDidLoad() {
@@ -37,6 +39,9 @@ final class KeyboardViewController: UIInputViewController {
             height,
         ])
 
+        // Behind the keys, as it can record only while it is part of the screen.
+        view.insertSubview(microphone.view, at: 0)
+
         _ = Self.receiveOnce
         observer = NotificationCenter.default.observe(DarwinNotification.stateChanged.name) { [weak self] _ in
             self?.onStateChanged()
@@ -51,21 +56,32 @@ final class KeyboardViewController: UIInputViewController {
         insertPendingText()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        let time = ExtraTime("transcribe")
+        Task {
+            await model.dictation.dismiss()
+            time.end()
+        }
+    }
+
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
     func toggleDictation() {
-        guard shared.status.phase == .recording else {
-            shared.keyboardRequest.leave()
-            open(AppURL.toggle)
-            return
+        if model.dictation.status.phase == .recording {
+            model.dictation.finish()
+        } else if shared.status.phase == .recording {
+            DarwinNotification.finishRequested.post()
+            ifStillRecording { $0.open(AppURL.finish) }
+        } else if !(canRecord && model.dictation.start()) {
+            recordInApp()
         }
-        DarwinNotification.finishRequested.post()
-        ifStillRecording { $0.open(AppURL.finish) }
     }
 
     func discard() {
+        if model.dictation.status.phase == .recording { return model.dictation.discard() }
         DarwinNotification.discardRequested.post()
         ifStillRecording { $0.shared.status = DictationStatus() }
     }
@@ -82,6 +98,35 @@ final class KeyboardViewController: UIInputViewController {
 
     func deleteBackward() {
         textDocumentProxy.deleteBackward()
+    }
+
+    private func makeModel() -> KeyboardModel {
+        let settings = SettingsStore()
+        let dictation = KeyboardDictation(
+            core: RustSpeechCore(root: AppGroup.packs, savesMemory: true),
+            microphone: microphone,
+            settings: settings,
+            shared: shared,
+            inbox: .group,
+            recognition: RecognitionGuard(defaults: shared.defaults),
+            copy: { UIPasteboard.general.string = $0 }
+        )
+        dictation.onText = { [weak self] in
+            self?.insertWithSpace($0)
+            self?.model.refresh()
+        }
+        dictation.onUnavailable = { [weak self] in self?.recordInApp() }
+        return KeyboardModel(settings: settings, dictation: dictation, shared: shared)
+    }
+
+    /// The app asks for the microphone, and iOS gives it to a keyboard only with full access.
+    private var canRecord: Bool {
+        hasFullAccess && AppGroup.isAvailable && AVAudioApplication.shared.recordPermission == .granted
+    }
+
+    private func recordInApp() {
+        shared.keyboardRequest.leave()
+        open(AppURL.toggle)
     }
 
     private func onStateChanged() {

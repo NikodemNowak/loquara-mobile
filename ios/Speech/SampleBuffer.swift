@@ -2,31 +2,34 @@ import Foundation
 
 /// Collects samples from the audio thread, up to a length limit.
 final class SampleBuffer: @unchecked Sendable {
-    static let maxSamples = Dictation.sampleRate * 60 * 10
+    static let sampleRate = 16_000
+    static let maxSamples = sampleRate * 60 * 10
 
     struct Outcome {
-        /// Set once enough new samples have come, at most about 16 times a second.
+        /// Set once enough new samples have come.
         var level: Float?
         var isFull = false
     }
 
-    private static let samplesPerLevel = 1024
-
     private let limit: Int
+    private let samplesPerLevel: Int
     private let lock = NSLock()
     private var samples: [Float] = []
     private var measured = 0
 
-    init(limit: Int = SampleBuffer.maxSamples) {
+    init(limit: Int = SampleBuffer.maxSamples, levelsPerSecond: Int = 16) {
         self.limit = limit
+        samplesPerLevel = Self.sampleRate / levelsPerSecond
     }
 
     func append(_ new: UnsafeBufferPointer<Float>) -> Outcome {
         lock.lock()
         defer { lock.unlock() }
+        // Growing step by step would need twice the memory for a moment.
+        if samples.isEmpty { samples.reserveCapacity(limit) }
         samples.append(contentsOf: new.prefix(limit - samples.count))
         var outcome = Outcome(isFull: samples.count >= limit)
-        if samples.count - measured >= Self.samplesPerLevel {
+        if samples.count - measured >= samplesPerLevel {
             outcome.level = Self.loudness(samples[measured...])
             measured = samples.count
         }

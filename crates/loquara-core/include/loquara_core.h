@@ -71,7 +71,8 @@ void loquara_close(loquara_recognizer *recognizer);
 
 /**
  * For processes with little memory, such as an iOS keyboard: keeps one model at a time and, on
- * Apple systems, in temporary files instead of memory. Call it before anything is loaded.
+ * Apple systems, all big data in temporary files, which do not count against the memory limit.
+ * Call it before anything is loaded; it applies to the whole process.
  */
 void loquara_save_memory(const loquara_recognizer *recognizer);
 

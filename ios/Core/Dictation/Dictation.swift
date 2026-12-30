@@ -16,8 +16,6 @@ struct DictationState: Equatable {
 @MainActor
 @Observable
 final class Dictation {
-    nonisolated static let sampleRate = 16_000
-
     private(set) var state = DictationState() {
         didSet { shared.status = DictationStatus(phase: state.phase, error: state.error) }
     }
@@ -109,7 +107,7 @@ final class Dictation {
             Note(
                 text: text,
                 createdAt: clock(),
-                duration: Double(samples.count) / Double(Self.sampleRate),
+                duration: Double(samples.count) / Double(SampleBuffer.sampleRate),
                 language: transcript.language,
                 trace: VoiceTrace(levels: levels)
             )

@@ -8,7 +8,7 @@ final class DictationTests: XCTestCase {
     private let core = FakeSpeechCore()
     private var copied: [String] = []
     private let now = Date(timeIntervalSince1970: 5)
-    private let twoSeconds = [Float](repeating: 0, count: 2 * Dictation.sampleRate)
+    private let twoSeconds = [Float](repeating: 0, count: 2 * SampleBuffer.sampleRate)
     private lazy var shared = SharedState(defaults: sandbox.defaults)
     private lazy var settings = SettingsStore(file: sandbox.settingsFile)
     private lazy var notes = try! NoteStore(path: ":memory:")
@@ -109,9 +109,9 @@ final class SampleBufferTests: XCTestCase {
 
     func testMeasuresLoudnessOnceEnoughCame() {
         let buffer = SampleBuffer()
-        XCTAssertNil(append(1000, to: buffer).level)
-        XCTAssertEqual(append(24, to: buffer).level, 1)
-        XCTAssertNil(append(1000, to: buffer).level)
+        XCTAssertNil(append(900, to: buffer).level)
+        XCTAssertEqual(append(100, to: buffer).level, 1)
+        XCTAssertNil(append(900, to: buffer).level)
     }
 
     func testLoudnessGoesFromSilenceToFullScale() {

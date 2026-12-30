@@ -12,11 +12,13 @@ P="$G/Library/Preferences/group.io.loquara.mobile"
 $S spawn $UDID defaults write "$P" vocabulary -array "Łódź" "TinyASR"; $S spawn $UDID defaults write "$P" language pl
 ( while true; do afplay crates/loquara-core/tests/audio/pl.wav; sleep 1; done ) & L=$!
 set +e
-xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r.xcresult 2>&1 | tee $O/xcodebuild.txt | grep -E "Test Case|error:|QA:|Executed|\*\* "
+xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -destination "id=$UDID" -derivedDataPath ios/build -skip-testing:QATests/QATests/test8KeyboardUsesTheApp -resultBundlePath $O/r.xcresult 2>&1 | tee $O/xcodebuild.txt | grep -E "Test Case|error:|QA:|Executed|\*\* "
+$S spawn $UDID defaults write "$P" keyboardRecognitionInBuild 3
+xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -destination "id=$UDID" -derivedDataPath ios/build -only-testing:QATests/QATests/test8KeyboardUsesTheApp -resultBundlePath $O/r8.xcresult 2>&1 | tee -a $O/xcodebuild.txt | grep -E "Test Case|error:|QA:|Executed|\*\* "
 kill $L
-xcrun xcresulttool export attachments --path $O/r.xcresult --output-path $O/shots; rm -rf $O/r.xcresult
+xcrun xcresulttool export attachments --path $O/r.xcresult --output-path $O/shots; xcrun xcresulttool export attachments --path $O/r8.xcresult --output-path $O/shots8; rm -rf $O/r.xcresult $O/r8.xcresult; ls -la "$G/inbox"
 ls -laR "$G" | grep -v Library | head -40; cat "$G/settings.json"; echo
-D=$($S get_app_container $UDID $A data)/Library/Application\ Support; ls -la "$D" "$D/packs"
+D=$($S get_app_container $UDID $A data)/Library/Application\ Support; ls -la "$D" "$G/packs"
 sqlite3 "$D/notes.db" "select id,text,created_at,duration_ms,language,length(trace) from notes"
 shot() { $S terminate $UDID $A; $S launch $UDID $A "${@:2}"; sleep 4; $S io $UDID screenshot $O/$1.png; }
 $S ui $UDID appearance dark; shot 70_dark
@@ -28,10 +30,10 @@ $S spawn $UDID log show --last 15m --predicate '(process CONTAINS[c] "shortcuts"
 cp ~/Library/Logs/DiagnosticReports/Loquara* $O/ 2>/dev/null
 python3 - <<'P'
 import json,shutil,os
-m=json.load(open('qa-out/shots/manifest.json'))
-for t in m:
+for d in ['qa-out/shots','qa-out/shots8']:
+  for t in json.load(open(d+'/manifest.json')):
     for a in t['attachments']:
         n=a.get('suggestedHumanReadableName','x')
-        shutil.move('qa-out/shots/'+a['exportedFileName'],'qa-out/'+n.split('_0_')[0]+'.png' if n.endswith('.png') else 'qa-out/'+a['exportedFileName'])
+        shutil.move(d+'/'+a['exportedFileName'],'qa-out/'+n.split('_0_')[0]+'.png' if n.endswith('.png') else 'qa-out/'+a['exportedFileName'])
 P
 ! grep -qE "Test Case.*failed" $O/xcodebuild.txt

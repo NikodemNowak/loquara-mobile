@@ -17,7 +17,7 @@ settings:
     GENERATE_INFOPLIST_FILE: NO
 
 targetTemplates:
-  # Shared: everywhere. Activity: the app and the widget. Core: only the app, as it needs the Rust core.
+  # Shared: everywhere. Speech: the app and the keyboard. Activity: the app and the widget. Core: the app.
   Bundle:
     platform: iOS
     sources:
@@ -35,7 +35,7 @@ targets:
   Loquara:
     templates: [Bundle]
     type: application
-    sources: [Activity, Core]
+    sources: [Activity, Core, Speech]
     dependencies:
       - framework: Frameworks/LoquaraCore.xcframework
         embed: false
@@ -50,6 +50,10 @@ targets:
   LoquaraKeyboard:
     templates: [Bundle]
     type: app-extension
+    sources: [Speech]
+    dependencies:
+      - framework: Frameworks/LoquaraCore.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.keyboard
@@ -81,11 +85,37 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.tests
         GENERATE_INFOPLIST_FILE: YES
 
+  # Contains the keyboard's code, as tests cannot run inside an extension.
+  LoquaraKeyboardTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LoquaraKeyboardTests
+      - path: LoquaraKeyboard
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+          - Localization
+      - path: Shared
+      - path: Speech
+      - path: ../crates/loquara-core/tests/audio
+        buildPhase: resources
+        includes: ["*.wav"]
+    dependencies:
+      - target: Loquara
+      - framework: Frameworks/LoquaraCore.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.keyboard.tests
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   Loquara:
     build:
       targets:
         Loquara: all
         LoquaraTests: [test]
+        LoquaraKeyboardTests: [test]
     test:
-      targets: [LoquaraTests]
+      targets: [LoquaraTests, LoquaraKeyboardTests]

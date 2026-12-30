@@ -1,27 +1,31 @@
 import Foundation
 import Observation
 
-/// What the keyboard shows. The app writes most of it; `refresh` reads it again.
+/// What the keyboard shows. The app writes some of it; `refresh` reads it again.
 @MainActor
 @Observable
 final class KeyboardModel {
-    private(set) var status = DictationStatus()
+    /// The keyboard's own dictation, or the one that runs in the app.
+    var status: DictationStatus { dictation.status == DictationStatus() ? appStatus : dictation.status }
+    private var appStatus = DictationStatus()
     private(set) var hasNote = false
     private(set) var languages: [Language] = []
     var hasFullAccess = false
     var needsGlobe = true
 
     let settings: SettingsStore
+    let dictation: KeyboardDictation
     private let shared: SharedState
 
-    init(shared: SharedState) {
-        settings = SettingsStore()
+    init(settings: SettingsStore, dictation: KeyboardDictation, shared: SharedState) {
+        self.settings = settings
+        self.dictation = dictation
         self.shared = shared
         refresh()
     }
 
     func refresh() {
-        status = shared.status
+        appStatus = shared.status
         hasNote = shared.lastNote != nil
         languages = shared.languages
         settings.reload()

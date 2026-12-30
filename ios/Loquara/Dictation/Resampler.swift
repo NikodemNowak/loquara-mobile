@@ -5,7 +5,7 @@ import AVFoundation
 final class Resampler {
     private static let target = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
-        sampleRate: Double(Dictation.sampleRate),
+        sampleRate: Double(SampleBuffer.sampleRate),
         channels: 1,
         interleaved: false
     )!

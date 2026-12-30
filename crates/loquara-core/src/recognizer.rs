@@ -8,7 +8,7 @@ use tinyasr::{DEFAULT_BEAM, DEFAULT_CONTEXT_SCORE, Models, Transcription, Word, 
 use crate::audio;
 use crate::catalogue::{ModelPack, packs_for};
 #[cfg(target_vendor = "apple")]
-use crate::mapped::load as load_file_backed;
+use crate::mapped;
 use crate::store;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -48,9 +48,12 @@ impl Recognizer {
         }
     }
 
-    /// For processes with little memory: keeps one model at a time, outside the memory iOS counts.
+    /// For processes with little memory: keeps one model at a time and, on Apple systems, whatever is
+    /// big in files.
     pub fn save_memory(&mut self) {
         self.saves_memory = true;
+        #[cfg(target_vendor = "apple")]
+        mapped::enable();
     }
 
     /// Loads what the first recognition in `languages` will need, so it starts without a delay.
@@ -109,14 +112,8 @@ impl Recognizer {
     pub fn unload(&mut self) {
         self.engine = None;
         self.language_id = None;
-    }
-
-    fn load<T>(&self, body: impl FnOnce() -> T) -> T {
-        if self.saves_memory {
-            load_file_backed(body)
-        } else {
-            body()
-        }
+        #[cfg(target_vendor = "apple")]
+        mapped::trim();
     }
 
     fn engine_for(&mut self, language: &str) -> Result<&Engine, String> {
@@ -133,11 +130,8 @@ impl Recognizer {
             // Two packs at once would double the memory use.
             self.engine = None;
             let files = store::pack_files(&self.root, pack);
-            let mut models = self.load(|| {
-                let mut models = Models::load_file(&files.model, &files.vad)?;
-                models.set_para_file(Some(&files.paragraphs))?;
-                Ok::<_, String>(models)
-            })?;
+            let mut models = Models::load_file(&files.model, &files.vad)?;
+            models.set_para_file(Some(&files.paragraphs))?;
             models.set_threads(self.threads);
             self.engine = Some(Engine { pack, models });
         }
@@ -149,12 +143,9 @@ impl Recognizer {
     fn language_id(&mut self) -> Result<&lid::Model, String> {
         if self.language_id.is_none() {
             let shared = self.root.join("shared");
+            let mut model = lid::Model::from_file(shared.join("tinylid.bin"))?;
             let vad = std::fs::read(shared.join("silero_vad.onnx")).map_err(|e| e.to_string())?;
-            let mut model = self.load(|| {
-                let mut model = lid::Model::from_file(shared.join("tinylid.bin"))?;
-                model.set_vad(&vad)?;
-                Ok::<_, String>(model)
-            })?;
+            model.set_vad(&vad)?;
             model.set_threads(self.threads);
             self.language_id = Some(model);
         }
@@ -162,11 +153,6 @@ impl Recognizer {
             .as_ref()
             .ok_or_else(|| "language detection is not available".to_owned())
     }
-}
-
-#[cfg(not(target_vendor = "apple"))]
-fn load_file_backed<T>(body: impl FnOnce() -> T) -> T {
-    body()
 }
 
 fn default_threads() -> usize {

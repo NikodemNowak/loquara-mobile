@@ -1,0 +1,41 @@
+import Foundation
+import os
+
+/// Notes dictated in the keyboard, waiting for the app to take them. The app's database is private, so
+/// each one waits as a file in the App Group.
+struct NoteInbox {
+    struct Entry: Codable, Equatable {
+        let text: String
+        let createdAt: Date
+        let duration: TimeInterval
+        let language: String
+        let trace: [UInt8]
+    }
+
+    let folder: URL
+
+    static let group = NoteInbox(folder: AppGroup.container.appending(path: "inbox"))
+
+    func put(_ entry: Entry) {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: "\(UUID().uuidString).json")
+            try JSONEncoder().encode(entry).write(to: file, options: .atomic)
+        } catch {
+            Logger.loquara.error("A note could not be left for the app: \(error)")
+        }
+    }
+
+    /// Deletes the waiting notes once `save` has kept them.
+    func empty(into save: ([Entry]) throws -> Void) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let entries = files.compactMap { try? JSONDecoder().decode(Entry.self, from: Data(contentsOf: $0)) }
+        guard !entries.isEmpty else { return }
+        do {
+            try save(entries)
+            for file in files { try? FileManager.default.removeItem(at: file) }
+        } catch {
+            Logger.loquara.error("Notes from the keyboard could not be saved: \(String(describing: error))")
+        }
+    }
+}

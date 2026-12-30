@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 struct KeyboardView: View {
+    private static let barCount = 60
+
     let model: KeyboardModel
     weak var controller: KeyboardViewController?
 
@@ -14,27 +16,33 @@ struct KeyboardView: View {
                         .accessibilityLabel(localized("languages_dictate_in"))
                         .accessibilityValue(model.languageDescription)
                 }
-                Text(model.message)
-                    .font(Theme.captionFont)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
+                key("doc.on.clipboard", "keyboard_paste_last") { controller?.pasteLastNote() }
+                    .disabled(!model.hasNote)
+                Spacer()
                 if model.status.phase == .recording {
                     key("xmark", "record_discard") { controller?.discard() }
                 }
+                RecordControl(phase: model.status.phase) { controller?.toggleDictation() }
+                    .disabled(model.dictation.isStarting)
             }
             .frame(minHeight: Theme.minimumTarget)
 
-            RecordControl(phase: model.status.phase) { controller?.toggleDictation() }
-                .frame(maxHeight: .infinity)
+            Group {
+                if model.dictation.status.phase == .recording {
+                    VoiceBars(levels: Array(model.dictation.levels.suffix(Self.barCount)), color: Theme.recording)
+                } else {
+                    Text(model.message)
+                        .font(Theme.captionFont)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack(spacing: 6) {
                 if model.needsGlobe {
                     GlobeKey(controller: controller)
                         .frame(width: Theme.minimumTarget, height: Theme.minimumTarget)
                 }
-                key("doc.on.clipboard", "keyboard_paste_last") { controller?.pasteLastNote() }
-                    .disabled(!model.hasNote)
                 Button(localized("keyboard_space")) { controller?.insert(" ") }
                     .buttonStyle(KeyStyle(minWidth: .infinity))
                 key("delete.left", "keyboard_backspace") { controller?.deleteBackward() }

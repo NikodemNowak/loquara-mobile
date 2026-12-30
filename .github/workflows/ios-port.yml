@@ -25,8 +25,8 @@ jobs:
       - name: Format
         run: |
           mkdir -p qa-out
-          xcrun swift-format lint --recursive ios/Activity ios/Core ios/Loquara ios/LoquaraKeyboard ios/LoquaraTests ios/LoquaraWidget ios/Shared 2>&1 | tee qa-out/lint.txt || true
-          xcrun swift-format format --in-place --recursive ios/Activity ios/Core ios/Loquara ios/LoquaraKeyboard ios/LoquaraTests ios/LoquaraWidget ios/Shared
+          xcrun swift-format lint --recursive ios/Activity ios/Core ios/Loquara ios/LoquaraKeyboard ios/LoquaraTests ios/LoquaraWidget ios/Shared ios/Speech ios/LoquaraKeyboardTests 2>&1 | tee qa-out/lint.txt || true
+          xcrun swift-format format --in-place --recursive ios/Activity ios/Core ios/Loquara ios/LoquaraKeyboard ios/LoquaraTests ios/LoquaraWidget ios/Shared ios/Speech ios/LoquaraKeyboardTests
           git diff > qa-out/format.patch; git checkout -- ios
       - name: Build
         run: |
@@ -44,7 +44,7 @@ jobs:
         run: |
           set -o pipefail
           export TEST_RUNNER_LOQUARA_MODELS=$RUNNER_TEMP/models
-          xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build 2>&1 | tee qa-out/unit.txt | grep -E "Test Case.*(passed|failed)|error:|Recognized|Executed|\*\* "
+          xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build 2>&1 | tee qa-out/unit.txt | grep -E "Test Case.*(passed|failed)|error:|Recognized|Memory for|Executed|\*\* "
       - name: Audio loopback
         if: ${{ !cancelled() && env.BUILT != '' }}
         continue-on-error: true

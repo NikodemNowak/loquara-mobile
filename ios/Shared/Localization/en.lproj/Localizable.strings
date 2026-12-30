@@ -66,7 +66,7 @@
 "anywhere_keyboard" = "Loquara keyboard";
 "anywhere_on" = "On";
 "anywhere_off" = "Off";
-"anywhere_ios_keyboard_body" = "In Settings, open Keyboards, turn on Loquara and allow full access. Loquara needs it to pass you the dictated text.";
+"anywhere_ios_keyboard_body" = "In Settings, open Keyboards, turn on Loquara and allow full access. Loquara needs it to use the microphone and insert the text.";
 "anywhere_ios_action_button" = "Action Button";
 "anywhere_ios_action_button_body" = "In Settings, open Action Button, choose Shortcut, then Dictate with Loquara.";
 "anywhere_ios_control" = "Control Center";

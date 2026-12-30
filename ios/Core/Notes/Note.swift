@@ -11,6 +11,18 @@ struct Note: Identifiable, Hashable {
     var trace = VoiceTrace.empty
 }
 
+extension Note {
+    init(_ entry: NoteInbox.Entry) {
+        self.init(
+            text: entry.text,
+            createdAt: entry.createdAt,
+            duration: entry.duration,
+            language: entry.language,
+            trace: VoiceTrace(bars: entry.trace)
+        )
+    }
+}
+
 struct DayOfNotes: Identifiable, Equatable {
     /// The start of the day.
     let date: Date

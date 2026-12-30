@@ -20,6 +20,9 @@ enum AppGroup {
     static let container: URL =
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) ?? .applicationSupportDirectory
 
+    /// The language packs, which the app downloads and the keyboard also reads.
+    static let packs = container.appending(path: "packs", directoryHint: .isDirectory)
+
     private static func isAccessible(_ id: String) -> Bool {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) != nil
     }

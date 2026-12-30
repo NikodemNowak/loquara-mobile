@@ -95,9 +95,10 @@ def ios_strings(language, translation, source):
     return "\n".join([*lines, ""])
 
 
-def ios_entry(language, key, text):
-    text = text.replace('"', '\\"')
-    return f'/* {NOTE.format(language)} */\n"{key}" = "{text}";\n'
+def ios_entries(language, texts):
+    lines = [f"/* {NOTE.format(language)} */"]
+    lines += ['"{}" = "{}";'.format(key, text.replace('"', '\\"')) for key, text in texts.items()]
+    return "\n".join([*lines, ""])
 
 
 def ios_phrase(translation):
@@ -114,15 +115,19 @@ def generate(texts):
         files[folder / "strings.xml"] = android_strings(language, translation, source)
         lproj = f"Localization/{language}.lproj"
         files[IOS / "Shared" / lproj / "Localizable.strings"] = ios_strings(language, translation, source)
-        files[IOS / "Loquara" / lproj / "InfoPlist.strings"] = ios_entry(
-            language, "NSMicrophoneUsageDescription", translation["ios_microphone_reason"]
+        files[IOS / "Loquara" / lproj / "InfoPlist.strings"] = ios_entries(
+            language, {"NSMicrophoneUsageDescription": translation["ios_microphone_reason"]}
         )
         # The English phrase has to be the one in AppShortcuts.swift.
-        files[IOS / "Loquara" / lproj / "AppShortcuts.strings"] = ios_entry(
-            language, ios_phrase(source), ios_phrase(translation)
+        files[IOS / "Loquara" / lproj / "AppShortcuts.strings"] = ios_entries(
+            language, {ios_phrase(source): ios_phrase(translation)}
         )
-        files[IOS / "LoquaraKeyboard" / lproj / "InfoPlist.strings"] = ios_entry(
-            language, "CFBundleDisplayName", translation["keyboard_name"]
+        files[IOS / "LoquaraKeyboard" / lproj / "InfoPlist.strings"] = ios_entries(
+            language,
+            {
+                "CFBundleDisplayName": translation["keyboard_name"],
+                "NSMicrophoneUsageDescription": translation["ios_microphone_reason"],
+            },
         )
     return files
 

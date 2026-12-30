@@ -33,7 +33,7 @@ final class AppModel {
         notes = Self.openNotes(folder.appending(path: "notes.db"))
         LegacyImport(container: AppGroup.container, defaults: state.defaults).run(notes: notes, settings: settings)
 
-        let core = RustSpeechCore(root: Self.packsFolder(in: folder))
+        let core = RustSpeechCore(root: Self.packsFolder())
         packs = LanguagePacks(core: core, settings: settings)
         dictation = Dictation(
             core: core,
@@ -53,6 +53,7 @@ final class AppModel {
         )
         informKeyboard()
         observeSystem()
+        takeKeyboardNotes()
     }
 
     func delete(_ note: Note) {
@@ -83,6 +84,10 @@ final class AppModel {
         }
     }
 
+    private func takeKeyboardNotes() {
+        NoteInbox.group.empty { try notes.add(contentsOf: $0.map(Note.init)) }
+    }
+
     private func informKeyboard() {
         notes.onChange = { [state] in state.lastNote = $0.first?.text }
         notes.onChange(notes.notes)
@@ -99,6 +104,7 @@ final class AppModel {
             center.observe(DarwinNotification.settingsChanged.name) { [weak self] _ in self?.settings.reload() },
             center.observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in
                 self?.settings.reload()
+                self?.takeKeyboardNotes()
                 self?.downloadMissing()
             },
             center.observe(UIApplication.didEnterBackgroundNotification) { [weak self] _ in self?.releaseModel() },
@@ -122,8 +128,8 @@ final class AppModel {
     }
 
     /// The packs can be downloaded again, so they stay out of backups.
-    private static func packsFolder(in folder: URL) -> URL {
-        var packs = folder.appending(path: "packs", directoryHint: .isDirectory)
+    private static func packsFolder() -> URL {
+        var packs = AppGroup.packs
         try? FileManager.default.createDirectory(at: packs, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
