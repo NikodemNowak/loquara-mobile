@@ -93,18 +93,9 @@ struct HomeView: View {
 
     private var bottom: some View {
         ZStack(alignment: .bottom) {
-            LinearGradient(
-                stops: [
-                    .init(color: Theme.background.opacity(0), location: 0),
-                    .init(color: Theme.background, location: 0.55),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 230)
-            .ignoresSafeArea()
-            .opacity(isBusy ? 0 : 1)
-            .allowsHitTesting(false)
+            BottomFade(height: 126)
+                .frame(height: 230)
+                .opacity(isBusy ? 0 : 1)
 
             LiveWave(levels: levels, isOn: isOn, isPaused: state.isPaused)
                 .frame(height: Self.waveHeight)
@@ -113,7 +104,7 @@ struct HomeView: View {
             VStack(spacing: Theme.spacing) {
                 if isBusy {
                     DictationHint(state: state, startedFromKeyboard: app.recording.startedFromKeyboard)
-                        .padding(.bottom, Self.waveRise + 40)
+                        .padding(.bottom, Self.waveRise + 54)
                 } else {
                     Notices(error: state.error)
                 }

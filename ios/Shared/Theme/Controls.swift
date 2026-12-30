@@ -12,7 +12,7 @@ struct DictateButton: View {
                 .fill(Theme.text)
                 .overlay {
                     Image(systemName: phase == .idle ? "mic.fill" : "checkmark")
-                        .font(.system(size: size * 0.38, weight: .medium))
+                        .font(.system(size: size * 0.39, weight: .semibold))
                         .foregroundStyle(Theme.background)
                         .contentTransition(.symbolEffect(.replace.downUp))
                 }
@@ -31,6 +31,26 @@ struct DictateButton: View {
         case .recording: localized("record_finish")
         case .transcribing: localized("record_transcribing")
         }
+    }
+}
+
+/// Lets a page fade out behind the controls at the bottom of the screen.
+struct BottomFade: View {
+    /// How tall the soft edge is. The rest is solid.
+    let height: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                colors: [Theme.background.opacity(0), Theme.background],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: height)
+            Theme.background
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
     }
 }
 

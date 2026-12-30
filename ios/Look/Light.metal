@@ -59,7 +59,9 @@ static float loudness(device const float *levels, int count, float position) {
 
     half3 light = half3(0.0h);
     float previous = swing * (sine.x + 0.34 * sine.y), sharp = 0.75 / scale + 0.25;
-    half halo = 0.1h * half(min(1.0, height / 20.0));
+    // The halo ends before the view does, or its edge would show.
+    float rim = bounds.w * 0.5 - abs(y);
+    half halo = 0.1h * half(min(1.0, height / 20.0) * smoothstep(0.0, glow * 2.0, rim));
     for (int i = 0; i < bands; i++) {
         c += band;
         float2 next = sine * turnCosine + cosine * turnSine;

@@ -56,7 +56,8 @@ struct KeyPlane: Equatable {
         rows[2] = [Part(side, 1.3), room] + rows[2] + [room, Part(.backspace, 1.3)]
         var last = [Part(.page(page == .letters ? .numbers : .letters), 1.3)]
         if hasGlobe { last.append(Part(.globe, 1.1)) }
-        let extras = field.extras.map { Part(.character($0), 1) }
+        // The other pages already have these characters.
+        let extras = page != .letters ? [] : field.extras.map { Part(.character($0), 1) }
         let taken = last.reduce(0) { $0 + $1.width } + CGFloat(extras.count) + 2.3
         last += [Part(.space, 10 - taken)] + extras + [Part(.enter, 2.3)]
         return rows + [last]

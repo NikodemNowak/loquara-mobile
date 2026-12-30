@@ -14,16 +14,19 @@ struct DictationLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Mark().frame(width: 30, height: 30).padding(.leading, 6).accessibilityHidden(true)
+                    Mark().frame(width: 28, height: 28).padding(.leading, 6).accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Clock(context: context).font(Theme.headlineFont).padding(.trailing, 6).frame(maxHeight: .infinity)
+                    Clock(context: context).font(Theme.headlineFont).frame(height: 28).padding(.trailing, 6)
                 }
-                DynamicIslandExpandedRegion(.center) {
-                    Headline(state: context.state).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                }
+                // Beside the camera there is no room for words.
                 DynamicIslandExpandedRegion(.bottom) {
-                    Details(state: context.state).padding(.horizontal, 6)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Headline(state: context.state)
+                        Details(state: context.state)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
                 }
             } compactLeading: {
                 Mark().frame(width: 20, height: 20).padding(.leading, 4).accessibilityHidden(true)
@@ -117,14 +120,17 @@ private struct ActionStyle: ButtonStyle {
 
 private struct Clock: View {
     let context: ActivityViewContext<DictationActivity>
+    var width: CGFloat = 58
 
     var body: some View {
         if context.state.stage == .recording {
             Text(context.attributes.startedAt, style: .timer)
                 .monospacedDigit()
                 .multilineTextAlignment(.trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 // A timer otherwise takes all the width it can get.
-                .frame(maxWidth: 58)
+                .frame(width: width, alignment: .trailing)
         }
     }
 }
@@ -134,7 +140,7 @@ private struct CompactStage: View {
 
     var body: some View {
         switch context.state.stage {
-        case .recording: Clock(context: context).font(.system(size: 14, weight: .semibold)).frame(maxWidth: 44)
+        case .recording: Clock(context: context, width: 44).font(.system(size: 14, weight: .semibold))
         case .transcribing: Image(systemName: "ellipsis").accessibilityLabel(context.state.title)
         case .done: Image(systemName: "checkmark").accessibilityLabel(localized("record_finish"))
         case .failed: Image(systemName: "exclamationmark").accessibilityLabel(context.state.title)

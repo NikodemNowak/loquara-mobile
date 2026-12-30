@@ -141,8 +141,9 @@ private struct OnboardingPage<Content: View, Main: View>: View {
             button
                 .buttonStyle(CapsuleStyle())
                 .padding(.horizontal, Theme.margin)
-                .padding(.vertical, 12)
-                .background(Theme.background)
+                .padding(.top, 36)
+                .padding(.bottom, 12)
+                .background(BottomFade(height: 30))
         }
         .frame(maxWidth: Theme.readableWidth)
     }
