@@ -2,21 +2,25 @@
 //!
 //! # Safety
 //!
-//! String arguments must be NUL-terminated or null, handles must come from [`loquara_open`] and not
-//! be used after [`loquara_close`], and buffers must have at least the given length.
+//! String arguments must be NUL-terminated or null, handles must come from [`loquara_open`] or
+//! [`loquara_stream_start`] and not be used after [`loquara_close`] or [`loquara_stream_free`], and
+//! buffers must have at least the given length.
 #![allow(clippy::missing_safety_doc)]
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{ptr, slice};
+
+use serde::Serialize;
 
 use crate::recognizer::Recognizer;
 use crate::store::{self, StoreError};
+use crate::stream::Stream;
 
 /// Bumped whenever the C ABI changes.
-const API_VERSION: u32 = 2;
+const API_VERSION: u32 = 3;
 
 /// Results of `loquara_pack_download` and `loquara_pack_remove`.
 const OK: i32 = 0;
@@ -25,13 +29,19 @@ const CANCELLED: i32 = 2;
 const NETWORK: i32 = 3;
 const STORAGE: i32 = 4;
 
-pub struct Handle(Mutex<Recognizer>);
+pub struct Handle(Arc<Mutex<Recognizer>>);
 
 impl Handle {
     fn lock(&self) -> MutexGuard<'_, Recognizer> {
-        // A panic while recognizing leaves nothing half-written that a later call would trip over.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
+}
+
+pub struct StreamHandle(Mutex<Stream>);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic while recognizing leaves nothing half-written that a later call would trip over.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Return `false` to cancel the download.
@@ -57,6 +67,13 @@ unsafe fn text<'a>(p: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(p) }.to_str().ok()
 }
 
+unsafe fn audio<'a>(samples: *const f32, count: usize) -> &'a [f32] {
+    if samples.is_null() || count == 0 {
+        return &[];
+    }
+    unsafe { slice::from_raw_parts(samples, count) }
+}
+
 /// Items of a newline-separated list, without blanks.
 fn lines(list: &str) -> Vec<&str> {
     list.lines()
@@ -67,6 +84,22 @@ fn lines(list: &str) -> Vec<&str> {
 
 fn into_c(s: String) -> *mut c_char {
     CString::new(s.replace('\0', "")).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// JSON of what `f` returns, or NULL and the reason in `err`.
+unsafe fn json<T: Serialize>(
+    err: *mut c_char,
+    err_len: usize,
+    f: impl FnOnce() -> Result<T, String>,
+) -> *mut c_char {
+    let result = guard(|| serde_json::to_string(&f()?).map_err(|e| e.to_string()));
+    match result {
+        Ok(json) => into_c(json),
+        Err(message) => {
+            unsafe { write_error(&message, err, err_len) };
+            ptr::null_mut()
+        }
+    }
 }
 
 unsafe fn write_error(message: &str, err: *mut c_char, err_len: usize) {
@@ -177,7 +210,7 @@ pub unsafe extern "C" fn loquara_open(root: *const c_char, threads: u32) -> *mut
         return ptr::null_mut();
     };
     let recognizer = Recognizer::new(root.into(), threads as usize);
-    Box::into_raw(Box::new(Handle(Mutex::new(recognizer))))
+    Box::into_raw(Box::new(Handle(Arc::new(Mutex::new(recognizer)))))
 }
 
 #[unsafe(no_mangle)]
@@ -229,28 +262,81 @@ pub unsafe extern "C" fn loquara_transcribe(
     err: *mut c_char,
     err_len: usize,
 ) -> *mut c_char {
+    let (handle, samples) = unsafe { (handle.as_ref(), audio(samples, count)) };
+    let (languages, vocabulary) = unsafe { (text(languages), text(vocabulary)) };
+    unsafe {
+        json(err, err_len, || {
+            let handle = handle.ok_or("the recognizer is closed")?;
+            handle.lock().transcribe(
+                samples,
+                &lines(languages.unwrap_or_default()),
+                &lines(vocabulary.unwrap_or_default()),
+            )
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn loquara_stream_start(
+    handle: *const Handle,
+    languages: *const c_char,
+    vocabulary: *const c_char,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut StreamHandle {
     let handle = unsafe { handle.as_ref() };
-    let samples = if samples.is_null() || count == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(samples, count) }
-    };
     let (languages, vocabulary) = unsafe { (text(languages), text(vocabulary)) };
     let result = guard(|| {
         let handle = handle.ok_or("the recognizer is closed")?;
-        let transcript = handle.lock().transcribe(
-            samples,
+        Stream::start(
+            handle.0.clone(),
             &lines(languages.unwrap_or_default()),
             &lines(vocabulary.unwrap_or_default()),
-        )?;
-        serde_json::to_string(&transcript).map_err(|e| e.to_string())
+        )
     });
     match result {
-        Ok(json) => into_c(json),
+        Ok(stream) => Box::into_raw(Box::new(StreamHandle(Mutex::new(stream)))),
         Err(message) => {
             unsafe { write_error(&message, err, err_len) };
             ptr::null_mut()
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn loquara_stream_push(
+    stream: *const StreamHandle,
+    samples: *const f32,
+    count: usize,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut c_char {
+    let (stream, samples) = unsafe { (stream.as_ref(), audio(samples, count)) };
+    unsafe {
+        json(err, err_len, || {
+            lock(&stream.ok_or("the stream is closed")?.0).push(samples)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn loquara_stream_finish(
+    stream: *const StreamHandle,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut c_char {
+    let stream = unsafe { stream.as_ref() };
+    unsafe {
+        json(err, err_len, || {
+            lock(&stream.ok_or("the stream is closed")?.0).finish()
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn loquara_stream_free(stream: *mut StreamHandle) {
+    if !stream.is_null() {
+        drop(unsafe { Box::from_raw(stream) });
     }
 }
 
@@ -301,6 +387,11 @@ mod tests {
             assert_eq!(loquara_pack_remove(null, null, err, 64), FAILED);
             let text = loquara_transcribe(ptr::null(), ptr::null(), 0, null, null, err, 64);
             assert!(text.is_null());
+
+            loquara_stream_free(ptr::null_mut());
+            assert!(loquara_stream_start(ptr::null(), null, null, err, 64).is_null());
+            assert!(loquara_stream_push(ptr::null(), ptr::null(), 0, err, 64).is_null());
+            assert!(loquara_stream_finish(ptr::null(), err, 64).is_null());
         }
     }
 
@@ -333,6 +424,29 @@ mod tests {
             let message = CStr::from_bytes_until_nul(&error).unwrap();
             assert!(message.to_str().unwrap().contains("no language pack"));
             loquara_close(handle);
+        }
+    }
+
+    #[test]
+    fn a_stream_reports_what_went_wrong_in_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = CString::new(dir.path().to_str().unwrap()).unwrap();
+        let mut error = [0_u8; 128];
+        let err: *mut c_char = error.as_mut_ptr().cast();
+        unsafe {
+            let handle = loquara_open(root.as_ptr(), 1);
+            assert!(loquara_stream_start(handle, c"".as_ptr(), ptr::null(), err, 128).is_null());
+
+            let stream = loquara_stream_start(handle, c"pl".as_ptr(), ptr::null(), err, 128);
+            // A stream may outlive the recognizer.
+            loquara_close(handle);
+            assert!(loquara_stream_finish(stream, err, 128).is_null());
+            let message = CStr::from_ptr(err).to_str().unwrap().to_owned();
+            assert!(message.contains("no language pack"), "{message}");
+            // Later calls fail for the same reason.
+            assert!(loquara_stream_push(stream, [0.0; 9].as_ptr(), 9, err, 128).is_null());
+            assert_eq!(CStr::from_ptr(err).to_str(), Ok(message.as_str()));
+            loquara_stream_free(stream);
         }
     }
 

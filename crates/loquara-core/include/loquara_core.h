@@ -21,7 +21,7 @@ extern "C" {
 /** A recognizer. Keeps one language pack in memory at a time. */
 typedef struct loquara_recognizer loquara_recognizer;
 
-/** Version of this interface (2). */
+/** Version of this interface (3). */
 uint32_t loquara_api_version(void);
 
 /** Safe on NULL. */
@@ -101,6 +101,49 @@ char *loquara_transcribe(
     char *err,
     size_t err_len
 );
+
+/* ---- Recognition while somebody speaks ---------------------------------------------------- */
+
+/** A recording in progress. It works on a thread of its own and may outlive the recognizer. */
+typedef struct loquara_stream loquara_stream;
+
+/**
+ * Starts recognizing. `languages` and `vocabulary` are as for loquara_transcribe(); the language is
+ * detected after a few seconds of speech, and there are no phrases before that.
+ * Returns at once: models are loaded in the background, and later calls report if that failed.
+ */
+loquara_stream *loquara_stream_start(
+    const loquara_recognizer *recognizer,
+    const char *languages,
+    const char *vocabulary,
+    char *err,
+    size_t err_len
+);
+
+/**
+ * Adds 16 kHz mono samples in [-1, 1], as many as there are. Never waits for the recognition; what
+ * it cannot keep up with is kept for later.
+ * Returns JSON {"phrases", "level", "advice"} or NULL on failure:
+ * - "phrases": new pieces of the text, without spaces around them. They are final.
+ * - "level": loudness from 0 to 1.
+ * - "advice": null, "silent" (the microphone delivers nothing), "tooQuiet", "tooNoisy" or "tooLoud".
+ */
+char *loquara_stream_push(
+    const loquara_stream *stream,
+    const float *samples,
+    size_t count,
+    char *err,
+    size_t err_len
+);
+
+/**
+ * Ends the recording and waits for the rest of the text. Returns what loquara_transcribe() does: the
+ * text of all phrases, divided into paragraphs. Only loquara_stream_free() may follow.
+ */
+char *loquara_stream_finish(const loquara_stream *stream, char *err, size_t err_len);
+
+/** Safe on NULL. Cancels a stream that is not finished. The model stays loaded until then. */
+void loquara_stream_free(loquara_stream *stream);
 
 #ifdef __cplusplus
 }

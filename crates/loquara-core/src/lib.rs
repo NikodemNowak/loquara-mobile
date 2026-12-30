@@ -3,6 +3,7 @@
 //! Wraps Telegram's TinyASR and adds what both apps need:
 //! - a catalogue of downloadable language packs, verified with SHA-256 ([`catalogue`], [`store`]),
 //! - language detection and automatic switching between installed packs ([`recognizer`]),
+//! - recognition while somebody speaks ([`stream`]),
 //! - conditioning of quiet and far speech, and advice on how to be heard better ([`audio`]),
 //! - a small C ABI (`include/loquara_core.h`) used from Swift and JNI ([`ffi`]).
 
@@ -16,3 +17,4 @@ mod mapped;
 mod packs;
 pub mod recognizer;
 pub mod store;
+pub mod stream;
