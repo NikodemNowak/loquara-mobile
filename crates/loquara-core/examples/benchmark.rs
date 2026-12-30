@@ -2,12 +2,13 @@
 //!
 //! ```sh
 //! cargo run --release --example benchmark -- quality <models> [<clips>]
-//! cargo run --release --example benchmark -- live <models> <clip.wav> [<speed>]
+//! cargo run --release --example benchmark -- live <models> <clips> [<language>...]
 //! ```
 //!
 //! `quality` prints the word error rate for clips made worse in many ways: of TinyASR with the gain
 //! by the highest peak that Loquara had before, of `Recognizer::transcribe`, and of a `Stream`.
-//! `live` plays one recording in real time, or faster, and prints how long the text takes.
+//! `live` plays clips, or a single one, to a `Stream` in real time and prints how long the text takes
+//! to appear and how often it changes. The languages are those it may choose from.
 //!
 //! A clip is a 16-bit mono 16 kHz WAV named `<language>.wav` or `<language>-<anything>.wav`, with
 //! what is said in a `.txt` next to it.
@@ -19,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use loquara_core::audio::condition;
 use loquara_core::catalogue::packs_for;
 use loquara_core::recognizer::Recognizer;
 use loquara_core::store;
@@ -34,12 +36,9 @@ fn main() {
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/audio"),
         ),
         ["quality", models, clips] => quality(Path::new(models), Path::new(clips)),
-        ["live", models, clip] => live(Path::new(models), Path::new(clip), 1.0),
-        ["live", models, clip, speed] => live(
-            Path::new(models),
-            Path::new(clip),
-            speed.parse().expect("speed"),
-        ),
+        ["live", models, clips, ref languages @ ..] => {
+            live(Path::new(models), Path::new(clips), languages);
+        }
         _ => eprintln!("see the top of benchmark.rs"),
     }
 }
@@ -70,13 +69,10 @@ impl Clip {
     }
 }
 
-// Quality
-
-const WAYS: [&str; 3] = ["before", "now", "stream"];
-
-fn quality(models: &Path, clips: &Path) {
+/// Clips in the languages of the installed packs.
+fn clips_in(directory: &Path, models: &Path) -> Vec<Clip> {
     let installed = store::installed(models);
-    let mut clips: Vec<Clip> = std::fs::read_dir(clips)
+    let mut clips: Vec<Clip> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|e| e == "wav"))
@@ -89,7 +85,15 @@ fn quality(models: &Path, clips: &Path) {
         })
         .collect();
     clips.sort_by(|a, b| a.path.cmp(&b.path));
+    clips
+}
 
+// Quality
+
+const WAYS: [&str; 3] = ["before", "now", "stream"];
+
+fn quality(models: &Path, clips: &Path) {
+    let clips = clips_in(clips, models);
     let next = AtomicUsize::new(0);
     let errors: Mutex<BTreeMap<(usize, &str), [usize; 3]>> = Mutex::default();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
@@ -167,7 +171,11 @@ fn transcribe(recognizer: &Mutex<Recognizer>, language: &str, samples: &[f32]) -
 
 fn stream(recognizer: &Arc<Mutex<Recognizer>>, language: &str, samples: &[f32]) -> String {
     let mut stream = Stream::start(recognizer.clone(), &[language], &[]).unwrap();
-    for piece in samples.chunks(1600) {
+    let started = Instant::now();
+    for (i, piece) in samples.chunks(1600).enumerate() {
+        // Four times as fast as speech: a stream saves work when it falls behind.
+        let due = Duration::from_millis(25 * i as u64);
+        std::thread::sleep(due.saturating_sub(started.elapsed()));
         stream.push(piece).unwrap();
     }
     stream.finish().unwrap().text
@@ -199,42 +207,188 @@ fn edits(found: &[String], expected: &[String]) -> usize {
 
 // Speed
 
-fn live(models: &Path, clip: &Path, speed: f32) {
-    let clip = Clip::new(clip.to_owned());
-    let samples = clip.samples();
-    let mut recognizer = Recognizer::new(models.to_owned(), 0);
-    recognizer.preload(&[&clip.language]).unwrap();
-    let recognizer = Arc::new(Mutex::new(recognizer));
-    let mut stream = Stream::start(recognizer, &[&clip.language], &[]).unwrap();
+/// How the text of one clip appeared. All times are in seconds.
+#[derive(Default)]
+struct Appearance {
+    /// From the start of the first word to the first text.
+    first: f32,
+    /// From the end of each word to when something was shown in its place, ...
+    shown: Vec<f32>,
+    /// ... to when it was right and stayed so, ...
+    settled: Vec<f32>,
+    /// ... and to when it was in a phrase.
+    is_final: Vec<f32>,
+    /// Shown words that were replaced or taken back, ...
+    changes: usize,
+    /// ... without those that were the last one then, and perhaps not said to the end yet.
+    old_changes: usize,
+    words: usize,
+    errors: usize,
+    finish: Duration,
+    slowest_push: Duration,
+}
 
+/// Plays the clips in real time, several at once if it is a directory.
+fn live(models: &Path, clips: &Path, languages: &[&str]) {
+    let clips = if clips.is_dir() {
+        clips_in(clips, models)
+    } else {
+        vec![Clip::new(clips.to_owned())]
+    };
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Appearance>> = Mutex::default();
+    std::thread::scope(|scope| {
+        for _ in 0..clips.len().min(8) {
+            scope.spawn(|| {
+                let threads = if clips.len() == 1 { 0 } else { 1 };
+                let recognizer = Recognizer::new(models.to_owned(), threads);
+                let recognizer = Arc::new(Mutex::new(recognizer));
+                while let Some(clip) = clips.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let result = play(models, &recognizer, clip, languages);
+                    results.lock().unwrap().push(result);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+
+    let words: usize = results.iter().map(|r| r.words).sum();
+    let percent = |count: usize| 100.0 * count as f32 / words as f32;
+    println!("{} clips, {words} words, in seconds:", results.len());
+    println!("{:14}{:>8}{:>8}{:>8}", "", "median", "90 %", "most");
+    let all = |of: fn(&Appearance) -> &[f32]| results.iter().flat_map(of).copied().collect();
+    print_delays("first text", results.iter().map(|r| r.first).collect());
+    print_delays("word shown", all(|r| &r.shown));
+    print_delays("word settled", all(|r| &r.settled));
+    print_delays("word final", all(|r| &r.is_final));
+    let finish = results.iter().map(|r| r.finish.as_secs_f32()).collect();
+    print_delays("finish", finish);
+    let slowest_push = results.iter().map(|r| r.slowest_push).max();
+    println!("slowest push {:?}", slowest_push.unwrap_or_default());
+    let changes = results.iter().map(|r| r.changes).sum();
+    println!("changed after shown: {:.1} % of words", percent(changes));
+    let changes = results.iter().map(|r| r.old_changes).sum();
+    println!("without the last word: {:.1} %", percent(changes));
+    let errors = results.iter().map(|r| r.errors).sum();
+    println!("word error rate {:.1} %", percent(errors));
+}
+
+fn print_delays(name: &str, mut delays: Vec<f32>) {
+    delays.sort_by(f32::total_cmp);
+    let at = |part: f32| delays[((delays.len() - 1) as f32 * part) as usize];
+    println!("{name:14}{:8.2}{:8.2}{:8.2}", at(0.5), at(0.9), at(1.0));
+}
+
+fn play(
+    models: &Path,
+    recognizer: &Arc<Mutex<Recognizer>>,
+    clip: &Clip,
+    languages: &[&str],
+) -> Appearance {
+    let samples = clip.samples();
+    let only = [clip.language.as_str()];
+    let languages = if languages.is_empty() {
+        &only
+    } else {
+        languages
+    };
+    recognizer.lock().unwrap().preload(languages).unwrap();
+    let mut stream = Stream::start(recognizer.clone(), languages, &[]).unwrap();
+
+    let mut result = Appearance::default();
     let started = Instant::now();
-    let mut slowest_push = Duration::ZERO;
-    let mut phrases: Vec<String> = Vec::new();
+    let now = || started.elapsed().as_secs_f32();
+    let mut phrases = String::new();
+    // What was on the screen from when on, and how many words of it were final.
+    let mut screens: Vec<(f32, usize, Vec<String>)> = Vec::new();
     for (i, piece) in samples.chunks(1600).enumerate() {
-        let due = Duration::from_secs_f32((i + 1) as f32 * 0.1 / speed);
+        let due = Duration::from_millis(100 * (i as u64 + 1));
         std::thread::sleep(due.saturating_sub(started.elapsed()));
         let pushed = Instant::now();
         let update = stream.push(piece).unwrap();
-        slowest_push = slowest_push.max(pushed.elapsed());
+        result.slowest_push = result.slowest_push.max(pushed.elapsed());
         for phrase in update.phrases {
-            println!("{:7.1} s  {phrase}", (i + 1) as f32 / 10.0);
-            phrases.push(phrase);
+            phrases.push_str(&phrase);
+            phrases.push(' ');
+        }
+        let is_final = words(&phrases);
+        let screen = words(&(phrases.clone() + &update.tentative));
+        if screens
+            .last()
+            .is_none_or(|(_, n, s)| (*n, s) != (is_final.len(), &screen))
+        {
+            screens.push((now(), is_final.len(), screen));
         }
     }
     let ended = Instant::now();
-    let text = stream.finish().unwrap().text;
-    println!(
-        "finish {:?}, slowest push {slowest_push:?}",
-        ended.elapsed()
-    );
+    let text = words(&stream.finish().unwrap().text);
+    result.finish = ended.elapsed();
+    screens.push((now(), text.len(), text.clone()));
 
-    let same = words(&text).starts_with(&words(&phrases.join(" ")));
-    println!("the text starts with the phrases: {same}");
-    if clip.path.with_extension("txt").exists() {
-        let expected = clip.words();
-        let errors = 100 * edits(&words(&text), &expected) / expected.len().max(1);
-        println!("word error rate {errors} %, {} words", expected.len());
+    for pair in screens.windows(2) {
+        let (before, after) = (&pair[0].2, &pair[1].2);
+        let kept = matches(before, after);
+        result.changes += before.len() - kept.len();
+        let old = before.len().saturating_sub(1);
+        result.old_changes += old - kept.iter().filter(|(i, _)| *i < old).count();
     }
+    result.words = text.len();
+    if clip.path.with_extension("txt").exists() {
+        result.errors = edits(&text, &clip.words());
+    }
+    // When the words were said, as the recognition of the whole clip hears it.
+    let engine = load(models, &clip.language);
+    let mut transcription = Transcription::new(&engine, &clip.language, DEFAULT_BEAM).unwrap();
+    transcription.push(&condition(&samples));
+    transcription.finish();
+    let spoken: Vec<_> = transcription.flatten().collect();
+    let heard: Vec<String> = spoken.iter().map(|w| words(&w.text).concat()).collect();
+    result.first = screens
+        .iter()
+        .find(|s| !s.2.is_empty())
+        .map_or(0.0, |s| s.0)
+        - spoken.first().map_or(0.0, |w| w.start);
+    for (i, k) in matches(&text, &heard) {
+        let since = |time: f32| time - spoken[k].end;
+        let shown = screens.iter().find(|s| s.2.len() > i).unwrap();
+        result.shown.push(since(shown.0));
+        let wrong = screens.iter().rposition(|s| s.2.get(i) != Some(&text[i]));
+        result
+            .settled
+            .push(since(screens[wrong.map_or(0, |w| w + 1)].0));
+        let is_final = screens.iter().find(|s| s.1 > i).unwrap();
+        result.is_final.push(since(is_final.0));
+    }
+    result
+}
+
+/// Places of the words that two texts have in common, in order.
+fn matches(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
+    let same = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let mut pairs: Vec<_> = (0..same).map(|i| (i, i)).collect();
+    let (a, b) = (&a[same..], &b[same..]);
+    let mut longest = vec![vec![0_usize; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            longest[i][j] = if a[i] == b[j] {
+                longest[i + 1][j + 1] + 1
+            } else {
+                longest[i + 1][j].max(longest[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            pairs.push((same + i, same + j));
+            (i, j) = (i + 1, j + 1);
+        } else if longest[i + 1][j] >= longest[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    pairs
 }
 
 // Making clips worse
