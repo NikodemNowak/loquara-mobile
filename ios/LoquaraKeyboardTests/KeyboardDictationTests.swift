@@ -1,43 +1,12 @@
 import XCTest
 
-private final class FakeMicrophone: KeyboardMicrophone {
-    var onEvent: (MicrophoneEvent) -> Void = { _ in }
-    private(set) var isOn = false
-
-    func start() { isOn = true }
-    func stop() { isOn = false }
-}
-
-private final class FakeCore: SpeechCore, @unchecked Sendable {
-    let catalogue = Catalogue(
-        languages: [Language(code: "pl", tag: "pl", pack: "pl")],
-        packs: [Pack(key: "pl", languages: ["pl"], downloadBytes: 1)],
-        sharedDownloadBytes: 0
-    )
-    var installed: Set<String> = ["pl"]
-    var text: String? = " Cześć. "
-    private(set) var heard = 0
-    private(set) var unloads = 0
-
-    func installedPacks() -> Set<String> { installed }
-    func download(_ pack: String, progress: @escaping (Int64, Int64) -> Bool) throws {}
-    func remove(_ pack: String) {}
-    func preload(_ languages: [String]) {}
-    func unload() { unloads += 1 }
-
-    func transcribe(_ samples: [Float], languages: [String], vocabulary: [String]) throws -> Transcript {
-        heard = samples.count
-        guard let text else { throw RecognitionFailure(reason: "broken model") }
-        return Transcript(text: text, language: "pl")
-    }
-}
-
 @MainActor
 final class KeyboardDictationTests: XCTestCase {
     private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     private let shared = SharedState(defaults: UserDefaults(suiteName: UUID().uuidString)!)
     private let microphone = FakeMicrophone()
     private let core = FakeCore()
+    private let field = TextTarget(document: UUID())
     private var inserted: [String] = []
     private var copied: [String] = []
     private var appRequests = 0
@@ -54,9 +23,10 @@ final class KeyboardDictationTests: XCTestCase {
             settings: settings,
             shared: shared,
             inbox: inbox,
+            recordings: RecordingFolder(url: folder.appending(path: "recordings")),
             recognition: RecognitionGuard(
                 defaults: shared.defaults,
-                build: "3",
+                version: "3",
                 availableMemory: { [unowned self] in memory }
             ),
             copy: { [unowned self] in copied.append($0) },
@@ -75,22 +45,23 @@ final class KeyboardDictationTests: XCTestCase {
     }
 
     private func record(_ count: Int = 8_000) {
-        XCTAssertTrue(dictation.start())
+        XCTAssertTrue(dictation.start(in: field.document))
         microphone.onEvent(.started)
         for _ in 0..<(count / 500) { microphone.onEvent(.samples([Float](repeating: 0.25, count: 500))) }
     }
 
-    func testSpeechIsInsertedOnceAndBecomesANote() async {
+    func testSpeechIsInsertedOnceAndBecomesANote() async throws {
         XCTAssertTrue(dictation.start())
         XCTAssertTrue(dictation.isStarting)
         microphone.onEvent(.started)
         XCTAssertEqual(dictation.status.phase, .recording)
         for _ in 0..<30 { microphone.onEvent(.samples([Float](repeating: 0.25, count: 533))) }
+        for _ in 0..<100 where dictation.levels.count < 30 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(dictation.levels.count, 30)
-        let task = dictation.finish()
+        let task = dictation.finish(isTapped: true)
         XCTAssertFalse(microphone.isOn)
         XCTAssertEqual(dictation.status.phase, .transcribing)
-        XCTAssertNil(dictation.finish())
+        XCTAssertNil(dictation.finish(isTapped: true))
         await task?.value
 
         XCTAssertEqual(inserted, ["Cześć."])
@@ -106,11 +77,21 @@ final class KeyboardDictationTests: XCTestCase {
         record()
         dictation.discard()
         XCTAssertFalse(microphone.isOn)
-        XCTAssertNil(dictation.finish())
+        XCTAssertNil(dictation.finish(isTapped: true))
         XCTAssertEqual(takeNotes(), [])
         record(500)
-        await dictation.finish()?.value
+        await dictation.finish(isTapped: true)?.value
         XCTAssertEqual(core.heard, 500)
+    }
+
+    func testDiscardStopsAStartingMicrophone() {
+        XCTAssertTrue(dictation.start())
+        dictation.discard()
+        XCTAssertFalse(microphone.isOn)
+        XCTAssertFalse(dictation.isStarting)
+        microphone.onEvent(.started)
+        XCTAssertEqual(dictation.status, DictationStatus(), "it answered too late")
+        XCTAssertEqual(appRequests, 0)
     }
 
     func testInterruptionKeepsWhatWasSaid() async throws {
@@ -118,21 +99,25 @@ final class KeyboardDictationTests: XCTestCase {
         microphone.onEvent(.stopped(reason: "interrupted"))
         XCTAssertEqual(dictation.status.phase, .transcribing)
         for _ in 0..<100 where dictation.status.phase != .idle { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(inserted, ["Cześć."])
+        XCTAssertEqual(inserted, [], "nobody tapped Done")
+        XCTAssertEqual(shared.pending.take(at: field, now: Date(timeIntervalSince1970: 6)), "Cześć.")
     }
 
     func testLeavingTheScreenMakesANoteAndFreesTheModel() async {
         record()
         await dictation.dismiss()
         XCTAssertFalse(microphone.isOn)
-        XCTAssertEqual(inserted, [], "the field may be another one by now")
+        XCTAssertEqual(inserted, [], "there is no field")
+        let soon = Date(timeIntervalSince1970: 6)
+        XCTAssertEqual(shared.pending.take(at: field, now: soon), "Cześć.", "the keyboard may be back")
         XCTAssertEqual(takeNotes(), ["Cześć."])
         XCTAssertEqual(core.unloads, 1)
     }
 
-    func testRecordingEndsAtTheLimit() {
-        record(16_000)
-        XCTAssertEqual(dictation.status.phase, .transcribing)
+    func testRecordingEndsAtTheLimit() async throws {
+        record(16_500)
+        for _ in 0..<100 where microphone.isOn { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNotEqual(dictation.status.phase, .recording)
         XCTAssertFalse(microphone.isOn)
     }
 
@@ -154,22 +139,50 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertTrue(dictation.start())
     }
 
-    func testAppRecordsOnceIOSHasEndedTheKeyboard() {
-        RecognitionGuard(defaults: shared.defaults, build: "3").begin()
+    func testAppRecordsWhenTheMicrophoneIsSilent() {
+        for attempt in 1...2 {
+            dictation = makeDictation()
+            XCTAssertTrue(dictation.start())
+            microphone.onEvent(.started)
+            for _ in 0..<30 { microphone.onEvent(.samples([Float](repeating: 0, count: 533))) }
+            XCTAssertEqual(appRequests, attempt)
+            XCTAssertFalse(microphone.isOn)
+            XCTAssertEqual(dictation.status, DictationStatus())
+            XCTAssertFalse(dictation.start())
+        }
+        dictation = makeDictation()
+        XCTAssertFalse(dictation.start(), "it does not work on this phone")
+        XCTAssertTrue(RecognitionGuard(defaults: shared.defaults, version: "4").isAllowed)
+    }
+
+    func testMicrophoneThatEndsBeforeAnySoundIsUnavailable() {
+        XCTAssertTrue(dictation.start())
+        microphone.onEvent(.started)
+        microphone.onEvent(.samples([0, 0]))
+        microphone.onEvent(.stopped(reason: "interrupted"))
+        XCTAssertEqual(appRequests, 1)
+        XCTAssertNil(dictation.status.error)
+    }
+
+    func testAppRecordsOnceIOSHasEndedTheKeyboardTwice() {
+        let recognition = RecognitionGuard(defaults: shared.defaults, version: "3")
+        recognition.begin()
+        XCTAssertTrue(recognition.isAllowed)
+        recognition.begin()
         XCTAssertFalse(dictation.start())
-        XCTAssertTrue(RecognitionGuard(defaults: shared.defaults, build: "4").isAllowed)
-        RecognitionGuard(defaults: shared.defaults, build: "3").end()
+        XCTAssertTrue(RecognitionGuard(defaults: shared.defaults, version: "4").isAllowed)
+        RecognitionGuard(defaults: shared.defaults, version: "3").end()
         XCTAssertTrue(dictation.start())
     }
 
     func testFailuresAreExplained() async {
         core.text = nil
         record()
-        await dictation.finish()?.value
+        await dictation.finish(isTapped: true)?.value
         XCTAssertEqual(dictation.status.error, .recognitionFailed)
         core.text = " "
         record()
-        await dictation.finish()?.value
+        await dictation.finish(isTapped: true)?.value
         XCTAssertEqual(dictation.status.error, .noSpeech)
         XCTAssertEqual(takeNotes(), [])
     }
@@ -184,5 +197,44 @@ final class NoteInboxTests: XCTestCase {
         inbox.empty { texts = $0.map(\.text) }
         XCTAssertEqual(texts, ["a"])
         inbox.empty { _ in XCTFail("already taken") }
+    }
+}
+
+@MainActor
+final class KeyboardModelTests: XCTestCase {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private let shared = SharedState(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+
+    func testFollowsADictationInTheApp() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let settings = SettingsStore(file: folder.appending(path: "settings.json"))
+        let signal = LiveSignal(file: folder.appending(path: "signal"))
+        let dictation = KeyboardDictation(
+            core: FakeCore(),
+            microphone: FakeMicrophone(),
+            settings: settings,
+            shared: shared,
+            inbox: NoteInbox(folder: folder),
+            recordings: RecordingFolder(url: folder),
+            recognition: RecognitionGuard(defaults: shared.defaults),
+            copy: { _ in }
+        )
+        let model = KeyboardModel(settings: settings, dictation: dictation, shared: shared, signal: signal)
+        shared.status = DictationStatus(phase: .recording, phrases: ["Hi."])
+        model.refresh()
+        XCTAssertEqual(model.status.phase, .idle, "the app was closed while it recorded")
+
+        signal.beat()
+        model.refresh()
+        XCTAssertEqual(model.status.phrases, ["Hi."])
+        model.watch()
+        signal.add([0.1, 0.2])
+        for _ in 0..<100 where model.levels.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.levels, [0.1, 0.2])
+
+        signal.beat(at: .now - LiveSignal.patience)
+        for _ in 0..<100 where model.status.phase != .idle { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.status.phase, .idle)
+        model.stopWatching()
     }
 }

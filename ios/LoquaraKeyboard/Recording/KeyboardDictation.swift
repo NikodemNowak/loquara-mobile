@@ -6,18 +6,15 @@ import os
 @MainActor
 @Observable
 final class KeyboardDictation {
-    /// Longer ones would not fit into the keyboard's memory.
-    static let maxSamples = SampleBuffer.sampleRate * 60 * 3
-    private static let levelsPerSecond = 30
-
     private(set) var status = DictationStatus()
-    /// Loudness from 0 to 1, about 30 times a second, newest last.
+    /// Loudness from 0 to 1, `LevelMeter.levelsPerSecond` times a second, newest last.
     private(set) var levels: [Float] = []
     private(set) var isStarting = false
 
-    /// What was said, once, unless the keyboard is gone by then.
+    /// What was said, once, if the user finished here and the keyboard did not leave since. Otherwise the
+    /// text becomes a `PendingText`.
     @ObservationIgnored var onText: (String) -> Void = { _ in }
-    /// The microphone did not start, so the app has to record.
+    /// The microphone does not work here, so the app has to record.
     @ObservationIgnored var onUnavailable: () -> Void = {}
 
     private let core: SpeechCore
@@ -25,14 +22,19 @@ final class KeyboardDictation {
     private let settings: SettingsStore
     private let shared: SharedState
     private let inbox: NoteInbox
+    private let recordings: RecordingFolder
     private let copy: (String) -> Void
     private let recognition: RecognitionGuard
+    private let maxSamples: Int
     private let clock: () -> Date
     private let worker = Worker("recognition")
-    private let buffer: SampleBuffer
+    private var take: Take?
+    private var takeID = UUID()
+    private var silence = SilenceDetector()
     private var languages: [String] = []
     private var isMicrophoneBroken = false
     private var isDismissed = false
+    private var document: UUID?
 
     init(
         core: SpeechCore,
@@ -40,9 +42,10 @@ final class KeyboardDictation {
         settings: SettingsStore,
         shared: SharedState,
         inbox: NoteInbox,
+        recordings: RecordingFolder,
         recognition: RecognitionGuard,
         copy: @escaping (String) -> Void,
-        maxSamples: Int = KeyboardDictation.maxSamples,
+        maxSamples: Int = Take.maxSamples,
         clock: @escaping () -> Date = { .now }
     ) {
         self.core = core
@@ -50,91 +53,160 @@ final class KeyboardDictation {
         self.settings = settings
         self.shared = shared
         self.inbox = inbox
+        self.recordings = recordings
         self.recognition = recognition
         self.copy = copy
+        self.maxSamples = maxSamples
         self.clock = clock
-        buffer = SampleBuffer(limit: maxSamples, levelsPerSecond: Self.levelsPerSecond)
         microphone.onEvent = { [weak self] in self?.handle($0) }
     }
 
-    /// False when the app has to record instead.
-    func start() -> Bool {
+    /// False when the app has to record instead. `document` is the field that waits for the text.
+    func start(in document: UUID? = nil) -> Bool {
         guard status.phase == .idle, !isStarting else { return true }
-        let installed = core.installedPacks()
-        languages = settings.value.activeLanguages.filter { core.catalogue.isReady($0, installed: installed) }
+        languages = usableLanguages()
         guard !isMicrophoneBroken, recognition.isAllowed, !languages.isEmpty else { return false }
         status = DictationStatus()
         levels = []
+        silence = SilenceDetector()
         isDismissed = false
+        self.document = document
         isStarting = true
         microphone.start()
         return true
     }
 
+    /// `isTapped` when the user wants the text right here.
     @discardableResult
-    func finish() -> Task<Void, Never>? {
-        guard status.phase == .recording else { return nil }
+    func finish(isTapped: Bool) -> Task<Void, Never>? {
+        guard status.phase == .recording, let take = close() else { return nil }
         microphone.stop()
         status.phase = .transcribing
-        return Task { await transcribe(buffer.drain()) }
+        status.advice = nil
+        return Task { await finish(take, isTapped: isTapped) }
     }
 
     func discard() {
         guard status.phase == .recording || isStarting else { return }
         microphone.stop()
-        _ = buffer.drain()
+        close()?.discard()
+        recognition.end()
         isStarting = false
         status = DictationStatus()
     }
 
-    /// The keyboard leaves the screen. What was said still becomes a note.
+    /// The user chose another language.
+    func followLanguages() {
+        let chosen = usableLanguages()
+        guard let take, !chosen.isEmpty, chosen != languages else { return }
+        languages = chosen
+        take.reopen(stream(in: chosen))
+    }
+
+    /// The keyboard leaves the screen. What was said becomes a note, and text for the keyboard if it is back
+    /// soon.
     func dismiss() async {
         isDismissed = true
         if isStarting { discard() }
-        await finish()?.value
+        await finish(isTapped: false)?.value
         if status.phase == .idle { await worker.run { [core] in core.unload() } }
+    }
+
+    private func usableLanguages() -> [String] {
+        let installed = core.installedPacks()
+        return settings.value.activeLanguages.filter { core.catalogue.isReady($0, installed: installed) }
+    }
+
+    private func stream(in languages: [String]) -> @Sendable () throws -> SpeechStream {
+        let vocabulary = settings.value.vocabulary
+        return { [core] in try core.openStream(languages: languages, vocabulary: vocabulary) }
     }
 
     private func handle(_ event: MicrophoneEvent) {
         switch event {
         case .started where isStarting:
             isStarting = false
-            status.phase = .recording
+            begin()
         case .samples(let samples) where status.phase == .recording:
-            let outcome = samples.withUnsafeBufferPointer(buffer.append)
-            if let level = outcome.level { levels.append(level) }
-            if outcome.isFull { finish() }
+            hear(samples)
         case .stopped(let reason):
             Logger.loquara.error("The keyboard's microphone stopped: \(reason, privacy: .public)")
-            if isStarting {
-                isStarting = false
-                isMicrophoneBroken = true
-                onUnavailable()
+            if isStarting || (status.phase == .recording && !silence.hasHeardSound) {
+                giveUp()
             } else {
-                finish()
+                finish(isTapped: false)
             }
         default:
             break
         }
     }
 
-    private func transcribe(_ samples: [Float]) async {
-        let vocabulary = settings.value.vocabulary
+    private func begin() {
         recognition.begin()
-        let transcript = await worker.run { [core, languages] in
-            MemoryUse.log("before recognition")
-            defer { MemoryUse.log("after recognition") }
-            return try? core.transcribe(samples, languages: languages, vocabulary: vocabulary)
+        let id = UUID()
+        takeID = id
+        take = Take(
+            recording: recordings.begin(now: clock()),
+            recognition: worker,
+            maxSamples: maxSamples,
+            openStream: stream(in: languages)
+        ) { [weak self] event in
+            Task { @MainActor in self?.handle(event, of: id) }
         }
+        status = DictationStatus(phase: .recording, startedAt: clock())
+    }
+
+    private func hear(_ samples: [Float]) {
+        let heardBefore = silence.hasHeardSound
+        silence.hear(samples)
+        if silence.hasHeardSound {
+            if !heardBefore { recognition.microphoneWorks() }
+            take?.append(samples)
+        } else if silence.isSilent {
+            Logger.loquara.error("The keyboard's microphone delivers only silence")
+            recognition.microphoneIsSilent()
+            giveUp()
+        }
+    }
+
+    /// Nothing was heard yet, so nothing is lost by starting over in the app.
+    private func giveUp() {
+        discard()
+        isMicrophoneBroken = true
+        onUnavailable()
+    }
+
+    /// Events that are still on their way are ignored afterwards.
+    private func close() -> Take? {
+        defer { take = nil }
+        takeID = UUID()
+        return take
+    }
+
+    private func handle(_ event: Take.Event, of id: UUID) {
+        guard id == takeID else { return }
+        switch event {
+        case .levels(let new): levels += new
+        case .phrases(let phrases): status.phrases = phrases
+        case .advice(let advice): status.advice = advice
+        case .full: finish(isTapped: false)
+        }
+    }
+
+    private func finish(_ take: Take, isTapped: Bool) async {
+        let transcript = try? await take.finish()
+        MemoryUse.log("after recognition")
         recognition.end()
+        // The recording stays, and the app tries again.
         guard let transcript else { return fail(.recognitionFailed) }
+        defer { take.discard() }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return fail(.noSpeech) }
         inbox.put(
             NoteInbox.Entry(
                 text: text,
                 createdAt: clock(),
-                duration: Double(samples.count) / Double(SampleBuffer.sampleRate),
+                duration: take.recording.duration,
                 language: transcript.language,
                 trace: VoiceTrace(levels: levels).bars
             )
@@ -142,7 +214,13 @@ final class KeyboardDictation {
         shared.lastNote = text
         if settings.value.copyNotes { copy(text) }
         status = DictationStatus()
-        if !isDismissed { onText(text) }
+        if isTapped, !isDismissed {
+            onText(text)
+        } else {
+            shared.pending.offer(text, to: TextTarget(document: document), now: clock())
+            // This keyboard or its successor may be on the screen again.
+            DarwinNotification.stateChanged.post()
+        }
     }
 
     private func fail(_ error: DictationError) {

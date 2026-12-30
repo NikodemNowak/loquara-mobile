@@ -38,7 +38,7 @@ final class MemoryTests: XCTestCase {
         let clip = Data(try Data(contentsOf: file).dropFirst(headerSize)).withUnsafeBytes { bytes in
             bytes.bindMemory(to: Int16.self).map { Float($0) / 32_768 }
         }
-        return (0..<30 * SampleBuffer.sampleRate).map { clip[$0 % clip.count] }
+        return (0..<30 * Recording.sampleRate).map { clip[$0 % clip.count] }
     }
 }
 

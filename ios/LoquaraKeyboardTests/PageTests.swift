@@ -91,6 +91,22 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(events, ["ready", "started"])
     }
 
+    func testMicrophoneThatOpensAfterDiscardIsClosed() throws {
+        try startRecording()
+        page.evaluateScript(
+            """
+            stop(); messages = []; stoppedTracks = 0;
+            var open;
+            navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => { open = resolve; });
+            void start();
+            """
+        )
+        page.evaluateScript("stop()")
+        page.evaluateScript("open({ getTracks: () => [track], getAudioTracks: () => [track] })")
+        XCTAssertEqual(stoppedTracks, 1)
+        XCTAssertEqual(events, ["requested"], "never started")
+    }
+
     private var events: [String] {
         page.evaluateScript("messages.filter((m) => m.event).map((m) => m.reason ?? m.event)")
             .toArray() as? [String] ?? []
@@ -127,6 +143,14 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(events.last, "abandoned")
         hear(at: 3200)
         XCTAssertEqual(chunkCount, 1)
+    }
+
+    func testFailedMicrophoneStopsInsteadOfDeliveringSilence() throws {
+        try startRecording()
+        page.evaluateScript("track.readyState = 'ended'")
+        hear(at: 100)
+        XCTAssertEqual(chunkCount, 0)
+        XCTAssertEqual(events.last, "interrupted")
     }
 
     func testInterruptionStopsTheMicrophone() throws {

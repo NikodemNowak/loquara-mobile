@@ -1,26 +1,59 @@
 import Foundation
 
-/// Decides whether this phone can recognize speech within the keyboard's small memory limit.
+/// Remembers whether this phone lets the keyboard dictate by itself. Otherwise the app does it.
 struct RecognitionGuard {
     /// Measured with the largest packs, with some room to spare.
     static let neededMemory = 30 * 1_048_576
+    /// A single failure may have had another reason.
+    private static let maxFailures = 2
 
-    private static let key = "keyboardRecognitionInBuild"
+    private static let key = "keyboardRecognition"
     let defaults: UserDefaults
-    var build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+    /// An update of the app or of iOS gives the keyboard another chance.
+    var version = [
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "",
+        ProcessInfo.processInfo.operatingSystemVersionString,
+    ].joined(separator: " ")
     var availableMemory: () -> Int? = { MemoryUse.available }
 
-    /// False also after iOS once ended the keyboard while it was recognizing, until the app is updated.
+    private struct Record: Codable {
+        let version: String
+        /// Dictations that never ended, because iOS ended the keyboard first.
+        var unfinished = 0
+        /// Dictations in which the microphone delivered nothing.
+        var silent = 0
+    }
+
     var isAllowed: Bool {
-        defaults.string(forKey: Self.key) != build && availableMemory().map { $0 >= Self.neededMemory } ?? true
+        let record = record
+        return record.unfinished < Self.maxFailures && record.silent < Self.maxFailures
+            && availableMemory().map { $0 >= Self.neededMemory } ?? true
     }
 
     func begin() {
-        defaults.set(build, forKey: Self.key)
+        update { $0.unfinished += 1 }
     }
 
-    /// Never reached if iOS ends the process first.
     func end() {
-        defaults.removeObject(forKey: Self.key)
+        update { $0.unfinished = 0 }
+    }
+
+    func microphoneWorks() {
+        if record.silent > 0 { update { $0.silent = 0 } }
+    }
+
+    func microphoneIsSilent() {
+        update { $0.silent += 1 }
+    }
+
+    private var record: Record {
+        let stored = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+        return stored.flatMap { $0.version == version ? $0 : nil } ?? Record(version: version)
+    }
+
+    private func update(_ change: (inout Record) -> Void) {
+        var record = record
+        change(&record)
+        defaults.set(try? JSONEncoder().encode(record), forKey: Self.key)
     }
 }

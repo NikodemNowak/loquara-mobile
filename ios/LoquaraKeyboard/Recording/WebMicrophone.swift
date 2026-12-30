@@ -1,5 +1,4 @@
 import UIKit
-import os
 import WebKit
 
 /// iOS refuses its audio interfaces to keyboards, but web pages record in a process of WebKit. So a page
@@ -67,7 +66,6 @@ final class WebMicrophone: KeyboardMicrophone {
     }
 
     private func receive(_ message: Any) {
-        if let info = (message as? [String: String])?["info"] { Logger.loquara.notice("QA \(info, privacy: .public)") }
         if (message as? [String: String])?["event"] == "ready" {
             isReady = true
             if isWanted { startPage() }
