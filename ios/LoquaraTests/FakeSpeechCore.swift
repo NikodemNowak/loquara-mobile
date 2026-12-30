@@ -32,7 +32,10 @@ final class FakeSpeechCore: SpeechCore, @unchecked Sendable {
     private(set) var downloaded: [String] = []
     private(set) var heardLanguages: [String]?
     private(set) var heardVocabulary: [String]?
+    private(set) var heardSamples = 0
     private(set) var unloads = 0
+    /// Replaces the stream that is made of `transcribe`.
+    var stream: (() throws -> SpeechStream)?
 
     func installedPacks() -> Set<String> { installed }
 
@@ -54,8 +57,38 @@ final class FakeSpeechCore: SpeechCore, @unchecked Sendable {
     func transcribe(_ samples: [Float], languages: [String], vocabulary: [String]) throws -> Transcript {
         heardLanguages = languages
         heardVocabulary = vocabulary
+        heardSamples = samples.count
         guard let transcript else { throw RecognitionFailure(reason: "broken model") }
         return transcript
+    }
+
+    func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream {
+        try stream?() ?? SegmentStream(core: self, languages: languages, vocabulary: vocabulary)
+    }
+}
+
+/// Recognizes one phrase for every tenth of a second or more.
+final class FakeStream: SpeechStream, @unchecked Sendable {
+    private var coming: [String]
+    private var said: [String] = []
+    private let failsAfter: Int?
+    private(set) var heard = 0
+
+    init(phrases: [String], failsAfter: Int? = nil) {
+        coming = phrases
+        self.failsAfter = failsAfter
+    }
+
+    func push(_ samples: [Float]) throws -> StreamUpdate {
+        heard += samples.count
+        if let failsAfter, heard > failsAfter { throw RecognitionFailure(reason: "broken stream") }
+        guard !coming.isEmpty else { return StreamUpdate() }
+        said.append(coming.removeFirst())
+        return StreamUpdate(phrases: [said.last!])
+    }
+
+    func finish() throws -> Transcript {
+        Transcript(text: (said + coming).joined(separator: " "), language: "en")
     }
 }
 

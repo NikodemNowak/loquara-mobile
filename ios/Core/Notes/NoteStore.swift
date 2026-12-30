@@ -38,7 +38,8 @@ final class NoteStore {
         try insert(note)
         var saved = note
         saved.id = database.lastInsertedID
-        notes.insert(saved, at: 0)
+        // A recovered recording may be older than other notes.
+        notes.insert(saved, at: notes.firstIndex { $0.createdAt <= saved.createdAt } ?? notes.endIndex)
         return saved
     }
 

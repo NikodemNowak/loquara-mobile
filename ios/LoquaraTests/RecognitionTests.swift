@@ -42,7 +42,7 @@ final class RecognitionTests: XCTestCase {
         XCTAssertTrue(english.text.contains("satellite"), english.text)
         print("Recognized: \(polish) \(english)")
 
-        let silence = [Float](repeating: 0, count: SampleBuffer.sampleRate)
+        let silence = [Float](repeating: 0, count: Recording.sampleRate)
         XCTAssertEqual(try core.transcribe(silence, languages: ["pl"], vocabulary: []), Transcript())
         core.unload()
         XCTAssertThrowsError(try core.transcribe(try samples("pl"), languages: ["ja"], vocabulary: []))

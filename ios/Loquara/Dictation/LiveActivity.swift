@@ -8,6 +8,7 @@ final class LiveActivity {
     private static let previewLength = 80
 
     private var current: Activity<DictationActivity>?
+    private var startedAt = Date.now
 
     init() {
         // If iOS killed the app while it was recording, its activity would stay there.
@@ -16,16 +17,32 @@ final class LiveActivity {
         }
     }
 
-    func start() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        current = try? Activity.request(
-            attributes: DictationActivity(startedAt: .now),
-            content: Self.content(.recording)
-        )
+    /// Reuses the activity of a standby, as iOS allows no new one in the background. False when the user
+    /// turned Live Activities off.
+    @discardableResult
+    func start() async -> Bool {
+        startedAt = .now
+        let content = content(.recording)
+        if let current, current.activityState == .active {
+            await current.update(content)
+            return true
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+        current = try? Activity.request(attributes: DictationActivity(startedAt: startedAt), content: content)
+        return current != nil
+    }
+
+    func showPaused(_ isPaused: Bool) async {
+        await current?.update(content(.recording, isPaused: isPaused))
     }
 
     func showTranscribing() async {
-        await current?.update(Self.content(.transcribing))
+        await current?.update(content(.transcribing))
+    }
+
+    /// Shows the outcome until the microphone closes.
+    func showStandby(until end: Date, after state: DictationState) async {
+        await current?.update(outcome(state, standsByUntil: end))
     }
 
     func discard() {
@@ -38,19 +55,31 @@ final class LiveActivity {
     func finish(_ state: DictationState) async {
         guard let ended = current else { return }
         current = nil
-        let content =
-            if let error = state.error {
-                Self.content(.failed, error.message)
-            } else {
-                Self.content(.done, String((state.lastNote?.text ?? "").prefix(Self.previewLength)))
-            }
-        await ended.end(content, dismissalPolicy: .after(.now + Self.secondsToRead))
+        await ended.end(outcome(state), dismissalPolicy: .after(.now + Self.secondsToRead))
     }
 
-    private static func content(
-        _ stage: DictationActivity.Stage,
-        _ text: String = ""
+    private func outcome(
+        _ state: DictationState,
+        standsByUntil: Date? = nil
     ) -> ActivityContent<DictationActivity.ContentState> {
-        ActivityContent(state: DictationActivity.ContentState(stage: stage, text: text), staleDate: nil)
+        if let error = state.error { return content(.failed, error.message, standsByUntil: standsByUntil) }
+        let preview = String((state.lastNote?.text ?? "").prefix(Self.previewLength))
+        return content(.done, preview, standsByUntil: standsByUntil)
+    }
+
+    private func content(
+        _ stage: DictationActivity.Stage,
+        _ text: String = "",
+        isPaused: Bool = false,
+        standsByUntil: Date? = nil
+    ) -> ActivityContent<DictationActivity.ContentState> {
+        let state = DictationActivity.ContentState(
+            stage: stage,
+            text: text,
+            startedAt: startedAt,
+            isPaused: isPaused,
+            standsByUntil: standsByUntil
+        )
+        return ActivityContent(state: state, staleDate: nil)
     }
 }

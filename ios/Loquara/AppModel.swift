@@ -41,6 +41,8 @@ final class AppModel {
             settings: settings,
             notes: notes,
             shared: state,
+            signal: .group,
+            recordings: .app,
             copy: { UIPasteboard.general.string = $0 }
         )
         recording = DictationController(
@@ -54,11 +56,15 @@ final class AppModel {
         informKeyboard()
         observeSystem()
         takeKeyboardNotes()
+        recoverRecordings()
     }
+
+    /// Without the App Group the keyboard and the app cannot reach each other: only the clipboard is left.
+    var reachesKeyboard: Bool { AppGroup.isAvailable }
 
     func delete(_ note: Note) {
         notes.delete(note.id)
-        state.pending.forget(noteID: note.id)
+        state.pending.forget(note.text)
         deletedNote = note
     }
 
@@ -88,28 +94,43 @@ final class AppModel {
         NoteInbox.group.empty { try notes.add(contentsOf: $0.map(Note.init)) }
     }
 
+    /// From an app or a keyboard that iOS closed before the note was saved.
+    private func recoverRecordings() {
+        Task { await dictation.recover(from: [.app, .keyboard]) }
+    }
+
     private func informKeyboard() {
         notes.onChange = { [state] in state.lastNote = $0.first?.text }
         notes.onChange(notes.notes)
-        settings.onChange = { [state, packs] in state.languages = $0.languages.compactMap(packs.catalogue.language) }
+        settings.onChange = { [state, packs, dictation] in
+            state.languages = $0.languages.compactMap(packs.catalogue.language)
+            Task { await dictation.followLanguages() }
+        }
         settings.onChange(settings.value)
     }
 
     private func observeSystem() {
-        for notification in [DarwinNotification.settingsChanged, .finishRequested, .discardRequested] {
-            notification.startReceiving()
-        }
+        let requests: [DarwinNotification] = [
+            .settingsChanged, .keyboardAppeared, .startRequested, .finishRequested, .discardRequested,
+        ]
+        for request in requests { request.startReceiving() }
         let center = NotificationCenter.default
         observers = [
             center.observe(DarwinNotification.settingsChanged.name) { [weak self] _ in self?.settings.reload() },
             center.observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in
                 self?.settings.reload()
                 self?.takeKeyboardNotes()
+                self?.recoverRecordings()
                 self?.downloadMissing()
+                self?.loadModel()
             },
             center.observe(UIApplication.didEnterBackgroundNotification) { [weak self] _ in self?.releaseModel() },
             center.observe(UIApplication.didReceiveMemoryWarningNotification) { [weak self] _ in self?.releaseModel() },
         ]
+    }
+
+    private func loadModel() {
+        Task { await dictation.preload() }
     }
 
     private func releaseModel() {

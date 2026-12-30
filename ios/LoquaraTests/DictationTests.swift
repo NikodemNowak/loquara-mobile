@@ -7,8 +7,10 @@ final class DictationTests: XCTestCase {
     private let sandbox = Sandbox()
     private let core = FakeSpeechCore()
     private var copied: [String] = []
-    private let now = Date(timeIntervalSince1970: 5)
-    private let twoSeconds = [Float](repeating: 0, count: 2 * SampleBuffer.sampleRate)
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+    private let twoSeconds = [Float](repeating: 0.5, count: 2 * Recording.sampleRate)
+    private lazy var signal = LiveSignal(file: sandbox.folder.appending(path: "signal"))
+    private lazy var recordings = RecordingFolder(url: sandbox.folder.appending(path: "recordings"))
     private lazy var shared = SharedState(defaults: sandbox.defaults)
     private lazy var settings = SettingsStore(file: sandbox.settingsFile)
     private lazy var notes = try! NoteStore(path: ":memory:")
@@ -19,6 +21,8 @@ final class DictationTests: XCTestCase {
         settings: settings,
         notes: notes,
         shared: shared,
+        signal: signal,
+        recordings: recordings,
         copy: { [unowned self] in copied.append($0) },
         clock: { [now] in now }
     )
@@ -27,16 +31,38 @@ final class DictationTests: XCTestCase {
         await packs.add(["pl", "en"]).value
     }
 
-    func testSpeechBecomesACopiedNote() async {
+    private func dictate() async {
+        let sink = dictation.open(await packs.usableLanguages())
+        dictation.onRecordingStarted()
+        twoSeconds.withUnsafeBufferPointer(sink)
+        dictation.onTranscribing()
+        await dictation.finish()
+    }
+
+    private var savedRecordings: Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: recordings.url.path()).count) ?? 0
+    }
+
+    private func wait(until condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition())
+    }
+
+    func testSpeechBecomesACopiedNote() async throws {
         core.transcript = Transcript(text: " Cześć. ", language: "pl")
         settings.update { $0.withTerm("Łucja") }
+        let sink = dictation.open(await packs.usableLanguages())
         dictation.onRecordingStarted()
         XCTAssertEqual(shared.status.phase, .recording)
-        dictation.onLevel(0.5)
+        XCTAssertTrue(signal.isAlive)
+        XCTAssertEqual(savedRecordings, 1)
+        twoSeconds.withUnsafeBufferPointer(sink)
+        try await wait { dictation.levels.count == 60 }
+        XCTAssertEqual(signal.levelCount, 60)
         dictation.onTranscribing()
-        await dictation.transcribe(twoSeconds)
+        await dictation.finish()
 
-        let trace = VoiceTrace(levels: [0.5])
+        let trace = VoiceTrace(levels: dictation.levels)
         let note = Note(id: 1, text: "Cześć.", createdAt: now, duration: 2, language: "pl", trace: trace)
         XCTAssertEqual(notes.notes, [note])
         XCTAssertEqual(dictation.state, DictationState(lastNote: note))
@@ -44,36 +70,96 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(core.heardLanguages, ["pl", "en"])
         XCTAssertEqual(core.heardVocabulary, ["Łucja"])
         XCTAssertEqual(shared.status, DictationStatus())
-        XCTAssertNil(shared.pending.take(now: now))
+        XCTAssertNil(shared.pending.takeAnywhere(now: now))
+        XCTAssertEqual(savedRecordings, 0)
     }
 
     func testTextForTheKeyboardIsOffered() async {
         core.transcript = Transcript(text: "Hi.", language: "en")
-        shared.pending.expect(forKeyboard: true)
-        await dictation.transcribe(twoSeconds)
-        XCTAssertEqual(shared.pending.take(now: now), "Hi.")
+        let field = TextTarget(document: UUID())
+        shared.pending.expect(field)
+        await dictate()
+        XCTAssertEqual(shared.pending.take(at: field, now: now), "Hi.")
     }
 
     func testCopyingCanBeTurnedOff() async {
         settings.update { $0.with(\.copyNotes, false) }
         core.transcript = Transcript(text: "Hi.", language: "en")
-        await dictation.transcribe(twoSeconds)
+        await dictate()
         XCTAssertEqual(copied, [])
     }
 
     func testSilenceAndFailuresAreExplainedAndMakeNoNote() async {
-        await dictation.transcribe(twoSeconds)
+        await dictate()
         XCTAssertEqual(dictation.state, DictationState(error: .noSpeech))
         XCTAssertEqual(shared.status.error, .noSpeech)
 
         core.transcript = nil
-        await dictation.transcribe(twoSeconds)
+        await dictate()
         XCTAssertEqual(dictation.state.error, .recognitionFailed)
+        XCTAssertEqual(savedRecordings, 1, "tried again at the next launch")
 
-        for code in ["pl", "en"] { await packs.remove(code).value }
-        await dictation.transcribe(twoSeconds)
-        XCTAssertEqual(dictation.state.error, .noLanguage)
         XCTAssertEqual(notes.notes, [])
+    }
+
+    func testWordsAppearWhileSomebodySpeaks() async throws {
+        core.stream = { FakeStream(phrases: ["One.", "Two."]) }
+        let sink = dictation.open(["pl"])
+        dictation.onRecordingStarted()
+        [Float](repeating: 0.5, count: Recording.sampleRate / 5).withUnsafeBufferPointer(sink)
+        try await wait { dictation.state.phrases == ["One."] }
+        [Float](repeating: 0.5, count: Recording.sampleRate / 5).withUnsafeBufferPointer(sink)
+        try await wait { dictation.state.phrases == ["One.", "Two."] }
+        XCTAssertEqual(shared.status.phrases, ["One.", "Two."])
+        await dictation.finish()
+        XCTAssertEqual(notes.notes.map(\.text), ["One. Two."])
+    }
+
+    func testPauseReachesTheKeyboard() {
+        dictation.onPaused(true)
+        XCTAssertFalse(dictation.state.isPaused, "nothing is recorded")
+        dictation.onRecordingStarted()
+        dictation.onPaused(true)
+        XCTAssertTrue(shared.status.isPaused)
+        dictation.onTranscribing()
+        XCTAssertFalse(shared.status.isPaused)
+    }
+
+    func testAnotherLanguageStartsRecognitionOver() async throws {
+        core.transcript = Transcript(text: "Hi.", language: "en")
+        let sink = dictation.open(["pl", "en"])
+        dictation.onRecordingStarted()
+        twoSeconds.withUnsafeBufferPointer(sink)
+        settings.update { $0.with(\.language, "en") }
+        await dictation.followLanguages()
+        await dictation.finish()
+        XCTAssertEqual(core.heardLanguages, ["en"])
+        XCTAssertEqual(core.heardSamples, twoSeconds.count)
+    }
+
+    func testDiscardedRecordingIsDeleted() {
+        _ = dictation.open(["pl"])
+        dictation.onRecordingStarted()
+        XCTAssertEqual(savedRecordings, 1)
+        dictation.discard()
+        XCTAssertEqual(savedRecordings, 0)
+        XCTAssertFalse(dictation.state.phase == .recording)
+    }
+
+    func testRecordingCutOffByACrashBecomesANote() async {
+        let spokenAt = now - 60
+        recordings.begin(now: spokenAt).append(twoSeconds)
+        core.transcript = Transcript(text: "Saved.", language: "en")
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes, [], "it may still be written to")
+
+        for file in try! FileManager.default.contentsOfDirectory(at: recordings.url, includingPropertiesForKeys: nil) {
+            try! FileManager.default.setAttributes([.modificationDate: spokenAt], ofItemAtPath: file.path())
+        }
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes, [Note(id: 1, text: "Saved.", createdAt: spokenAt, duration: 2, language: "en")])
+        XCTAssertEqual(savedRecordings, 0)
+        XCTAssertEqual(copied, [], "nobody expects it on the clipboard")
     }
 
     func testStateOfAKilledAppIsCleared() {
@@ -86,37 +172,12 @@ final class DictationTests: XCTestCase {
         dictation.onRecordingStarted()
         await dictation.unloadIfIdle()
         XCTAssertEqual(core.unloads, 0)
-        dictation.onDiscarded()
+        dictation.discard()
+        dictation.isStandingBy = true
+        await dictation.unloadIfIdle()
+        XCTAssertEqual(core.unloads, 0)
+        dictation.isStandingBy = false
         await dictation.unloadIfIdle()
         XCTAssertEqual(core.unloads, 1)
-    }
-}
-
-final class SampleBufferTests: XCTestCase {
-    private func append(_ count: Int, to buffer: SampleBuffer) -> SampleBuffer.Outcome {
-        [Float](repeating: 1, count: count).withUnsafeBufferPointer(buffer.append)
-    }
-
-    func testKeepsSamplesUpToTheLimit() {
-        let buffer = SampleBuffer(limit: 250)
-        XCTAssertFalse(append(100, to: buffer).isFull)
-        XCTAssertFalse(append(100, to: buffer).isFull)
-        XCTAssertTrue(append(100, to: buffer).isFull)
-        XCTAssertEqual(buffer.drain().count, 250)
-        XCTAssertEqual(buffer.drain(), [])
-        XCTAssertFalse(append(100, to: buffer).isFull)
-    }
-
-    func testMeasuresLoudnessOnceEnoughCame() {
-        let buffer = SampleBuffer()
-        XCTAssertNil(append(900, to: buffer).level)
-        XCTAssertEqual(append(100, to: buffer).level, 1)
-        XCTAssertNil(append(900, to: buffer).level)
-    }
-
-    func testLoudnessGoesFromSilenceToFullScale() {
-        XCTAssertEqual(SampleBuffer.loudness([]), 0)
-        XCTAssertEqual(SampleBuffer.loudness([0, 0]), 0)
-        XCTAssertEqual(SampleBuffer.loudness([-1, 1]), 1)
     }
 }

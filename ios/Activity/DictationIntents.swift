@@ -1,14 +1,48 @@
 import AppIntents
 import Foundation
 
-/// For the Action Button, Control Center, Lock Screen and Shortcuts.
+/// For the Action Button, Control Center, Lock Screen and Shortcuts. Dictates without opening the app: iOS
+/// lets an `AudioRecordingIntent` use the microphone in the background while a Live Activity runs.
 ///
-/// Compiled into both the app and the widget extension: iOS only honours `openAppWhenRun` for a
-/// control when the app contains the same intent.
-///
-/// `perform()` may run while the app is still inactive, when iOS refuses to start the microphone. So
-/// it only leaves a request, which the app takes once it is active.
-struct ToggleDictationIntent: AppIntent {
+/// Compiled into the app and the widget extension, which offers it as a control. iOS performs it in the app.
+@available(iOS 18, *)
+struct ToggleDictationIntent: AudioRecordingIntent, LiveActivityIntent {
+    static let title: LocalizedStringResource = "intent_ios_dictate"
+    static let description = IntentDescription("intent_ios_dictate_body")
+
+    @available(iOS 26, *)
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
+
+    @available(iOS 27, *)
+    static var allowedExecutionTargets: IntentExecutionTargets { .main }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOQUARA_APP
+            let dictation = AppModel.shared.recording
+            guard await !dictation.toggleFromIntent() else { return .result() }
+            // iOS refused the microphone, or something has to be explained or allowed first.
+            SharedState.group.toggleRequest.leave()
+            if #available(iOS 26, *) {
+                try await continueInForeground(alwaysConfirm: false)
+                dictation.takeRequest()
+            } else {
+                throw needsToContinueInForegroundError { dictation.takeRequest() }
+            }
+        #endif
+        return .result()
+    }
+}
+
+#if LOQUARA_APP
+    @available(iOS, introduced: 18, deprecated: 26)
+    extension ToggleDictationIntent: ForegroundContinuableIntent {}
+#endif
+
+/// The same for iOS 17, which starts the microphone only in an open app. `perform()` may run before the app
+/// is active, so it only leaves a request.
+@available(iOS, introduced: 17, obsoleted: 18)
+struct OpenAndDictateIntent: AppIntent {
     static let title: LocalizedStringResource = "intent_ios_dictate"
     static let description = IntentDescription("intent_ios_dictate_body")
     static let openAppWhenRun = true
@@ -16,18 +50,23 @@ struct ToggleDictationIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         SharedState.group.toggleRequest.leave()
-        NotificationCenter.default.post(name: .toggleRequested, object: nil)
+        #if LOQUARA_APP
+            AppModel.shared.recording.takeRequest()
+        #endif
         return .result()
     }
 }
 
-/// Buttons of the Live Activity. They reach the recording app the same way the keyboard does.
+/// Buttons of the Live Activity.
 struct FinishDictationIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "record_finish"
     static let isDiscoverable = false
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        DarwinNotification.finishRequested.post()
+        #if LOQUARA_APP
+            await AppModel.shared.recording.finish()?.value
+        #endif
         return .result()
     }
 }
@@ -36,13 +75,25 @@ struct DiscardDictationIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "record_discard"
     static let isDiscoverable = false
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        DarwinNotification.discardRequested.post()
+        #if LOQUARA_APP
+            AppModel.shared.recording.discard()
+        #endif
         return .result()
     }
 }
 
-extension Notification.Name {
-    /// Within the app: an App Intent left a toggle request.
-    static let toggleRequested = Notification.Name("io.loquara.mobile.toggleRequested")
+/// Closes the microphone the app keeps open for the keyboard.
+struct EndStandbyIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "standby_off"
+    static let isDiscoverable = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOQUARA_APP
+            AppModel.shared.recording.endStandby()
+        #endif
+        return .result()
+    }
 }
