@@ -38,6 +38,7 @@ class DictationService : Service() {
         const val ACTION_START = "io.loquara.mobile.START_DICTATION"
         const val ACTION_STOP = "io.loquara.mobile.STOP_DICTATION"
         const val ACTION_TOGGLE = "io.loquara.mobile.TOGGLE_DICTATION"
+        const val MIC_BLOCKED = "Android zablokował mikrofon w tle. Dotknij mikrofonu, aby rozpocząć tutaj."
         private const val CHANNEL_ID = "loquara_dictation"
         private const val NOTIF_ID = 1001
         private const val SAMPLE_RATE = 16_000
@@ -184,7 +185,9 @@ class DictationService : Service() {
                 startForeground(NOTIF_ID, notification)
             }
         }.onFailure { err ->
-            DictationStore.setError(err.message ?: "Nie można uruchomić usługi mikrofonu")
+            DictationStore.setError(
+                if (err is SecurityException) MIC_BLOCKED else err.message ?: "Nie można uruchomić usługi mikrofonu"
+            )
             stopSelf()
         }.isSuccess
         if (!startedForeground) return

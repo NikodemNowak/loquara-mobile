@@ -2,6 +2,7 @@ package io.loquara.mobile.service
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
@@ -39,20 +40,18 @@ class LoquaraTileService : TileService() {
     override fun onClick() {
         super.onClick()
         DictationStore.init(this)
-        val recording = DictationStore.state.value.isRecording
-        if (!recording && !DictationService.canStart(this)) {
-            openApp()
-            return
+        val state = DictationStore.state.value
+        when {
+            state.isRecording -> runCatching { DictationService.toggle(this) }
+            state.isTranscribing -> Unit
+            DictationService.canStart(this) -> open(Intent(this, DictationStartActivity::class.java))
+            else -> open(MainActivity.startDictationIntent(this))
         }
-        // Android may refuse a microphone service started from the background; the app can then
-        // start it itself because it is visible.
-        runCatching { DictationService.toggle(this) }.onFailure { openApp() }
-        updateTile(DictationStore.state.value.isRecording)
     }
 
     @SuppressLint("StartActivityAndCollapseDeprecated")
-    private fun openApp() {
-        val intent = MainActivity.startDictationIntent(this)
+    private fun open(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startActivityAndCollapse(
                 PendingIntent.getActivity(
