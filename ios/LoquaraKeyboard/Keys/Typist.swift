@@ -25,6 +25,8 @@ struct Typist {
     private var spacedAt: TimeInterval?
     /// Something was typed on this page, so a space leads back to the letters.
     private var hasTyped = false
+    /// The text before the cursor that shift already answers to.
+    private var known: String?
 
     init(field: KeyField = KeyField()) {
         self.field = field
@@ -32,11 +34,16 @@ struct Typist {
     }
 
     /// The text around the cursor changed, or another field took over.
+    ///
+    /// Fields report late, so what is known already must not undo a shift pressed since.
     mutating func update(field new: KeyField, before: String?) {
         if new != field {
             field = new
             show(new.page)
+        } else if known == before ?? "" {
+            return
         }
+        known = before ?? ""
         guard shift != .locked else { return }
         shift = Self.needsCapital(after: before, field.capitals) ? .once : .off
     }

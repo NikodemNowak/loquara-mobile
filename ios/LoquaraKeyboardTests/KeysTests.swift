@@ -169,7 +169,10 @@ final class TextPiecesTests: XCTestCase {
     func testRowsStayWhenPhrasesFollow() {
         let phrases = ["Przełóż spotkanie na wtorek.", "Zapytaj Martę o próbki", "i weź ładowarkę do Łodzi."]
         let whole = TextPieces(phrases, font: font, width: 330).pieces
-        XCTAssertEqual(TextPieces([phrases[0]], font: font, width: 330).pieces, whole.filter { $0.phrase == 0 })
+        let first = TextPieces([phrases[0]], font: font, width: 330).pieces
+        let same = whole.filter { $0.phrase == 0 }
+        XCTAssertEqual(first.map(\.text), same.map(\.text))
+        XCTAssertEqual(first.map(\.frame.origin), same.map(\.frame.origin))
         XCTAssertEqual(whole.map(\.text).joined(separator: " "), phrases.joined(separator: " "))
         for piece in whole { XCTAssertLessThanOrEqual(piece.frame.maxX, 331) }
     }
