@@ -78,7 +78,7 @@ impl Recognizer {
         if samples.is_empty() {
             return Ok(Transcript::default());
         }
-        let samples = audio::normalize(samples);
+        let samples = audio::condition(samples);
         let language = match languages {
             [] => return Err("no language selected".to_owned()),
             [only] => (*only).to_owned(),
