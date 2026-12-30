@@ -31,4 +31,12 @@ enum DictationError: String, Codable {
 struct DictationStatus: Codable, Equatable {
     var phase = DictationPhase.idle
     var error: DictationError?
+    var startedAt: Date?
+    /// Pieces of text recognized so far, in order. They do not change once they are here.
+    var phrases: [String] = []
+    /// Another app or a call holds the microphone; recording goes on afterwards.
+    var isPaused = false
+    var advice: SoundAdvice?
+    /// The app holds the microphone open, so a dictation can start without opening it.
+    var isStandingBy = false
 }

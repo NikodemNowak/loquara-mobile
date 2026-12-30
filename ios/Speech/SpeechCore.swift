@@ -14,6 +14,24 @@ struct RecognitionFailure: Error {
     let reason: String
 }
 
+/// What a stream made of the samples pushed last.
+struct StreamUpdate: Codable, Equatable {
+    /// New pieces of text; the ones before never change.
+    var phrases: [String] = []
+    /// Loudness from 0 to 1.
+    var level: Float = 0
+    var advice: SoundAdvice?
+}
+
+/// Recognizes while somebody speaks. Used from one thread at a time.
+protocol SpeechStream: AnyObject, Sendable {
+    /// 16 kHz mono samples.
+    func push(_ samples: [Float]) throws -> StreamUpdate
+
+    /// The whole text. The stream is over afterwards.
+    func finish() throws -> Transcript
+}
+
 /// Speech recognition on this device. Calls block, so keep them off the main thread.
 protocol SpeechCore: Sendable {
     var catalogue: Catalogue { get }

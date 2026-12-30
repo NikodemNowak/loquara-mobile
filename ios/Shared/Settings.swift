@@ -9,6 +9,12 @@ struct Settings: Codable, Equatable {
     var vocabulary: [String] = []
     var copyNotes = true
     var onboarded = false
+    var microphone = MicrophoneChoice.automatic
+    /// Only for text the keyboard inserts.
+    var style = TextStyle.plain
+    /// How long the app keeps the microphone open after a dictation from the keyboard, so that the next
+    /// one starts without opening the app. 0 turns it off.
+    var standbyMinutes = 5
 
     var detectsLanguage: Bool { language == nil && languages.count > 1 }
 
@@ -59,7 +65,10 @@ extension Settings {
             language: language.flatMap { languages.contains($0) ? $0 : nil },
             vocabulary: try values.decodeIfPresent([String].self, forKey: .vocabulary) ?? [],
             copyNotes: try values.decodeIfPresent(Bool.self, forKey: .copyNotes) ?? true,
-            onboarded: try values.decodeIfPresent(Bool.self, forKey: .onboarded) ?? false
+            onboarded: try values.decodeIfPresent(Bool.self, forKey: .onboarded) ?? false,
+            microphone: try values.decodeIfPresent(MicrophoneChoice.self, forKey: .microphone) ?? .automatic,
+            style: try values.decodeIfPresent(TextStyle.self, forKey: .style) ?? .plain,
+            standbyMinutes: try values.decodeIfPresent(Int.self, forKey: .standbyMinutes) ?? 5
         )
     }
 }

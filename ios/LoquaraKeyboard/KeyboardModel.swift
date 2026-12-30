@@ -7,6 +7,8 @@ import Observation
 final class KeyboardModel {
     /// The keyboard's own dictation, or the one that runs in the app.
     var status: DictationStatus { dictation.status == DictationStatus() ? appStatus : dictation.status }
+    /// Loudness of the running recording from 0 to 1, about 30 times a second, newest last.
+    var levels: [Float] { dictation.levels }
     private var appStatus = DictationStatus()
     private(set) var hasNote = false
     private(set) var languages: [Language] = []

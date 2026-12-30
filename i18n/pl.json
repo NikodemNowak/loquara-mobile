@@ -9,7 +9,6 @@
   "common_share": "Udostępnij",
   "common_try_again": "Spróbuj ponownie",
   "common_undo": "Cofnij",
-
   "onboarding_title": "Mówisz i masz tekst.",
   "onboarding_body": "Rób notatki i pisz głosem w każdej aplikacji. Nagrania nie opuszczają tego telefonu.",
   "onboarding_languages_title": "W jakich językach mówisz?",
@@ -18,7 +17,6 @@
   "onboarding_microphone_title": "Zezwól na mikrofon",
   "onboarding_microphone_body": "Loquara słucha tylko wtedy, gdy dyktujesz.",
   "onboarding_microphone_button": "Zezwól na mikrofon",
-
   "notes_title": "Notatki",
   "notes_search": "Szukaj w notatkach",
   "notes_empty_title": "Pierwsza notatka czeka na jedno dotknięcie",
@@ -29,13 +27,11 @@
   "notes_copied": "Skopiowano",
   "notes_deleted": "Usunięto notatkę",
   "notes_ios_text": "Tekst notatki",
-
   "record_start": "Dyktuj",
   "record_finish": "Gotowe",
   "record_discard": "Odrzuć",
   "record_listening": "Słucham",
   "record_transcribing": "Zapisuję",
-
   "languages_title": "Języki",
   "languages_yours": "Twoje języki",
   "languages_dictate_in": "Język dyktowania",
@@ -49,12 +45,10 @@
   "languages_included": "Nie trzeba nic pobierać",
   "languages_remove": "Usuń: {language}",
   "languages_preparing": "Twój język jeszcze się pobiera.",
-
   "vocabulary_title": "Słownik",
   "vocabulary_body": "Dodaj nazwy i terminy, które Loquara ma zapisywać poprawnie.",
   "vocabulary_add": "Dodaj słowo lub nazwę",
   "vocabulary_remove": "Usuń: {term}",
-
   "settings_title": "Ustawienia",
   "settings_copy": "Kopiuj każdą notatkę",
   "settings_copy_body": "Nowy tekst od razu trafia do schowka.",
@@ -68,7 +62,6 @@
   "settings_source": "Kod źródłowy",
   "settings_licenses": "Licencje",
   "settings_version": "Wersja {version}",
-
   "anywhere_title": "Dyktuj w każdej aplikacji",
   "anywhere_keyboard": "Klawiatura Loquara",
   "anywhere_on": "Włączona",
@@ -84,7 +77,6 @@
   "anywhere_ios_action_button_body": "W Ustawieniach otwórz Przycisk czynności, wybierz Skrót, a potem Dyktuj z Loquara.",
   "anywhere_ios_control": "Centrum sterowania",
   "anywhere_ios_control_body": "Otwórz Centrum sterowania, przytrzymaj puste miejsce, dotknij Dodaj element i wybierz Loquara.",
-
   "keyboard_name": "Loquara głosowa",
   "keyboard_paste_last": "Wklej ostatnią notatkę",
   "keyboard_backspace": "Usuń znak",
@@ -94,7 +86,6 @@
   "keyboard_ios_full_access": "Aby tu dyktować, zezwól Loquara na pełny dostęp w Ustawieniach.",
   "keyboard_ios_return": "Wróć do swojej aplikacji i mów.",
   "keyboard_ios_next": "Następna klawiatura",
-
   "notification_channel": "Dyktowanie",
   "notification_listening": "Loquara słucha",
   "notification_body": "Tekst trafi do schowka i do notatek.",
@@ -103,7 +94,6 @@
   "intent_ios_dictate_body": "Zaczyna dyktowanie albo je kończy, jeśli już mówisz.",
   "intent_ios_phrase": "Dyktuj w {app}",
   "ios_microphone_reason": "Loquara zamienia Twoją mowę na tekst na tym telefonie.",
-
   "error_microphone_denied": "Loquara nie ma dostępu do mikrofonu. Możesz to zmienić w ustawieniach telefonu.",
   "error_microphone_blocked": "Telefon zablokował mikrofon w tle. Dotknij mikrofonu tutaj.",
   "error_microphone_failed": "Mikrofon się nie uruchomił. Zamknij inne aplikacje, które nagrywają, i spróbuj ponownie.",
@@ -112,5 +102,24 @@
   "error_recognition": "Nie udało się zamienić tego nagrania na tekst. Spróbuj ponownie.",
   "error_network": "Pobieranie nie powiodło się. Sprawdź połączenie z internetem.",
   "error_storage": "Za mało wolnego miejsca na ten język.",
-  "error_download": "Pobieranie nie powiodło się."
+  "error_download": "Pobieranie nie powiodło się.",
+  "advice_silent": "Mikrofon milczy. Zamknij inne aplikacje, które nagrywają.",
+  "advice_too_quiet": "Słabo Cię słychać. Podejdź bliżej.",
+  "advice_too_noisy": "Wokół jest głośno. Podejdź bliżej.",
+  "advice_too_loud": "Za głośno. Odsuń się trochę.",
+  "microphone_title": "Mikrofon",
+  "microphone_automatic": "Automatycznie",
+  "microphone_phone": "Telefon",
+  "microphone_headset": "Słuchawki",
+  "microphone_body": "Automatycznie wybiera słuchawki, a gdy telefon słyszy Cię lepiej, przełącza się na niego.",
+  "style_plain": "Zwykły",
+  "style_message": "Wiadomość",
+  "style_list": "Lista",
+  "standby_title": "Gotowość",
+  "standby_body": "Po dyktowaniu z klawiatury Loquara trzyma mikrofon otwarty jeszcze przez chwilę, żeby następne zaczęło się od razu. W tym czasie nic nie nagrywa.",
+  "standby_off": "Wyłączona",
+  "standby_minutes": "{count} min",
+  "standby_active": "Gotowa do dyktowania",
+  "record_paused": "Pauza. Nagrywanie ruszy dalej, gdy mikrofon się zwolni.",
+  "record_copied": "Skopiowano"
 }

@@ -6,6 +6,11 @@ struct DictationState: Equatable {
     var phase = DictationPhase.idle
     /// When recording began.
     var startedAt: Date?
+    /// Pieces of text recognized so far, in order. They do not change once they are here.
+    var phrases: [String] = []
+    /// Another app or a call holds the microphone; recording goes on afterwards.
+    var isPaused = false
+    var advice: SoundAdvice?
     /// Why the last dictation failed, until dismissed or the next one starts.
     var error: DictationError?
     /// The note made by the last dictation.
