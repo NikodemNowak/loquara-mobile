@@ -73,4 +73,5 @@ jobs:
           cargo build --release -p loquara-core --example memory
           B=target/release/examples/memory; M=$RUNNER_TEMP/models; $B $M
           for F in 0 1; do for T in 2 4; do $B $M $F pl 30 $T; $B $M $F en,pl 30 $T; done; done
+          $B $M 1 pl 60 2 live; $B $M 1 en,pl 60 2 live
           $B $M 1 pl 120 2; $B $M 1 pl 600 2; $B $M 1 en,pl 600 2

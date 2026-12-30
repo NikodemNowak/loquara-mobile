@@ -1,5 +1,7 @@
-use loquara_core::{recognizer::Recognizer, store};
+use loquara_core::{recognizer::Recognizer, store, stream::Stream};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 #[cfg(target_vendor = "apple")]
 unsafe extern "C" {
     fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
@@ -19,6 +21,33 @@ fn footprint() -> (f64, f64) {
 fn show(what: &str) {
     let (now, peak) = footprint();
     println!("MEM {what:28} now {now:6.1} MB  peak {peak:6.1} MB");
+}
+fn live(recognizer: Recognizer, langs: &[&str], samples: &[f32]) {
+    let recognizer = Arc::new(Mutex::new(recognizer));
+    let mut stream = Stream::start(recognizer.clone(), langs, &[]).unwrap();
+    let start = Instant::now();
+    let mut first = None;
+    for (index, piece) in samples.chunks(1600).enumerate() {
+        let update = stream.push(piece).unwrap();
+        if first.is_none() && !(update.phrases.is_empty() && update.tentative.is_empty()) {
+            first = Some(start.elapsed());
+        }
+        if index % 100 == 99 {
+            show("live");
+        }
+        let end = Duration::from_millis(100 * (index as u64 + 1));
+        std::thread::sleep(end.saturating_sub(start.elapsed()));
+    }
+    let end = Instant::now();
+    let out = stream.finish().unwrap();
+    println!(
+        "live: first words {first:?}, rest {:?}, {} chars",
+        end.elapsed(),
+        out.text.len()
+    );
+    drop(stream);
+    recognizer.lock().unwrap().unload();
+    show("unloaded");
 }
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -50,6 +79,9 @@ fn main() {
         r.save_memory();
     }
     let langs: Vec<&str> = langs.split(',').collect();
+    if a.get(6).is_some_and(|a| a == "live") {
+        return live(r, &langs, &samples);
+    }
     let t = std::time::Instant::now();
     r.preload(&langs).unwrap();
     println!("load {:?}", t.elapsed());
