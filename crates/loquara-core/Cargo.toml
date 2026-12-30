@@ -17,5 +17,8 @@ sha2 = "0.10"
 tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", version = "0.1.0" }
 ureq = { version = "2", features = ["tls"] }
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"

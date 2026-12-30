@@ -181,6 +181,13 @@ pub unsafe extern "C" fn loquara_open(root: *const c_char, threads: u32) -> *mut
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn loquara_save_memory(handle: *const Handle) {
+    if let Some(handle) = unsafe { handle.as_ref() } {
+        handle.lock().save_memory();
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn loquara_close(handle: *mut Handle) {
     if !handle.is_null() {
         drop(unsafe { Box::from_raw(handle) });
@@ -286,6 +293,7 @@ mod tests {
             loquara_string_free(ptr::null_mut());
             loquara_close(ptr::null_mut());
             loquara_unload(ptr::null());
+            loquara_save_memory(ptr::null());
             assert!(loquara_open(null, 0).is_null());
             assert!(loquara_installed_packs(null).is_null());
             assert!(!loquara_preload(ptr::null(), null, err, 64));

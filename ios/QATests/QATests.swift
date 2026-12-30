@@ -72,7 +72,7 @@ final class QATests: XCTestCase {
         tap("Add a language"); sleep(1); snap("32_add")
         let s2 = app.searchFields.firstMatch
         if need(s2, "language search") { s2.tap(); s2.typeText("ukr"); sleep(1); snap("33_add_search")
-            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ukrainian'")).firstMatch.tap(); sleep(2); snap("34_adding"); tap("Cancel"); sleep(2); snap("35_cancelled") }
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ukrainian'")).firstMatch.tap(); sleep(2); snap("34_adding"); if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap(); sleep(2) } else { print("QA: downloaded before it could be cancelled") }; snap("35_cancelled") }
         for _ in 0..<3 where !app.buttons["Vocabulary"].exists { app.navigationBars.buttons.firstMatch.tap(); sleep(1) }
         tap("Vocabulary"); sleep(1); XCTAssertTrue(app.staticTexts["Łódź"].exists, "old vocabulary not imported"); snap("36_vocabulary")
         app.navigationBars.buttons.firstMatch.tap(); sleep(1); tap("Dictate in any app"); sleep(1); snap("37_anywhere")
@@ -98,7 +98,7 @@ final class QATests: XCTestCase {
         shortcuts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 270)).tap(); sleep(2); snap("41b_tapped")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for a in [shortcuts, springboard] { for l in ["Allow", "OK", "Continue"] where a.buttons[l].exists { print("QA: prompt \(l)"); a.buttons[l].tap() } }
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "intent did not open the app")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "intent did not open the app"); snap("41c_after")
         XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "intent did not start recording")
         snap("42_intent"); if app.buttons["Discard"].exists { app.buttons["Discard"].tap() }
     }
@@ -144,12 +144,12 @@ final class QATests: XCTestCase {
         if add.waitForExistence(timeout: 5) { add.tap() }
         let field = contacts.textFields["First name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 6)); field.tap(); sleep(2)
-        contacts.typeText("a"); sleep(1)
-        let tutorial = contacts.descendants(matching: .any).matching(NSPredicate(format: "label == 'Continue'")).firstMatch
-        if tutorial.waitForExistence(timeout: 3) { tutorial.tap(); sleep(1) }
+        contacts.typeText("a"); sleep(2)
         func own(_ l: String) -> XCUIElement? { contacts.buttons.matching(identifier: l).allElementsBoundByIndex.first { $0.frame.width > 100 } }
         let space = contacts.buttons["Paste last note"].firstMatch
-        for _ in 0..<4 where !space.exists {
+        let tutorial = contacts.descendants(matching: .any).matching(NSPredicate(format: "label == 'Continue'")).firstMatch
+        for _ in 0..<6 where !space.exists {
+            if tutorial.exists { print("QA: tutorial"); tutorial.tap(); sleep(2) }
             for l in ["Next keyboard", "Next Keyboard", "Emoji"] where contacts.buttons[l].exists { contacts.buttons[l].firstMatch.tap(); break }
             sleep(2)
         }

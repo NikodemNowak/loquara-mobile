@@ -11,6 +11,8 @@
 pub mod audio;
 pub mod catalogue;
 pub mod ffi;
+#[cfg(target_vendor = "apple")]
+mod mapped;
 mod packs;
 pub mod recognizer;
 pub mod store;

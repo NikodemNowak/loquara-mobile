@@ -7,6 +7,8 @@ use tinyasr::{DEFAULT_BEAM, DEFAULT_CONTEXT_SCORE, Models, Transcription, Word, 
 
 use crate::audio;
 use crate::catalogue::{ModelPack, packs_for};
+#[cfg(target_vendor = "apple")]
+use crate::mapped::load as load_file_backed;
 use crate::store;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -27,6 +29,7 @@ pub struct Recognizer {
     threads: usize,
     engine: Option<Engine>,
     language_id: Option<lid::Model>,
+    saves_memory: bool,
 }
 
 impl Recognizer {
@@ -41,7 +44,13 @@ impl Recognizer {
             },
             engine: None,
             language_id: None,
+            saves_memory: false,
         }
+    }
+
+    /// For processes with little memory: keeps one model at a time, outside the memory iOS counts.
+    pub fn save_memory(&mut self) {
+        self.saves_memory = true;
     }
 
     /// Loads what the first recognition in `languages` will need, so it starts without a delay.
@@ -76,6 +85,9 @@ impl Recognizer {
             },
         };
 
+        if self.saves_memory {
+            self.language_id = None;
+        }
         let models = &self.engine_for(&language)?.models;
         let mut transcription = Transcription::new(models, &language, DEFAULT_BEAM)?;
         transcription.set_context_phrases(vocabulary, DEFAULT_CONTEXT_SCORE);
@@ -93,9 +105,18 @@ impl Recognizer {
         })
     }
 
-    /// Frees the loaded pack, for example before its files are deleted.
+    /// Frees the loaded models, for example before their files are deleted.
     pub fn unload(&mut self) {
         self.engine = None;
+        self.language_id = None;
+    }
+
+    fn load<T>(&self, body: impl FnOnce() -> T) -> T {
+        if self.saves_memory {
+            load_file_backed(body)
+        } else {
+            body()
+        }
     }
 
     fn engine_for(&mut self, language: &str) -> Result<&Engine, String> {
@@ -112,8 +133,11 @@ impl Recognizer {
             // Two packs at once would double the memory use.
             self.engine = None;
             let files = store::pack_files(&self.root, pack);
-            let mut models = Models::load_file(&files.model, &files.vad)?;
-            models.set_para_file(Some(&files.paragraphs))?;
+            let mut models = self.load(|| {
+                let mut models = Models::load_file(&files.model, &files.vad)?;
+                models.set_para_file(Some(&files.paragraphs))?;
+                Ok::<_, String>(models)
+            })?;
             models.set_threads(self.threads);
             self.engine = Some(Engine { pack, models });
         }
@@ -125,9 +149,12 @@ impl Recognizer {
     fn language_id(&mut self) -> Result<&lid::Model, String> {
         if self.language_id.is_none() {
             let shared = self.root.join("shared");
-            let mut model = lid::Model::from_file(shared.join("tinylid.bin"))?;
             let vad = std::fs::read(shared.join("silero_vad.onnx")).map_err(|e| e.to_string())?;
-            model.set_vad(&vad)?;
+            let mut model = self.load(|| {
+                let mut model = lid::Model::from_file(shared.join("tinylid.bin"))?;
+                model.set_vad(&vad)?;
+                Ok::<_, String>(model)
+            })?;
             model.set_threads(self.threads);
             self.language_id = Some(model);
         }
@@ -135,6 +162,11 @@ impl Recognizer {
             .as_ref()
             .ok_or_else(|| "language detection is not available".to_owned())
     }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn load_file_backed<T>(body: impl FnOnce() -> T) -> T {
+    body()
 }
 
 fn default_threads() -> usize {

@@ -24,6 +24,7 @@ $S ui $UDID appearance light; shot 71_polish -AppleLanguages "(pl)"
 $S ui $UDID content_size accessibility-extra-large; shot 72_large -AppleLanguages "(pl)"
 $S spawn $UDID log show --last 20m --predicate 'subsystem == "io.loquara.mobile"' --style compact | tee $O/own.txt
 $S spawn $UDID log show --last 15m --predicate 'process CONTAINS "Loquara"' --style compact 2>/dev/null | grep -v xctest | grep -iE "io.loquara|avfaudio|fault|exception" | tail -120 > $O/log.txt
+$S spawn $UDID log show --last 15m --predicate '(process CONTAINS[c] "shortcuts" OR process CONTAINS "linkd" OR process CONTAINS "siriactionsd" OR process == "SpringBoard") AND eventMessage CONTAINS "loquara"' --style compact 2>/dev/null | tail -400 > $O/intent.txt
 cp ~/Library/Logs/DiagnosticReports/Loquara* $O/ 2>/dev/null
 python3 - <<'P'
 import json,shutil,os

@@ -69,6 +69,12 @@ int32_t loquara_pack_remove(const char *root, const char *pack, char *err, size_
 loquara_recognizer *loquara_open(const char *root, uint32_t threads);
 void loquara_close(loquara_recognizer *recognizer);
 
+/**
+ * For processes with little memory, such as an iOS keyboard: keeps one model at a time and, on
+ * Apple systems, in temporary files instead of memory. Call it before anything is loaded.
+ */
+void loquara_save_memory(const loquara_recognizer *recognizer);
+
 /** Loads what the first recognition in `languages` will need. */
 bool loquara_preload(
     const loquara_recognizer *recognizer,
@@ -77,7 +83,7 @@ bool loquara_preload(
     size_t err_len
 );
 
-/** Frees the loaded language pack; the next recognition loads it again. */
+/** Frees the loaded models; the next recognition loads it again. */
 void loquara_unload(const loquara_recognizer *recognizer);
 
 /**
