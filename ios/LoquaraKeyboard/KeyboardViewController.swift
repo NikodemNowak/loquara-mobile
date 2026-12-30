@@ -18,10 +18,15 @@ final class KeyboardViewController: UIInputViewController {
     private lazy var model = makeModel()
     private var observer: NSObjectProtocol?
 
+    /// Otherwise iOS shows its own microphone below this keyboard.
+    override var hasDictationKey: Bool {
+        get { true }
+        set {}
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Otherwise iOS shows its own microphone below this keyboard.
-        hasDictationKey = true
+        MemoryUse.log("when the keyboard loads")
         let hosting = UIHostingController(rootView: KeyboardView(model: model, controller: self))
         hosting.safeAreaRegions = []
         hosting.view.backgroundColor = .clear

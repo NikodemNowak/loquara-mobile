@@ -8,6 +8,8 @@ const PATIENCE_MS = 3000;
 
 const keyboard = window.webkit.messageHandlers.microphone;
 let recording = null;
+let attempt = -1; // QA
+const info = (text) => keyboard.postMessage({ info: `#${attempt} ${text}` }); // QA
 
 function toBase64(buffer) {
   return btoa(String.fromCharCode(...new Uint8Array(buffer)));
@@ -34,13 +36,23 @@ async function start() {
     if (recording === mine) stop(reason);
   };
   try {
-    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
-    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    attempt += 1;
+    if (navigator.audioSession && attempt % 4 !== 3) navigator.audioSession.type = 'play-and-record';
+    const off = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    const audio = [off, true, { echoCancellation: true }, off][attempt % 4];
+    info(`constraints ${JSON.stringify(audio)} visible=${document.visibilityState} focus=${document.hasFocus()} session=${navigator.audioSession?.type}/${navigator.audioSession?.state}`);
     mine.stream = await navigator.mediaDevices.getUserMedia({ audio });
     if (recording !== mine) {
       mine.stream.getTracks().forEach((track) => track.stop());
       return;
     }
+    const qa = mine.stream.getAudioTracks()[0];
+    const show = (when) => info(`${when} label=${qa.label} muted=${qa.muted} enabled=${qa.enabled} state=${qa.readyState} context=${mine.context?.state} rate=${mine.context?.sampleRate} time=${mine.context?.currentTime} visible=${document.visibilityState} session=${navigator.audioSession?.state} settings=${JSON.stringify(qa.getSettings())}`);
+    qa.onmute = () => show('MUTE');
+    qa.onunmute = () => show('UNMUTE');
+    show('opened');
+    info('devices ' + JSON.stringify(await navigator.mediaDevices.enumerateDevices()));
+    let qaPeak = 0, qaChunks = 0;
     mine.stream.getAudioTracks()[0].onended = () => stopMine('interrupted');
 
     // Not earlier: an idle context would already take the sound from other apps.
@@ -58,6 +70,8 @@ async function start() {
     downsampler.port.onmessage = ({ data }) => {
       if (recording !== mine) return;
       if (performance.now() - mine.beatAt > PATIENCE_MS) return stop('abandoned');
+      for (const s of new Int16Array(data)) qaPeak = Math.max(qaPeak, Math.abs(s));
+      if (++qaChunks % 45 === 0) { show(`peak=${qaPeak} chunks=${qaChunks}`); qaPeak = 0; }
       keyboard.postMessage({ samples: toBase64(data) });
     };
     // WebKit only runs nodes that lead to the output, so this one leads there silently.

@@ -95,7 +95,7 @@ final class QATests: XCTestCase {
         let lib = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Loquara'")).firstMatch
         if lib.waitForExistence(timeout: 5) { lib.tap(); sleep(3) }
         snap("41_shortcuts_loquara")
-        shortcuts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 270)).tap(); sleep(2); snap("41b_tapped")
+        shortcuts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 270)).tap(); sleep(2); snap("41b_tapped"); print("QA: tapped at \(Date())")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for a in [shortcuts, springboard] { for l in ["Allow", "OK", "Continue"] where a.buttons[l].exists { print("QA: prompt \(l)"); a.buttons[l].tap() } }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "intent did not open the app"); snap("41c_after")
@@ -157,6 +157,16 @@ final class QATests: XCTestCase {
         }
         if !paste.exists { print("QA: \(contacts.debugDescription)"); snap("missing_keyboard"); XCTFail("keyboard not shown") }
         return paste.exists
+    }
+
+    func test7Diagnostics() {
+        app.terminate()
+        guard showKeyboard() else { return }
+        print("QA: TREE \(contacts.debugDescription)")
+        for n in 0..<5 {
+            own("Dictate")?.tap(); sleep(7); snap("80_variant\(n)")
+            contacts.buttons["Discard"].firstMatch.tap(); sleep(2)
+        }
     }
 
     func test7KeyboardRecordsItself() {
