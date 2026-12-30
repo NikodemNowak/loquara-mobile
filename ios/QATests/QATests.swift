@@ -44,8 +44,16 @@ final class QATests: XCTestCase {
         st.launch(); sleep(3)
         XCTAssertTrue(tapText(st, ["General"]))
         XCTAssertTrue(tapText(st, ["Keyboard"]))
-        XCTAssertTrue(tapText(st, ["Keyboards"])); snap("keyboards")
-        XCTAssertTrue(tapText(st, ["Add New Keyboard...", "Add New Keyboard…"])); snap("add_keyboard")
+        // The navigation title has the same label, so tap the row by its position.
+        st.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: st.staticTexts["Text Replacement"].firstMatch.exists ? st.staticTexts["Text Replacement"].firstMatch.frame.midY - 40 : 160)).tap(); sleep(2)
+        let rows = st.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Keyboards'")).allElementsBoundByIndex
+        if !st.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch.exists {
+            for r in rows where r.exists && r.frame.minY > 130 { r.tap(); sleep(2); break }
+        }
+        snap("keyboards")
+        let addNew = st.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
+        XCTAssertTrue(addNew.waitForExistence(timeout: 5)); if addNew.exists { addNew.tap() } else { print("QA: \(st.debugDescription)") }
+        sleep(3); if !st.staticTexts["Loquara"].exists { st.swipeUp() }; snap("add_keyboard")
         let any = st.descendants(matching: .any)
         let row = any.matching(NSPredicate(format: "label BEGINSWITH 'Loquara'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5)); if row.exists { row.tap() }; sleep(3); snap("added")
