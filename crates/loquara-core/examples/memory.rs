@@ -1,13 +1,20 @@
 use loquara_core::{recognizer::Recognizer, store};
 use std::path::Path;
+#[cfg(target_vendor = "apple")]
 unsafe extern "C" {
     fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
     fn getpid() -> i32;
 }
+#[cfg(target_vendor = "apple")]
 fn footprint() -> (f64, f64) {
     let mut b = [0u64; 64];
     unsafe { assert_eq!(proc_pid_rusage(getpid(), 4, b.as_mut_ptr()), 0) };
     (b[2 + 7] as f64 / 1048576.0, b[2 + 28] as f64 / 1048576.0)
+}
+/// Only Apple systems count memory this way.
+#[cfg(not(target_vendor = "apple"))]
+fn footprint() -> (f64, f64) {
+    (f64::NAN, f64::NAN)
 }
 fn show(what: &str) {
     let (now, peak) = footprint();
@@ -31,7 +38,9 @@ fn main() {
     println!("--- save_memory={frugal} langs={langs} {secs}s threads={threads}");
     let wav = std::fs::read("crates/loquara-core/tests/audio/pl.wav").unwrap();
     let clip: Vec<f32> = wav[44..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
         .collect();
     let samples: Vec<f32> = clip.iter().copied().cycle().take(secs * 16000).collect();

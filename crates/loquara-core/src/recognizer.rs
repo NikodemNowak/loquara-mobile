@@ -1,6 +1,7 @@
 //! Turning a recording into text with whichever installed pack fits its language.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::Serialize;
 use tinyasr::{DEFAULT_BEAM, DEFAULT_CONTEXT_SCORE, Models, Transcription, Word, lid};
@@ -18,16 +19,25 @@ pub struct Transcript {
     pub language: String,
 }
 
-struct Engine {
+impl Transcript {
+    pub(crate) fn new(text: String, language: String) -> Self {
+        if text.is_empty() {
+            return Self::default();
+        }
+        Self { text, language }
+    }
+}
+
+pub(crate) struct Engine {
     pack: &'static ModelPack,
-    models: Models,
+    pub(crate) models: Models,
 }
 
 /// Keeps at most one language pack in memory and swaps it when the language changes.
 pub struct Recognizer {
     root: PathBuf,
     threads: usize,
-    engine: Option<Engine>,
+    engine: Option<Arc<Engine>>,
     language_id: Option<lid::Model>,
     saves_memory: bool,
 }
@@ -78,34 +88,36 @@ impl Recognizer {
         if samples.is_empty() {
             return Ok(Transcript::default());
         }
-        let samples = audio::normalize(samples);
+        let samples = audio::condition(samples);
         let language = match languages {
             [] => return Err("no language selected".to_owned()),
             [only] => (*only).to_owned(),
-            several => match self.language_id()?.detect(&samples, several) {
-                Some((language, _)) => language,
+            several => match self.detect(&samples, several)? {
+                Some(language) => language,
                 None => return Ok(Transcript::default()),
             },
         };
 
-        if self.saves_memory {
-            self.language_id = None;
-        }
-        let models = &self.engine_for(&language)?.models;
-        let mut transcription = Transcription::new(models, &language, DEFAULT_BEAM)?;
+        let engine = self.engine_for(&language)?;
+        let mut transcription = Transcription::new(&engine.models, &language, DEFAULT_BEAM)?;
         transcription.set_context_phrases(vocabulary, DEFAULT_CONTEXT_SCORE);
         transcription.push(&samples);
         transcription.finish();
         let words: Vec<Word> = transcription.flatten().collect();
-        let text = join(&words);
-        Ok(Transcript {
-            language: if text.is_empty() {
-                String::new()
-            } else {
-                language
-            },
-            text,
-        })
+        Ok(Transcript::new(join(&words), language))
+    }
+
+    /// Which of the languages is spoken; None when nobody speaks.
+    pub(crate) fn detect(
+        &mut self,
+        samples: &[f32],
+        languages: &[&str],
+    ) -> Result<Option<String>, String> {
+        let detected = self.language_id()?.detect(samples, languages);
+        if self.saves_memory {
+            self.language_id = None;
+        }
+        Ok(detected.map(|(language, _)| language))
     }
 
     /// Frees the loaded models, for example before their files are deleted.
@@ -116,7 +128,7 @@ impl Recognizer {
         mapped::trim();
     }
 
-    fn engine_for(&mut self, language: &str) -> Result<&Engine, String> {
+    pub(crate) fn engine_for(&mut self, language: &str) -> Result<Arc<Engine>, String> {
         let loaded = self
             .engine
             .as_ref()
@@ -133,14 +145,14 @@ impl Recognizer {
             let mut models = Models::load_file(&files.model, &files.vad)?;
             models.set_para_file(Some(&files.paragraphs))?;
             models.set_threads(self.threads);
-            self.engine = Some(Engine { pack, models });
+            self.engine = Some(Arc::new(Engine { pack, models }));
         }
         self.engine
-            .as_ref()
+            .clone()
             .ok_or_else(|| "no language pack loaded".to_owned())
     }
 
-    fn language_id(&mut self) -> Result<&lid::Model, String> {
+    pub(crate) fn language_id(&mut self) -> Result<&lid::Model, String> {
         if self.language_id.is_none() {
             let shared = self.root.join("shared");
             let mut model = lid::Model::from_file(shared.join("tinylid.bin"))?;
@@ -160,7 +172,7 @@ fn default_threads() -> usize {
     (cores / 2).clamp(2, 4).min(cores)
 }
 
-fn join(words: &[Word]) -> String {
+pub(crate) fn join(words: &[Word]) -> String {
     let mut text = String::new();
     for word in words {
         let line_break = word.text.starts_with('\n');

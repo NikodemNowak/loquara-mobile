@@ -3,6 +3,7 @@
 ## Unreleased
 
 - About 50 dictation languages, downloaded one by one, with automatic detection of the one you speak.
+- Better recognition of very quiet speech, and of speech that moves away from the microphone.
 - Voice notes: search, edit, share and export.
 - A new look, light and dark.
 - The interface in ten languages.
