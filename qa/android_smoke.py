@@ -39,7 +39,16 @@ def until(fn,t,step=1):
         time.sleep(step)
 def check(name,ok,info=''):
     p('PASS' if ok else 'FAIL',name,info)
-    if not ok: fails.append(name); shot('FAIL_'+re.sub(r'\W+','_',name))
+    if not ok:
+        fails.append(name); shot('FAIL_'+re.sub(r'\W+','_',name))
+        p('  top:',sh('dumpsys activity activities | grep -m1 topResumed')); p('  ui:',[a.get('text') or a.get('content-desc') for a in nodes() if a.get('text') or a.get('content-desc')][:40])
+def launch(): sh(f'am start -W -n {PKG}/.MainActivity'); until(lambda:find('Ustawienia',True),30); time.sleep(1)
+def tile():
+    # A tile service is only bound while the shade is open, exactly as for a real user.
+    sh('cmd statusbar expand-settings'); time.sleep(2.5)
+    if not tap('Loquara Dykt',wait=6): p('  tile not visible, using click-tile'); sh('cmd statusbar click-tile '+TILE)
+def tile_stop():
+    tile(); time.sleep(1); sh('cmd statusbar collapse')
 def fg():
     return 'isForeground=true' in sh('dumpsys activity services io.loquara.mobile/.service.DictationService')
 def play(): subprocess.run(['paplay','qa/pl.wav'],timeout=30)
@@ -52,16 +61,18 @@ def step(f):
 
 def install():
     subprocess.run('adb install -r android/app/build/outputs/apk/release/app-release.apk',shell=True,check=True)
-    sh('logcat -c; settings put global window_animation_scale 0; settings put global transition_animation_scale 0')
-    p(sh(f'am start -W -n {PKG}/.MainActivity')); time.sleep(3); shot('first_run')
+    sh('logcat -G 16M; logcat -c; settings put global window_animation_scale 0; settings put global transition_animation_scale 0')
+    p(sh(f'am start -W -n {PKG}/.MainActivity')); until(lambda:find('Ustawienia',True),60); shot('first_run')
 def tile_without_model_and_permission():
     sh('input keyevent HOME'); sh('cmd statusbar add-tile '+TILE); time.sleep(3)
-    sh('cmd statusbar click-tile '+TILE); time.sleep(8)
+    tile(); time.sleep(8)
     check('tile without permission opens app, no crash',not crashes() and PKG in sh('dumpsys activity activities | grep -m1 topResumed'),crashes()[:600]); shot('tile_no_perm')
 def download():
+    launch()
     tap('Pobierz model',True); time.sleep(1.5); shot('downloading')
     check('model downloads',bool(until(lambda:find('Gotowy'),180)),''); shot('model_ready')
 def permission_and_record():
+    launch()
     tap('Dyktuj',True); time.sleep(3); shot('permission')
     tap('While using the app'); time.sleep(3); 
     if find('Allow',True): tap('Allow',True)
@@ -80,15 +91,15 @@ def tabs():
     check('last transcript survives restart',bool(find('Ostatnia transkrypcja'))); shot('restart')
 def tile_background():
     sh('input keyevent HOME'); time.sleep(12)
-    sh('cmd statusbar click-tile '+TILE); time.sleep(4)
+    tile(); time.sleep(4); sh('cmd statusbar collapse')
     ok=fg(); check('tile starts recording from background',ok or bool(find('Mów teraz')),'direct service='+str(ok)); shot('tile_recording')
     sh('cmd statusbar expand-notifications'); time.sleep(2); shot('notification'); sh('cmd statusbar collapse'); play()
-    sh('cmd statusbar click-tile '+TILE); check('tile stops service',bool(until(lambda:not fg(),20)))
+    tile_stop(); check('tile stops service',bool(until(lambda:not fg(),20)))
 def tile_cold():
     sh('input keyevent HOME'); sh(f'am force-stop {PKG}'); time.sleep(2)
-    sh('cmd statusbar click-tile '+TILE); time.sleep(6)
+    tile(); time.sleep(6); sh('cmd statusbar collapse')
     ok=fg(); check('tile works from killed process',(ok or bool(find('Mów teraz'))) and not crashes(),'direct service='+str(ok)+crashes()[:800]); shot('tile_cold')
-    sh('cmd statusbar click-tile '+TILE); until(lambda:not fg(),20)
+    tile_stop(); until(lambda:not fg(),20)
 def ime():
     # An old in-app transcript must not leak: wait for expiry only via a killed process (queue is in memory)
     sh(f'am force-stop {PKG}'); p(sh(f'ime enable {IME}'))
@@ -109,26 +120,26 @@ def ime():
     tap('Klawiatura',True); time.sleep(3); cur=sh('settings get secure default_input_method'); shot('ime_back')
     check('keyboard button returns to previous ime',cur!=IME and 'loquara' not in cur or bool(find('Choose input')) ,f'{prev} -> {cur}')
 def ime_hidden_commit():
-    sh(f'ime set {IME}'); sh('input keyevent HOME'); time.sleep(1); sh('cmd statusbar click-tile '+TILE); time.sleep(4); play(); sh('cmd statusbar click-tile '+TILE); until(lambda:not fg(),20)
+    sh(f'ime set {IME}'); sh('input keyevent HOME'); time.sleep(1); tile(); time.sleep(4); sh('cmd statusbar collapse'); play(); tile_stop(); until(lambda:not fg(),20)
     sh('am start -a android.settings.SETTINGS'); time.sleep(3); tap('Search'); time.sleep(4)
     r=until(lambda:[a['text'] for a in nodes() if 'Warszawie' in a.get('text','')and 'EditText' in a.get('class','')],10) or ['']
     check('text dictated via tile lands when keyboard opens',r[0].count('Warszawie')==1,r[0]); shot('ime_after_tile')
 def revoked():
-    sh(f'pm revoke {PKG} android.permission.RECORD_AUDIO'); time.sleep(3); sh('input keyevent HOME')
-    sh('cmd statusbar click-tile '+TILE); time.sleep(6); shot('revoked_tile')
+    sh(f'pm revoke {PKG} android.permission.RECORD_AUDIO'); time.sleep(3); sh('input keyevent HOME'); time.sleep(1)
+    tile(); time.sleep(6); shot('revoked_tile')
     check('revoked permission: app opens, no crash',not crashes(),crashes()[:800]); sh(f'pm grant {PKG} android.permission.RECORD_AUDIO')
 def foreign_intent():
     sh(f'am force-stop {PKG}'); sh(f'am start -n {PKG}/.MainActivity -a io.loquara.mobile.action.START_DICTATION'); time.sleep(5)
     check('foreign intent does not start the microphone',not fg())
 def stress():
-    sh('input keyevent HOME'); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3)
+    sh('input keyevent HOME'); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(3); sh('cmd statusbar expand-settings'); time.sleep(3)
     for i in range(20): sh('cmd statusbar click-tile '+TILE); time.sleep([.15,.6,1.2][i%3])
     time.sleep(5)
-    if fg(): sh('cmd statusbar click-tile '+TILE); time.sleep(5)
+    if fg(): tile_stop(); time.sleep(5)
     check('service idle after 20 rapid toggles',not fg()); check('no crash in stress',not crashes(),crashes()[:1500])
     p(sh(f'dumpsys meminfo {PKG} | grep -E "TOTAL PSS|Native Heap"'))
 def big_font():
-    sh('settings put system font_scale 1.5'); sh(f'am force-stop {PKG}'); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); shot('font150'); sh('settings put system font_scale 1.0')
+    sh('settings put system font_scale 1.5'); sh(f'am force-stop {PKG}'); sh(f'am start -n {PKG}/.MainActivity'); until(lambda:find('Dyktuj'),30); shot('font150'); sh('settings put system font_scale 1.0')
 for f in (install,tile_without_model_and_permission,download,permission_and_record,silence,tabs,tile_background,tile_cold,ime,ime_hidden_commit,revoked,foreign_intent,stress,big_font): step(f)
-open(OUT+'/logcat.txt','w').write(sh('logcat -d -t 4000')); open(OUT+'/crash.txt','w').write(sh('logcat -b crash -d'))
+open(OUT+'/logcat.txt','w').write(sh('logcat -d | grep -iE "loquara|AndroidRuntime|TileServ|ForegroundServ|ANR|BAL_BLOCK|FATAL"')); open(OUT+'/crash.txt','w').write(sh('logcat -b crash -d'))
 p('FAILED:',fails or 'none'); raise SystemExit(1 if fails else 0)
