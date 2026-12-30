@@ -36,7 +36,11 @@ jobs:
         run: |
           (xcrun metal --version || xcodebuild -downloadComponent MetalToolchain) 2>&1 | tail -3
           cd ios && xcodegen generate -q -s design.yml
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];p=lambda r:r.split('iOS-')[-1].split('-');v=lambda r:[int(x) for x in p(r)];print([x['udid'] for r in sorted((r for r in d if 'iOS-' in r and ''.join(p(r)).isdigit()),key=v) for x in d[r] if x['name']=='iPhone 17 Pro'][-1])")
+          (xcrun simctl list devicetypes; xcrun simctl list devices available) > ../out/simulators.txt
+          for IOS in $(xcrun simctl list runtimes | grep -oE "SimRuntime\.iOS-[0-9]+-[0-9]+$" | sort -t- -k2,2nr -k3,3nr); do
+            UDID=$(xcrun simctl create Look com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.$IOS) && break
+          done
+          [ -n "$UDID" ]
           echo "UDID=$UDID" >> $GITHUB_ENV
           xcrun simctl boot $UDID; xcrun simctl list devices | grep -B99 $UDID | grep -E "^--|$UDID" | tail -2 | tee -a ../out/versions.txt
           set -o pipefail
