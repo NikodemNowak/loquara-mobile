@@ -19,7 +19,7 @@ struct NoteView: View {
                 }
                 TextEditor(text: edited)
                     .font(Theme.bodyFont)
-                    .accessibilityLabel(localized("notes_text"))
+                    .accessibilityLabel(localized("notes_ios_text"))
             }
             .padding()
             .navigationBarTitleDisplayMode(.inline)

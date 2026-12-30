@@ -12,7 +12,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private static let receiveOnce: Void = DarwinNotification.stateChanged.startReceiving()
 
-    private let model = KeyboardModel()
+    private let model = KeyboardModel(shared: .group)
     private let shared = SharedState.group
     private var observer: NSObjectProtocol?
 

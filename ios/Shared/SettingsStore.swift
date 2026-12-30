@@ -6,7 +6,7 @@ import os
 @MainActor
 @Observable
 final class SettingsStore {
-    static let groupFile = AppGroup.container.appending(path: "settings.json")
+    nonisolated static let groupFile = AppGroup.container.appending(path: "settings.json")
 
     private(set) var value: Settings
     @ObservationIgnored var onChange: (Settings) -> Void = { _ in }

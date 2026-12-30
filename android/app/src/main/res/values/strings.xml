@@ -29,7 +29,6 @@
     <string name="notes_yesterday">Yesterday</string>
     <string name="notes_copied">Copied</string>
     <string name="notes_deleted">Note deleted</string>
-    <string name="notes_text">Note text</string>
     <string name="record_start">Dictate</string>
     <string name="record_finish">Done</string>
     <string name="record_discard">Discard</string>

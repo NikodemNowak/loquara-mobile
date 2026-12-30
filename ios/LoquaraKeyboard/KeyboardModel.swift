@@ -14,8 +14,8 @@ final class KeyboardModel {
     let settings: SettingsStore
     private let shared: SharedState
 
-    init(settings: SettingsStore = SettingsStore(), shared: SharedState = .group) {
-        self.settings = settings
+    init(shared: SharedState) {
+        settings = SettingsStore()
         self.shared = shared
         refresh()
     }
