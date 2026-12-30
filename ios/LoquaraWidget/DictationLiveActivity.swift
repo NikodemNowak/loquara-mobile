@@ -3,59 +3,70 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// The system draws it again only when the stage changes, so nothing here moves but the clock.
+/// A dictation on the Lock Screen and in the Dynamic Island. The voice is the picture, words stay small.
 struct DictationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DictationActivity.self) { context in
-            LockScreenView(context: context)
+            LockScreenView(state: context.state)
                 .activityBackgroundTint(Theme.background)
                 .activitySystemActionForegroundColor(Theme.text)
                 .widgetURL(AppURL.open)
+                // Light needs a dark ground.
+                .environment(\.colorScheme, .dark)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Mark().frame(width: 28, height: 28).padding(.leading, 6).accessibilityHidden(true)
+                    Headline(state: context.state).frame(height: 28).padding(.leading, 18)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Clock(context: context).font(Theme.headlineFont).frame(height: 28).padding(.trailing, 6)
+                    Clock(state: context.state).font(Theme.labelFont).frame(height: 28).padding(.trailing, 18)
                 }
-                // Beside the camera there is no room for words.
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Headline(state: context.state)
-                        Details(state: context.state)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
+                    Details(state: context.state, waveHeight: 46, buttonHeight: 38, margin: 14)
                 }
             } compactLeading: {
-                Mark().frame(width: 20, height: 20).padding(.leading, 4).accessibilityHidden(true)
+                Spark(state: context.state).padding(.leading, 2)
             } compactTrailing: {
-                CompactStage(context: context).padding(.trailing, 4)
+                CompactStage(state: context.state).padding(.trailing, 4)
             } minimal: {
-                Mark().frame(width: 20, height: 20).accessibilityLabel(context.state.title)
+                Spark(state: context.state, width: 24)
             }
+            .contentMargins(.horizontal, 0, for: .expanded)
             .keylineTint(.white)
             .widgetURL(AppURL.open)
         }
     }
 }
 
+extension DictationActivity.ContentState {
+    /// Nil once there is an outcome.
+    fileprivate var motion: ActivityWave.Motion? {
+        switch stage {
+        case .recording: isPaused ? .flat : .speaking
+        case .transcribing: .calm
+        case .done, .failed: nil
+        }
+    }
+}
+
 private struct LockScreenView: View {
-    let context: ActivityViewContext<DictationActivity>
+    let state: DictationActivity.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                Mark().frame(width: 34, height: 34).accessibilityHidden(true)
-                Headline(state: context.state)
-                Spacer(minLength: 0)
-                Clock(context: context).font(Theme.headlineFont)
+        VStack(spacing: 6) {
+            HStack {
+                Headline(state: state)
+                Spacer(minLength: 8)
+                Clock(state: state).font(Theme.labelFont)
             }
-            Details(state: context.state)
+            .frame(minHeight: 22)
+            .padding(.horizontal, 20)
+            Details(state: state, waveHeight: 56, buttonHeight: 42, margin: 14)
         }
         .foregroundStyle(Theme.text)
-        .padding(18)
+        .padding(.vertical, 14)
+        // The card may be no taller than 160 points.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 
@@ -64,11 +75,16 @@ private struct Headline: View {
     let state: DictationActivity.ContentState
 
     var body: some View {
-        Text(title).font(Theme.headlineFont).lineLimit(1).minimumScaleFactor(0.8)
+        HStack(spacing: 10) {
+            if state.motion == nil { Logo(size: 26) }
+            Text(title).font(Theme.labelFont).lineLimit(1).minimumScaleFactor(0.75)
+        }
     }
 
     private var title: String {
-        switch state.stage {
+        if state.standsByUntil != nil { return state.title }
+        return switch state.stage {
+        case .recording where state.isPaused: localized("record_ios_paused")
         case .recording, .transcribing: state.title
         case .done: localized(Self.copiesNotes ? "record_copied" : "record_finish")
         case .failed: "Loquara"
@@ -82,49 +98,61 @@ private struct Headline: View {
     }
 }
 
-/// The buttons while recording, then the words or what went wrong.
+/// The voice and the buttons, then the words or what went wrong.
 private struct Details: View {
     let state: DictationActivity.ContentState
+    let waveHeight: CGFloat
+    let buttonHeight: CGFloat
+    let margin: CGFloat
 
     var body: some View {
-        switch state.stage {
-        case .recording:
-            HStack(spacing: 10) {
-                Button(localized("record_discard"), intent: DiscardDictationIntent())
-                    .buttonStyle(ActionStyle(isMain: false))
-                Button(localized("record_finish"), intent: FinishDictationIntent())
-                    .buttonStyle(ActionStyle(isMain: true))
+        VStack(spacing: 6) {
+            if let motion = state.motion {
+                // From edge to edge, like in the app.
+                ActivityWave(size: .wave, motion: motion).frame(height: waveHeight)
             }
-        case .transcribing:
-            EmptyView()
-        case .done, .failed:
-            Text(state.text)
-                .font(Theme.labelFont)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            switch state.stage {
+            case .recording:
+                HStack(spacing: 10) {
+                    Button(localized("record_discard"), intent: DiscardDictationIntent())
+                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
+                    Button(localized("record_finish"), intent: FinishDictationIntent())
+                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                }
+                .padding(.horizontal, margin)
+            case .transcribing:
+                EmptyView()
+            case .done, .failed:
+                Text(state.text)
+                    .font(Theme.bodyFont)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+            }
         }
     }
 }
 
 private struct ActionStyle: ButtonStyle {
     let isMain: Bool
+    let height: CGFloat
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.labelFont)
             .foregroundStyle(isMain ? Theme.background : Theme.text)
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .frame(maxWidth: .infinity, minHeight: height)
             .background(isMain ? Theme.text : Theme.fill, in: .capsule)
     }
 }
 
 private struct Clock: View {
-    let context: ActivityViewContext<DictationActivity>
-    var width: CGFloat = 58
+    let state: DictationActivity.ContentState
+    var width: CGFloat = 64
 
     var body: some View {
-        if context.state.stage == .recording {
-            Text(context.attributes.startedAt, style: .timer)
+        if state.stage == .recording, !state.isPaused {
+            Text(state.startedAt, style: .timer)
                 .monospacedDigit()
                 .multilineTextAlignment(.trailing)
                 .lineLimit(1)
@@ -135,15 +163,46 @@ private struct Clock: View {
     }
 }
 
-private struct CompactStage: View {
-    let context: ActivityViewContext<DictationActivity>
+private struct Logo: View {
+    let size: CGFloat
 
     var body: some View {
-        switch context.state.stage {
-        case .recording: Clock(context: context, width: 44).font(.system(size: 14, weight: .semibold))
-        case .transcribing: Image(systemName: "ellipsis").accessibilityLabel(context.state.title)
+        Image("logo")
+            .resizable()
+            .frame(width: size, height: size)
+            .clipShape(.rect(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The voice where there is hardly any room, then the logo.
+private struct Spark: View {
+    let state: DictationActivity.ContentState
+    var width: CGFloat = 36
+
+    var body: some View {
+        Group {
+            if let motion = state.motion {
+                ActivityWave(size: .spark, motion: motion).frame(width: width, height: width * 22 / 36)
+            } else {
+                Logo(size: 22)
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(state.title)
+    }
+}
+
+private struct CompactStage: View {
+    let state: DictationActivity.ContentState
+
+    var body: some View {
+        switch state.stage {
+        case .recording where state.isPaused: Image(systemName: "pause.fill")
+        case .recording: Clock(state: state, width: 44).font(.system(size: 14, weight: .semibold))
+        case .transcribing: Image(systemName: "ellipsis")
         case .done: Image(systemName: "checkmark").accessibilityLabel(localized("record_finish"))
-        case .failed: Image(systemName: "exclamationmark").accessibilityLabel(context.state.title)
+        case .failed: Image(systemName: "exclamationmark")
         }
     }
 }

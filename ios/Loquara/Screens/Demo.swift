@@ -1,4 +1,5 @@
 #if DEBUG
+    import ActivityKit
     import Foundation
     import Observation
 
@@ -11,7 +12,6 @@
 
         private(set) var state = DictationState()
         private(set) var levels: [Float] = []
-        @ObservationIgnored private let activity = LiveActivity()
 
         private static let isPolish = Bundle.main.preferredLocalizations.first == "pl"
         private static let phrases =
@@ -58,7 +58,7 @@
             try? await Task.sleep(for: .seconds(1.5))
             let start = Date.now
             state = DictationState(phase: .recording, startedAt: start)
-            if name == "activity" { activity.start() }
+            if name == "activity" { return await showActivity() }
             var arrivals = Array(zip([2.0, 3.8, 5.6], Self.phrases))
             while name != "play" || -start.timeIntervalSinceNow < 7.4 {
                 let time = -start.timeIntervalSinceNow
@@ -69,16 +69,31 @@
                 }
                 if name == "advice", time > 1 { state.advice = .tooQuiet }
                 if name == "paused", time > 4 { state.isPaused = true }
-                if name == "activity", time > 24 {
-                    await activity.finish(DictationState(lastNote: AppModel.shared.notes.notes.first))
-                    break
-                }
                 try? await Task.sleep(for: .milliseconds(60))
             }
             state.phase = .transcribing
             try? await Task.sleep(for: .milliseconds(200))
             let note = Note(text: TextPieces.join(Self.phrases), createdAt: .now, duration: 7, language: "pl")
             state = DictationState(lastNote: try? AppModel.shared.notes.add(note))
+        }
+
+        /// Every state of the Live Activity, one after another.
+        private func showActivity() async {
+            typealias Content = DictationActivity.ContentState
+            let shown = try? Activity.request(
+                attributes: DictationActivity(startedAt: .now),
+                content: ActivityContent(state: Content(stage: .recording), staleDate: nil)
+            )
+            let later: [(TimeInterval, Content)] = [
+                (50, Content(stage: .recording, isPaused: true)), (8, Content(stage: .transcribing)),
+                (8, Content(stage: .done, text: Self.notes[0])),
+            ]
+            for (pause, state) in later {
+                try? await Task.sleep(for: .seconds(pause))
+                await shown?.update(ActivityContent(state: state, staleDate: nil))
+            }
+            try? await Task.sleep(for: .seconds(10))
+            await shown?.end(nil, dismissalPolicy: .immediate)
         }
 
         /// Something like syllables and pauses.

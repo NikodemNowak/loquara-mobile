@@ -146,6 +146,7 @@
   "standby_off": "Wyłączona",
   "standby_minutes": "{count} min",
   "standby_active": "Gotowa do dyktowania",
+  "record_ios_paused": "Pauza",
   "record_paused": "Pauza. Nagrywanie ruszy dalej, gdy mikrofon się zwolni.",
   "record_copied": "Skopiowano"
 }

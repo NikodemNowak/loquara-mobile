@@ -146,6 +146,7 @@
   "standby_off": "Off",
   "standby_minutes": "{count} min",
   "standby_active": "Ready to dictate",
+  "record_ios_paused": "Paused",
   "record_paused": "Paused. Recording continues when the microphone is free.",
   "record_copied": "Copied"
 }
