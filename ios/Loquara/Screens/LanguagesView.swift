@@ -2,49 +2,61 @@ import SwiftUI
 
 struct LanguagesView: View {
     @Environment(AppModel.self) private var app
+    @State private var query = ""
 
     var body: some View {
-        let languages = app.settings.value.languages.compactMap(app.packs.catalogue.language)
-        List {
-            Section(localized("languages_yours")) {
-                ForEach(languages) { UserLanguageRow(language: $0) }
-                NavigationLink(value: Screen.addLanguage) {
-                    Label(localized("languages_add"), systemImage: "plus")
-                }
+        let codes = app.settings.value.languages
+        Page(title: localized("languages_title")) {
+            if codes.count > 1 {
+                SwitchRow(
+                    title: localized("languages_auto"),
+                    detail: localized("languages_auto_body"),
+                    isOn: detects
+                )
             }
-            if languages.count > 1 {
-                Section {
-                    LanguagePicker()
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                } header: {
-                    Text(localized("languages_dictate_in"))
-                } footer: {
-                    Text(localized("languages_auto_body"))
+            if !codes.isEmpty { GroupTitle("languages_yours") }
+            ForEach(codes.compactMap(app.packs.catalogue.language)) { UserLanguage(language: $0) }
+            GroupTitle("languages_add")
+            SearchField(prompt: "languages_search", query: $query)
+            LazyVStack(spacing: 0) {
+                ForEach(app.packs.catalogue.languages(matching: query).filter { !codes.contains($0.code) }) {
+                    NewLanguage(language: $0)
                 }
             }
         }
-        .navigationTitle(localized("languages_title"))
+        .animation(.smooth(duration: 0.3), value: codes)
+    }
+
+    private var detects: Binding<Bool> {
+        Binding(
+            get: { app.settings.value.language == nil },
+            set: { detects in app.settings.update { $0.with(\.language, detects ? nil : $0.languages.first) } }
+        )
     }
 }
 
-private struct UserLanguageRow: View {
+private struct UserLanguage: View {
     @Environment(AppModel.self) private var app
     let language: Language
 
+    private var isChosen: Bool { app.settings.value.language == language.code }
+
     var body: some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                LanguageName(language: language)
-                Spacer()
-                Button(removeTitle, systemImage: "xmark.circle", role: .destructive) {
-                    app.packs.remove(language.code)
+                Button {
+                    app.settings.update { $0.with(\.language, language.code) }
+                } label: {
+                    LanguageRow(language: language) {
+                        if isChosen { Image(systemName: "checkmark").foregroundStyle(Theme.text) }
+                    }
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .frame(minWidth: Theme.minimumTarget, minHeight: Theme.minimumTarget)
+                .buttonStyle(PressedStyle())
+                .disabled(app.settings.value.languages.count < 2)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                IconButton(title: removeTitle, symbol: "xmark") { app.packs.remove(language.code) }
             }
-            DownloadStatus(code: language.code)
+            DownloadStatus(code: language.code).padding(.bottom, 12)
         }
     }
 
@@ -55,34 +67,24 @@ private struct UserLanguageRow: View {
     }
 }
 
-struct AddLanguageView: View {
-    var body: some View {
-        LanguageList { NewLanguageRow(language: $0) }
-            .navigationTitle(localized("languages_add"))
-            .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct NewLanguageRow: View {
+private struct NewLanguage: View {
     @Environment(AppModel.self) private var app
     let language: Language
 
     var body: some View {
-        if app.settings.value.languages.contains(language.code) {
-            UserLanguageRow(language: language)
-        } else {
-            Button {
-                app.packs.add([language.code])
-            } label: {
-                HStack {
-                    LanguageName(language: language)
-                    Spacer()
+        Button {
+            app.packs.add([language.code])
+        } label: {
+            LanguageRow(language: language) {
+                HStack(spacing: 14) {
                     Text(size)
-                        .font(Theme.captionFont)
-                        .foregroundStyle(Theme.secondaryText)
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Theme.text)
                 }
             }
         }
+        .buttonStyle(PressedStyle())
     }
 
     private var size: String {

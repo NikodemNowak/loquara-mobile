@@ -1,0 +1,70 @@
+name: iOS design
+on:
+  push:
+    branches: [ios-design]
+concurrency: { group: ios-design, cancel-in-progress: true }
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: xcode-27
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios-sim,aarch64-apple-ios" }
+      - uses: Swatinem/rust-cache@v2
+      - name: Core
+        run: |
+          mkdir -p out
+          xcodebuild -version | tee out/versions.txt
+          xcrun simctl list runtimes | tee -a out/versions.txt
+          brew install -q xcodegen
+          cargo build --release --target aarch64-apple-ios-sim --target aarch64-apple-ios -p loquara-core
+          mkdir -p ios/Frameworks
+          xcodebuild -create-xcframework -library target/aarch64-apple-ios-sim/release/libloquara_core.a -headers crates/loquara-core/include -library target/aarch64-apple-ios/release/libloquara_core.a -headers crates/loquara-core/include -output ios/Frameworks/LoquaraCore.xcframework
+      - name: Format
+        run: |
+          FOLDERS="ios/Activity ios/Core ios/Look ios/Loquara ios/LoquaraKeyboard ios/LoquaraTests ios/LoquaraWidget ios/Shared ios/Speech ios/LoquaraKeyboardTests"
+          xcrun swift-format lint --strict --recursive $FOLDERS 2>&1 | tee out/lint.txt || true
+          xcrun swift-format format --in-place --recursive $FOLDERS
+          git diff > out/format.patch; git apply -R out/format.patch 2>/dev/null || true
+      - name: Build
+        run: |
+          (xcrun metal --version || xcodebuild -downloadComponent MetalToolchain) 2>&1 | tail -3
+          cd ios && xcodegen generate -q -s design.yml
+          (xcrun simctl list devicetypes; xcrun simctl list devices available) > ../out/simulators.txt
+          for IOS in $(xcrun simctl list runtimes | grep -oE "SimRuntime\.iOS-[0-9]+-[0-9]+$" | sort -t- -k2,2nr -k3,3nr); do
+            UDID=$(xcrun simctl create Look com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.$IOS) && break
+          done
+          [ -n "$UDID" ]
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot $UDID; xcrun simctl list devices | grep -B99 $UDID | grep -E "^--|$UDID" | tail -2 | tee -a ../out/versions.txt
+          set -o pipefail
+          for SCHEME in Design Loquara; do
+            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- LOQUARA_FLAGS=MOVING_WAVE 2>&1 | tee -a ../out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
+          done
+          echo BUILT=1 >> $GITHUB_ENV
+      - name: Store build
+        run: |
+          cd ios
+          xcodebuild build -project Loquara.xcodeproj -target LoquaraWidget -configuration Release -sdk iphoneos ARCHS=arm64 SYMROOT=$PWD/store CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../out/store.txt | grep -E "error:|BUILD"
+          for APP in store build/Build/Products; do
+            find $APP -path "*LoquaraWidget.appex/*" \( -name LoquaraWidget -o -name "*.dylib" -o -name Assets.car \) | while read FILE; do
+              echo "$FILE $(stat -f %z "$FILE") bytes, mentions of the clock hand: $(strings -a "$FILE" | grep -c ClockHand)"
+            done
+          done | tee ../out/clock.txt
+      - name: Look
+        if: ${{ !cancelled() && env.BUILT != '' }}
+        run: bash ios/design.sh
+      - name: Unit tests
+        if: ${{ !cancelled() && env.BUILT != '' }}
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -skip-testing:LoquaraKeyboardTests/KeyboardLook -destination "id=$UDID" -derivedDataPath ios/build 2>&1 | tee out/unit.txt | grep -E "Test Case.*(passed|failed)|error:|Executed|\*\* "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: look, path: out }

@@ -4,7 +4,7 @@ import os
 
 enum Screen: Hashable {
     case note(Int64)
-    case settings, languages, addLanguage, vocabulary, anywhere
+    case settings, languages, vocabulary, anywhere
 }
 
 /// Holds what the screens and the parts working in the background share.

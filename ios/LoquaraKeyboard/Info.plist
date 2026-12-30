@@ -40,5 +40,13 @@
         <key>NSExtensionPrincipalClass</key>
         <string>$(PRODUCT_MODULE_NAME).KeyboardViewController</string>
     </dict>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
+    <key>UIAppFonts</key>
+    <array>
+        <string>Onest-Book.ttf</string>
+        <string>Onest-Medium.ttf</string>
+        <string>Onest-SemiBold.ttf</string>
+    </array>
 </dict>
 </plist>

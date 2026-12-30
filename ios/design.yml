@@ -1,0 +1,25 @@
+include: [project.yml]
+targets:
+  LoquaraKeyboardTests:
+    sources: [DesignTests/Hosted]
+  DesignTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: DesignTests
+        excludes: [Hosted]
+    dependencies:
+      - target: Loquara
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.loquara.designtests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Design:
+    build:
+      targets:
+        Loquara: all
+        DesignTests: [test]
+        LoquaraKeyboardTests: [test]
+    test:
+      targets: [DesignTests, LoquaraKeyboardTests]

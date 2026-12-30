@@ -4,69 +4,114 @@ import SwiftUI
 struct SettingsView: View {
     private static let repository = URL(string: "https://github.com/NikodemNowak/loquara-mobile")!
     private static let documents = repository.appending(path: "blob/main")
+    private static let standbyMinutes = [0, 2, 5, 15, 30]
 
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
     @State private var isConfirmingDeletion = false
 
     var body: some View {
-        List {
-            Section {
-                NavigationLink(localized("languages_title"), value: Screen.languages)
-                NavigationLink(localized("vocabulary_title"), value: Screen.vocabulary)
-                NavigationLink(localized("anywhere_title"), value: Screen.anywhere)
-            }
-            Section {
-                Toggle(localized("settings_copy"), isOn: copiesNotes)
-            } footer: {
-                Text(localized("settings_copy_body"))
-            }
-            Section {
-                Button(localized("settings_app_language")) {
-                    openURL(URL(string: UIApplication.openSettingsURLString)!)
-                }
-            }
-            notesSection
-            Section {
-                Link(localized("settings_source"), destination: Self.repository)
-                Link(localized("settings_licenses"), destination: Self.documents.appending(path: "THIRD_PARTY.md"))
-            } footer: {
-                Text(localized("settings_version", version))
-            }
-            Section(localized("settings_privacy")) {
-                Text(localized("settings_privacy_body"))
-                Link(
-                    localized("settings_privacy_policy"),
-                    destination: Self.documents.appending(path: "PRIVACY.md")
-                )
-            }
+        Page(title: localized("settings_title")) {
+            dictation
+            GroupTitle("settings_ios_other_apps")
+            link(.anywhere, localized("anywhere_title"))
+            ChoiceRow(
+                title: localized("standby_title"),
+                detail: localized("standby_body"),
+                choices: Self.standbyMinutes,
+                name: { $0 == 0 ? localized("standby_off") : localized("standby_minutes", String($0)) },
+                chosen: binding(\.standbyMinutes)
+            )
+            notes
+            GroupTitle("settings_privacy")
+            Text(localized("settings_privacy_body"))
+                .font(Theme.bodyFont)
+                .padding(.vertical, 8)
+            about
         }
-        .navigationTitle(localized("settings_title"))
+        .buttonStyle(PressedStyle())
     }
 
-    private var notesSection: some View {
-        Section(localized("notes_title")) {
+    @ViewBuilder private var dictation: some View {
+        SwitchRow(
+            title: localized("settings_copy"),
+            detail: localized("settings_copy_body"),
+            isOn: binding(\.copyNotes)
+        )
+        link(.languages, localized("languages_title"), languages)
+        link(.vocabulary, localized("vocabulary_title"), String(app.settings.value.vocabulary.count))
+        ChoiceRow(
+            title: localized("microphone_title"),
+            detail: localized("microphone_body"),
+            choices: MicrophoneChoice.allCases,
+            name: \.title,
+            chosen: binding(\.microphone)
+        )
+    }
+
+    @ViewBuilder private var notes: some View {
+        GroupTitle("notes_title")
+        Group {
             ShareLink(item: NotesExport(notes: app.notes.notes), preview: SharePreview(localized("notes_title"))) {
-                Text(localized("settings_export"))
+                Row(title: localized("settings_export"))
             }
-            Button(localized("settings_delete_all"), role: .destructive) { isConfirmingDeletion = true }
-                .confirmationDialog(
-                    localized("settings_delete_all_confirm"),
-                    isPresented: $isConfirmingDeletion,
-                    titleVisibility: .visible
-                ) {
-                    Button(localized("common_delete"), role: .destructive) { app.deleteAllNotes() }
-                    Button(localized("common_cancel"), role: .cancel) {}
-                }
+            Button {
+                isConfirmingDeletion = true
+            } label: {
+                Row(title: localized("settings_delete_all"))
+            }
+            .confirmationDialog(
+                localized("settings_delete_all_confirm"),
+                isPresented: $isConfirmingDeletion,
+                titleVisibility: .visible
+            ) {
+                Button(localized("common_delete"), role: .destructive) { app.deleteAllNotes() }
+                Button(localized("common_cancel"), role: .cancel) {}
+            }
         }
         .disabled(app.notes.notes.isEmpty)
+        .opacity(app.notes.notes.isEmpty ? 0.4 : 1)
     }
 
-    private var copiesNotes: Binding<Bool> {
+    @ViewBuilder private var about: some View {
+        web("settings_privacy_policy", "PRIVACY.md")
+        Button {
+            openURL(URL(string: UIApplication.openSettingsURLString)!)
+        } label: {
+            Row(title: localized("settings_app_language")) { Text(appLanguage) }
+        }
+        .padding(.top, 32)
+        Link(destination: Self.repository) { Row(title: localized("settings_source")) }
+        web("settings_licenses", "THIRD_PARTY.md")
+        Caption(localized("settings_version", version)).padding(.top, 20)
+    }
+
+    private func link(_ screen: Screen, _ title: String, _ value: String = "") -> some View {
+        NavigationLink(value: screen) {
+            Row(title: title) { Text(value).lineLimit(1) }
+        }
+    }
+
+    private func web(_ title: String, _ document: String) -> some View {
+        Link(destination: Self.documents.appending(path: document)) { Row(title: localized(title)) }
+    }
+
+    private func binding<Value>(_ property: WritableKeyPath<Settings, Value>) -> Binding<Value> {
         Binding(
-            get: { app.settings.value.copyNotes },
-            set: { copies in app.settings.update { $0.with(\.copyNotes, copies) } }
+            get: { app.settings.value[keyPath: property] },
+            set: { value in app.settings.update { $0.with(property, value) } }
         )
+    }
+
+    private var languages: String {
+        app.settings.value.languages
+            .compactMap { app.packs.catalogue.language($0)?.displayName() }
+            .joined(separator: ", ")
+    }
+
+    private var appLanguage: String {
+        let code = Bundle.main.preferredLocalizations.first ?? "en"
+        return Language(code: code, tag: code, pack: "").nativeName
     }
 
     private var version: String {

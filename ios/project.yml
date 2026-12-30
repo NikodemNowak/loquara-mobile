@@ -9,15 +9,15 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: 3
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: 4
     ENABLE_BITCODE: NO
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_IDENTITY: ""
     GENERATE_INFOPLIST_FILE: NO
 
 targetTemplates:
-  # Shared: everywhere. Speech: the app and the keyboard. Activity: the app and the widget. Core: the app.
+  # Shared: everywhere. Speech and Look: the app and the keyboard. Activity: the app and the widget. Core: the app.
   Bundle:
     platform: iOS
     sources:
@@ -35,7 +35,7 @@ targets:
   Loquara:
     templates: [Bundle]
     type: application
-    sources: [Activity, Core, Speech]
+    sources: [Activity, Core, Look, Speech]
     dependencies:
       - framework: Frameworks/LoquaraCore.xcframework
         embed: false
@@ -52,7 +52,7 @@ targets:
   LoquaraKeyboard:
     templates: [Bundle]
     type: app-extension
-    sources: [Speech]
+    sources: [Look, Speech]
     dependencies:
       - framework: Frameworks/LoquaraCore.xcframework
         embed: false
@@ -67,6 +67,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.loquara.mobile.widget
+        # MOVING_WAVE moves the wave of the Live Activity in a way the App Store may refuse. Off by default.
+        LOQUARA_FLAGS: ""
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(LOQUARA_FLAGS)
 
   LoquaraTests:
     type: bundle.unit-test
@@ -98,6 +101,7 @@ targets:
           - Info.plist
           - "*.entitlements"
           - Localization
+      - path: Look
       - path: Shared
       - path: Speech
       - path: ../crates/loquara-core/tests/audio

@@ -3,8 +3,6 @@ import SwiftUI
 import UIKit
 
 final class KeyboardViewController: UIInputViewController, KeyboardHost {
-    private static let height: CGFloat = 216
-
     private static let receiveOnce: Void = DarwinNotification.stateChanged.startReceiving()
 
     private let shared = SharedState.group
@@ -12,6 +10,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     private lazy var model = makeModel()
     private lazy var router = DictationRouter(model: model, shared: shared, host: self)
     private var observer: NSObjectProtocol?
+    private var height: NSLayoutConstraint?
+
+    /// The text around the cursor changed, or another field took over.
+    var onTextChange: () -> Void = {}
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -25,8 +27,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         addChild(hosting)
         view.addSubview(hosting.view)
         hosting.didMove(toParent: self)
-        let height = view.heightAnchor.constraint(equalToConstant: Self.height)
+        let height = view.heightAnchor.constraint(equalToConstant: KeyboardMetrics(traitCollection).height)
         height.priority = .init(999)
+        self.height = height
         NSLayoutConstraint.activate([
             hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -50,12 +53,23 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         model.hasFullAccess = hasFullAccess
         router.onAppear()
         model.watch()
+        onTextChange()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // Only now the field is known for certain.
         router.onStateChanged()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        height?.constant = KeyboardMetrics(traitCollection).height
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        onTextChange()
     }
 
     override func viewWillDisappear(_ animated: Bool) {

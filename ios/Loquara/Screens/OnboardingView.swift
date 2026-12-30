@@ -1,75 +1,89 @@
 import SwiftUI
 
 struct OnboardingView: View {
-    private enum Step {
-        case welcome, languages, microphone, anywhere
+    private enum Stage {
+        case welcome, languages, microphone, keyboard, button
     }
 
     @Environment(AppModel.self) private var app
-    @State private var step = Step.welcome
+    @State private var stage = Stage.welcome
     @State private var selected: [String] = []
+    /// They stay on top of the list even when they are taken out, so that no row jumps away from the finger.
+    @State private var suggested: [String] = []
+    @State private var query = ""
 
     var body: some View {
-        switch step {
-        case .welcome: welcome
-        case .languages: languages
-        case .microphone: microphone
-        case .anywhere: anywhere
+        Group {
+            switch stage {
+            case .welcome: welcome
+            case .languages: languages
+            case .microphone: microphone
+            case .keyboard: keyboard
+            case .button: button
+            }
         }
+        .transition(.opacity)
+        .animation(.easeInOut(duration: 0.25), value: stage)
     }
 
     private var welcome: some View {
-        page(title: "onboarding_title", body: "onboarding_body") {
+        OnboardingPage(title: "onboarding_title", text: "onboarding_body", hasMark: true) {
+            EmptyView()
+        } button: {
             Button(localized("common_continue")) {
                 // Languages kept from an older version come first.
                 let kept = app.settings.value.languages
                 selected = kept + app.packs.catalogue.suggested().filter { !kept.contains($0) }
-                step = .languages
+                suggested = selected
+                stage = .languages
             }
         }
     }
 
     private var languages: some View {
-        NavigationStack {
-            LanguageList(first: selected) { language in
-                LanguageChoice(language: language, selected: $selected)
-            }
-            .safeAreaInset(edge: .top) {
-                Text(localized("onboarding_languages_body"))
-                    .font(Theme.captionFont)
-                    .padding(.horizontal)
-            }
-            .navigationTitle(localized("onboarding_languages_title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                buttonBar {
-                    Button(downloadTitle, action: download).disabled(selected.isEmpty)
+        OnboardingPage(title: "onboarding_languages_title", text: "onboarding_languages_body") {
+            SearchField(prompt: "languages_search", query: $query)
+            LazyVStack(spacing: 0) {
+                ForEach(app.packs.catalogue.languages(matching: query, first: suggested)) {
+                    LanguageChoice(language: $0, selected: $selected)
                 }
             }
+        } button: {
+            Button(downloadTitle, action: download).disabled(selected.isEmpty)
         }
     }
 
     private var microphone: some View {
-        page(title: "onboarding_microphone_title", body: "onboarding_microphone_body") {
+        OnboardingPage(title: "onboarding_microphone_title", text: "onboarding_microphone_body") {
+            EmptyView()
+        } button: {
             Button(localized("onboarding_microphone_button")) {
                 Task {
                     _ = await app.recording.requestMicrophone()
-                    step = .anywhere
+                    stage = .keyboard
                 }
             }
         }
     }
 
-    private var anywhere: some View {
-        NavigationStack {
-            AnywhereView()
-                .safeAreaInset(edge: .bottom) {
-                    buttonBar {
-                        Button(localized("record_finish")) {
-                            app.settings.update { $0.with(\.onboarded, true) }
-                        }
-                    }
-                }
+    private var keyboard: some View {
+        OnboardingPage(title: "onboarding_ios_keyboard_title", text: "onboarding_ios_keyboard_body") {
+            KeyboardSteps()
+        } button: {
+            Button(localized("common_continue")) { stage = .button }
+        }
+    }
+
+    private var button: some View {
+        OnboardingPage(title: "onboarding_ios_button_title", text: "onboarding_ios_button_body") {
+            GroupTitle("anywhere_ios_action_button")
+            ActionButtonSteps()
+            if #available(iOS 18, *) {
+                GroupTitle("anywhere_ios_control")
+                ControlSteps()
+            }
+        } button: {
+            Button(localized("record_finish")) { app.settings.update { $0.with(\.onboarded, true) } }
         }
     }
 
@@ -83,29 +97,55 @@ struct OnboardingView: View {
             app.packs.remove(code)
         }
         app.packs.add(selected)
-        step = .microphone
+        stage = .microphone
     }
+}
 
-    private func page(title: String, body: String, @ViewBuilder buttons: () -> some View) -> some View {
-        VStack(spacing: Theme.spacing) {
-            Text(localized(title))
-                .font(Theme.titleFont)
-                .accessibilityAddTraits(.isHeader)
-            Text(localized(body)).font(Theme.bodyFont)
+private struct OnboardingPage<Content: View, Main: View>: View {
+    let title: String
+    let text: String
+    var hasMark = false
+    @ViewBuilder let content: Content
+    @ViewBuilder let button: Main
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if hasMark {
+                    Mark()
+                        .fill(Theme.text)
+                        .frame(width: 96, height: 96)
+                        .padding(.top, 60)
+                        .padding(.bottom, 32)
+                        .accessibilityHidden(true)
+                }
+                Text(localized(title))
+                    .font(Theme.titleFont)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 12)
+                Text(localized(text))
+                    .font(Theme.bodyFont)
+                    .lineSpacing(3)
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.bottom, 24)
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.margin)
+            .padding(.top, 48)
+            .padding(.bottom, 24)
         }
-        .multilineTextAlignment(.center)
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom) { buttonBar(buttons) }
-    }
-
-    private func buttonBar(@ViewBuilder _ buttons: () -> some View) -> some View {
-        VStack(spacing: Theme.spacing, content: buttons)
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .padding()
-            .frame(maxWidth: .infinity)
-            .background(.bar)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom) {
+            button
+                .buttonStyle(CapsuleStyle())
+                .padding(.horizontal, Theme.margin)
+                .padding(.top, 36)
+                .padding(.bottom, 12)
+                .background(BottomFade(height: 30))
+        }
+        .frame(maxWidth: Theme.readableWidth)
     }
 }
 
@@ -123,12 +163,13 @@ private struct LanguageChoice: View {
                 selected.append(language.code)
             }
         } label: {
-            HStack {
-                LanguageName(language: language)
-                Spacer()
-                if isSelected { Image(systemName: "checkmark") }
+            LanguageRow(language: language) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 23, weight: .light))
+                    .foregroundStyle(isSelected ? Theme.text : Theme.line)
             }
         }
+        .buttonStyle(PressedStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
