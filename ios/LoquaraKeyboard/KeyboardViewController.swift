@@ -6,8 +6,6 @@ import UIKit
 /// the user comes back and speaks, and finishing takes only a Darwin notification. The app announces the
 /// text the same way, and the keyboard inserts it.
 final class KeyboardViewController: UIInputViewController {
-    private static let height: CGFloat = 216
-
     /// How long the app gets to react before it counts as closed.
     private static let patience: TimeInterval = 1.5
 
@@ -17,6 +15,10 @@ final class KeyboardViewController: UIInputViewController {
     private let microphone = WebMicrophone()
     private lazy var model = makeModel()
     private var observer: NSObjectProtocol?
+    private var height: NSLayoutConstraint?
+
+    /// The text around the cursor changed, or another field took over.
+    var onTextChange: () -> Void = {}
 
     /// Otherwise iOS shows its own microphone below this keyboard.
     override var hasDictationKey: Bool {
@@ -34,8 +36,9 @@ final class KeyboardViewController: UIInputViewController {
         addChild(hosting)
         view.addSubview(hosting.view)
         hosting.didMove(toParent: self)
-        let height = view.heightAnchor.constraint(equalToConstant: Self.height)
+        let height = view.heightAnchor.constraint(equalToConstant: KeyboardMetrics(traitCollection).height)
         height.priority = .init(999)
+        self.height = height
         NSLayoutConstraint.activate([
             hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -58,7 +61,18 @@ final class KeyboardViewController: UIInputViewController {
         model.needsGlobe = needsInputModeSwitchKey
         model.hasFullAccess = hasFullAccess
         model.refresh()
+        onTextChange()
         insertPendingText()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        height?.constant = KeyboardMetrics(traitCollection).height
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        onTextChange()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
