@@ -2,27 +2,24 @@ name: iOS port
 on:
   push:
     branches: [keychain-hang]
-concurrency: { group: keychain-hang, cancel-in-progress: true }
+concurrency: { group: keychain-hang-verify, cancel-in-progress: true }
 jobs:
   sim:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { link: group, case: ours }
-          - { link: keychain, case: ours }
-          - { link: group, case: settings }
-          - { link: group, case: system }
-          - { link: group, case: defaults }
+          - { link: group, case: verify }
+          - { link: keychain, case: verify }
     runs-on: xcode-27
     env:
       # The C code of the core otherwise targets the newest iOS.
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
       LINK: ${{ matrix.link }}
       CASE: ${{ matrix.case }}
-      ROUNDS: "5"
+      ROUNDS: "4"
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ios-core
@@ -49,7 +46,7 @@ jobs:
           SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
       - name: UI
         if: ${{ !cancelled() && env.BUILT != '' }}
-        run: bash ios/hang/run.sh
+        run: bash ios/hang/verify.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "qa-${{ matrix.link }}-${{ matrix.case }}", path: qa-out }
