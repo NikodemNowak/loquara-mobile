@@ -137,6 +137,7 @@
   "error_no_language": "Dodaj język, aby zacząć dyktować.",
   "error_no_speech": "Nie słychać mowy. Mów trochę bliżej telefonu.",
   "error_recognition": "Nie udało się zamienić tego nagrania na tekst. Spróbuj ponownie.",
+  "error_ios_not_saved": "Notatka jeszcze się nie zapisała. Telefon może być pełny.",
   "error_network": "Pobieranie nie powiodło się. Sprawdź połączenie z internetem.",
   "error_storage": "Za mało wolnego miejsca na ten język.",
   "error_download": "Pobieranie nie powiodło się.",

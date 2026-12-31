@@ -14,6 +14,8 @@ enum DictationError: String, Codable {
     case languageNotReady
     case noSpeech
     case recognitionFailed
+    /// The text is there, but not the note.
+    case notSaved
 
     var message: String {
         switch self {
@@ -23,6 +25,7 @@ enum DictationError: String, Codable {
         case .languageNotReady: localized("languages_preparing")
         case .noSpeech: localized("error_no_speech")
         case .recognitionFailed: localized("error_recognition")
+        case .notSaved: localized("error_ios_not_saved")
         }
     }
 }

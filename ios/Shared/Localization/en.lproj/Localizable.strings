@@ -125,6 +125,7 @@
 "error_no_language" = "Add a language to start dictating.";
 "error_no_speech" = "No speech was heard. Speak a little closer to the phone.";
 "error_recognition" = "This recording could not be turned into text. Try again.";
+"error_ios_not_saved" = "The note is not saved yet. The phone may be full.";
 "error_network" = "Download failed. Check your internet connection.";
 "error_storage" = "Not enough free space for this language.";
 "error_download" = "Download failed.";

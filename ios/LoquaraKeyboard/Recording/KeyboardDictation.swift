@@ -346,14 +346,17 @@ final class KeyboardDictation {
         recognition.end()
         // The recording stays, and the app tries again.
         guard let transcript else { return fail(.recognitionFailed) }
-        defer { take.discard() }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return fail(.noSpeech) }
+        guard !text.isEmpty else {
+            take.discard()
+            return fail(.noSpeech)
+        }
         if shared.isDeleted(spokenUntil: finishedAt) {
+            take.discard()
             status = DictationStatus()
             return
         }
-        inbox.put(
+        let isSaved = inbox.put(
             NoteInbox.Entry(
                 text: text,
                 createdAt: finishedAt,
@@ -362,9 +365,11 @@ final class KeyboardDictation {
                 trace: VoiceTrace(levels: levels).bars
             )
         )
+        // Otherwise the recording stays, and the app makes the note later.
+        if isSaved { take.discard() }
         shared.lastNote = text
         shared.lastLanguage = transcript.language
-        status = DictationStatus()
+        status = DictationStatus(error: isSaved ? nil : .notSaved)
         if !isTapped || isDismissed || !onText(text, document) {
             shared.pending.offer(text, to: TextTarget(document: document), now: clock())
             // This keyboard or its successor may be on the screen again.

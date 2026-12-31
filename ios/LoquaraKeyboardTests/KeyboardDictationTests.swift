@@ -187,7 +187,7 @@ final class KeyboardDictationTests: XCTestCase {
         await dictation.finish(isTapped: true)?.value
         XCTAssertEqual(inserted, ["Cześć."])
         XCTAssertEqual(recordings.ids.count, 1, "the app makes the note later")
-        XCTAssertNotNil(dictation.status.error)
+        XCTAssertEqual(dictation.status.error, .notSaved)
     }
 
     func testLeavingTheScreenForgetsTheDiscardedOne() async throws {
