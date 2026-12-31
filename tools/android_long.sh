@@ -43,7 +43,7 @@ sample() {
   pid=$(pid)
   [ -n "$pid" ] || return 1
   size=$(bytes)
-  text=$(on_phone "grep -o '\"end\":[0-9]*' $data/files/recordings/*.journal" | tail -1 | grep -o '[0-9]*$')
+  text=$(on_phone "cat $data/files/recordings/*.journal" | grep -ao '"end":[0-9]*' | tail -1 | grep -o '[0-9]*$')
   memory=$(on_phone "dumpsys meminfo $pid" | awk '/TOTAL PSS:/ { print $3 }')
   time=$(on_phone "cat /proc/$pid/stat" | sed 's/.*) //' | awk '{ print ($12 + $13) / 100 }')
   awk -v wall="$(($(date +%s) - began))" -v size="${size:-0}" -v text="${text:-0}" -v memory="${memory:-0}" \
@@ -68,10 +68,10 @@ check_note() {
   duration=${found%%|*}
   characters=${found##*|}
   words > "long/$mode-text.txt"
-  # Each is said once in about 17 seconds.
-  rounds=$((duration / 17464))
+  # Each is said once in 9.42 seconds.
+  rounds=$((duration / 9420))
   echo "note: $((duration / 60000)) minutes, $characters characters, $(wc -w < "long/$mode-text.txt") words" | tee -a "$log"
-  for word in podróży satellite; do
+  for word in podróży hotelu; do
     count=$(grep -o "$word" "long/$mode-text.txt" | wc -l)
     echo "note: $word $count times in $rounds rounds" | tee -a "$log"
     [ "$count" -ge $((rounds * 90 / 100)) ] || fail "text is missing"
