@@ -256,6 +256,7 @@ impl<R: Read, F: FnMut(u64) -> bool> Read for CountingReader<'_, R, F> {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
+    use proptest::prelude::*;
 
     fn gzip(content: &[u8]) -> Vec<u8> {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -305,6 +306,24 @@ mod tests {
             b"<html>".to_vec(),
         ] {
             assert!(unpack(body.as_slice(), &file, &path, &mut |_| true).is_err());
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// Wherever a download is damaged, nothing wrong is accepted.
+        #[test]
+        fn accepts_only_the_expected_content(at in any::<prop::sample::Index>(), flip in 1_u8.., cut in any::<bool>()) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("model.part");
+            let content = b"loquara".repeat(20);
+            let mut body = gzip(&content);
+            let at = at.index(body.len());
+            if cut { body.truncate(at) } else { body[at] ^= flip }
+            if unpack(body.as_slice(), &remote(&content), &path, &mut |_| true).is_ok() {
+                prop_assert_eq!(fs::read(&path).unwrap(), content);
+            }
         }
     }
 

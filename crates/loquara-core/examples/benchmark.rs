@@ -12,7 +12,11 @@
 //!
 //! A clip is a 16-bit mono 16 kHz WAV named `<language>.wav` or `<language>-<anything>.wav`, with
 //! what is said in a `.txt` next to it.
-#![allow(clippy::restriction)]
+#![allow(
+    clippy::restriction,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
