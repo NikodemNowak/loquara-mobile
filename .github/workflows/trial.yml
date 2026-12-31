@@ -1,0 +1,78 @@
+name: Trial
+# Makes mistakes on purpose, to see that they are found.
+on:
+  push:
+    branches: [guards]
+    paths: [.github/workflows/trial.yml]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: nightly-2026-12-30
+          components: rust-src
+      - run: |
+          cat >> crates/loquara-core/src/lib.rs <<'R'
+          #[cfg(test)]
+          mod mistakes {
+              static mut COUNT: u64 = 0;
+              #[test]
+              fn mistake_race() {
+                  let add = || (0..1000).for_each(|_| unsafe { COUNT = std::hint::black_box(COUNT) + 1 });
+                  let other = std::thread::spawn(add);
+                  add();
+                  other.join().unwrap();
+              }
+              #[test]
+              fn mistake_overflow() {
+                  let v = vec![1_u8; 8];
+                  assert!(unsafe { *v.as_ptr().add(std::hint::black_box(8)) } < 255);
+              }
+          }
+          R
+          sed -i 's/ --test real_model -- .*/ -- "mistake_$MISTAKE"/' tools/check.sh
+          for pair in races:race addresses:overflow; do
+            if MISTAKE=${pair#*:} tools/check.sh "${pair%:*}" > out.txt 2>&1; then echo "NOT FOUND ${pair}"; else echo "found ${pair}"; fi
+            grep -E "SUMMARY|WARNING: Thread|ERROR: Addr" out.txt | head -3
+          done
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ios-core
+      - run: |
+          cat > ios/LoquaraTests/MistakeTests.swift <<'R'
+          import XCTest
+
+          final class MistakeTests: XCTestCase {
+              private final class Box: @unchecked Sendable { var count = 0 }
+              func testRace() {
+                  let box = Box()
+                  DispatchQueue.concurrentPerform(iterations: 1000) { _ in box.count += 1 }
+                  XCTAssertGreaterThan(box.count, 0)
+              }
+              func testOverflow() {
+                  let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 8)
+                  bytes[Int.random(in: 8...8)] = 1
+                  bytes.deallocate()
+              }
+          }
+          R
+          (cd ios && xcodegen generate -q)
+          sed -i '' 's/ios_tests -enable/ios_tests "-only-testing:$ONLY" -enable/' tools/check.sh
+          for pair in ios_races:testRace ios_addresses:testOverflow; do
+            if ONLY="LoquaraTests/MistakeTests/${pair#*:}" tools/check.sh "${pair%:*}" > out.txt 2>&1; then echo "NOT FOUND $pair"; else echo "found $pair"; fi
+            grep -E "SUMMARY|Sanitizer|TEST |rror:" out.txt | head -6 || true
+          done
