@@ -1,10 +1,10 @@
 # Repeats the first showing of a keyboard on new simulators.
 O=$PWD/qa-out; mkdir -p $O; S="xcrun simctl"; A=io.loquara.mobile
-RUNTIME=$($S list runtimes | grep -oE "com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]+" | sort -t- -k2,2n -k3,3n | tail -1); csrutil status
+RUNTIME=$($S list runtimes | grep -oE "com.apple.CoreSimulator.SimRuntime.iOS-[0-9]+-[0-9]+" | sort -t- -k2,2n -k3,3n | tail -1); csrutil status
 ( while true; do afplay crates/loquara-core/tests/audio/pl.wav; sleep 1; done ) &
 T=-only-testing:QATests/QATests
 for N in $(seq 1 $ROUNDS); do
-  D=$($S create "QA $N" "iPhone 17 Pro" $RUNTIME); $S boot $D; $S bootstatus $D -b >/dev/null
+  D=$($S create "QA $N" "iPhone 17 Pro" $RUNTIME) || exit 1; $S boot $D; $S bootstatus $D -b >/dev/null
   $S install $D ios/build/Build/Products/Debug-iphonesimulator/Loquara.app; $S privacy $D grant microphone $A
   case $CASE in
     none) RUN="$T/testHang";;
