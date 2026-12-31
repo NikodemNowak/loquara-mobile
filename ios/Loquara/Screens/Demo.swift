@@ -59,6 +59,15 @@
             try? await Task.sleep(for: .seconds(1.5))
             let start = Date.now
             state = DictationState(phase: .recording, startedAt: start)
+            if name == "activityOpen" {
+                let time = BackgroundTask("open")
+                let activity = LiveActivity()
+                await activity.start()
+                try? await Task.sleep(for: .seconds(6))
+                await activity.open()
+                try? await Task.sleep(for: .seconds(15))
+                return time.end()
+            }
             if name.hasPrefix("activity") { return await showActivity(name) }
             if name == "discarded" {
                 try? await Task.sleep(for: .seconds(2))

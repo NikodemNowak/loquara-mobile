@@ -99,3 +99,38 @@ jobs:
             -destination "id=$IPHONE" \
             -skip-testing:LoquaraKeyboardTests/KeyboardLook \
             -derivedDataPath build
+
+  look:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ios-core
+        with:
+          spec: look.yml
+      - name: Pictures
+        run: |
+          mkdir -p /tmp/pictures
+          IPHONE=$(xcrun simctl list devices available | grep -E 'iPhone 1[5-9] Pro|iPhone Air' | grep -m1 -oE '[0-9A-F-]{36}')
+          xcrun simctl boot $IPHONE || true
+          xcrun simctl bootstatus $IPHONE -b
+          xcrun simctl spawn $IPHONE defaults write -g AppleLanguages -array pl-PL
+          xcrun simctl spawn $IPHONE defaults write -g AppleLocale pl_PL
+          xcrun simctl shutdown $IPHONE; xcrun simctl boot $IPHONE; xcrun simctl bootstatus $IPHONE -b
+          cd ios
+          xcodebuild build-for-testing -quiet -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+            -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+          export TEST_RUNNER_PICTURES=/tmp/pictures
+          for LOOK in light dark; do
+            xcrun simctl ui $IPHONE appearance $LOOK
+            export TEST_RUNNER_LOOK=$LOOK
+            TESTS="-only-testing:LookTests/LookTests/testApp"
+            [ $LOOK = dark ] && TESTS="-only-testing:LookTests -only-testing:LoquaraKeyboardTests/DiscardLook"
+            xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+              -derivedDataPath build $TESTS || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: /tmp/pictures
