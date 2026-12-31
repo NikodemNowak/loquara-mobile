@@ -7,7 +7,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
         java-version: "17"
@@ -17,7 +17,6 @@ runs:
       run: |
         "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
           "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0" > /dev/null
-        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
     - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       with:
         toolchain: stable
@@ -30,4 +29,8 @@ runs:
         tool: cargo-ndk
     - name: Build the core
       shell: bash
-      run: cargo ndk -t ${{ inputs.abi }} -o android/app/src/main/jniLibs build --release --locked -p loquara-core
+      env:
+        ABI: ${{ inputs.abi }}
+      run: |
+        export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+        cargo ndk -t "$ABI" -o android/app/src/main/jniLibs build --release --locked -p loquara-core

@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Most bad releases are found within days.
+    cooldown:
+      default-days: 7
     groups:
       cargo:
         patterns: ["*"]
@@ -11,6 +14,9 @@ updates:
     directory: /android
     schedule:
       interval: monthly
+    # Most bad releases are found within days.
+    cooldown:
+      default-days: 7
     groups:
       gradle:
         patterns: ["*"]
@@ -18,6 +24,9 @@ updates:
     directories: ["/", "/.github/actions/*"]
     schedule:
       interval: monthly
+    # Most bad releases are found within days.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

@@ -7,34 +7,27 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/cache@v4
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: core
       with:
         path: ios/Frameworks
-        key: ios-core-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', '.github/actions/ios-core/action.yml') }}
+        key: ios-core-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'tools/ios_core.sh') }}
     - if: steps.core.outputs.cache-hit != 'true'
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       with:
+        toolchain: stable
         targets: aarch64-apple-ios,aarch64-apple-ios-sim
     - if: steps.core.outputs.cache-hit != 'true'
       shell: bash
-      run: |
-        cargo build --release --target aarch64-apple-ios --target aarch64-apple-ios-sim -p loquara-core
-        rm -rf ios/Frameworks/LoquaraCore.xcframework
-        mkdir -p ios/Frameworks
-        xcodebuild -create-xcframework \
-          -library target/aarch64-apple-ios/release/libloquara_core.a \
-          -headers crates/loquara-core/include \
-          -library target/aarch64-apple-ios-sim/release/libloquara_core.a \
-          -headers crates/loquara-core/include \
-          -output ios/Frameworks/LoquaraCore.xcframework
+      run: tools/ios_core.sh
     # Draws the light of the voice.
     - shell: bash
       run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
     - shell: bash
       env:
+        SPEC: ${{ inputs.spec }}
         HOMEBREW_NO_AUTO_UPDATE: 1
         HOMEBREW_NO_INSTALL_CLEANUP: 1
       run: |
         brew install -q xcodegen
-        cd ios && xcodegen generate -q -s ${{ inputs.spec }}
+        cd ios && xcodegen generate -q -s "$SPEC"
