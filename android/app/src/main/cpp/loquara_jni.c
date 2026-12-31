@@ -185,14 +185,6 @@ NATIVE(jbyteArray, nativeStreamPush)(JNIEnv *env, jclass type, jlong handle, jfl
     return take_text(env, json);
 }
 
-NATIVE(jbyteArray, nativeStreamFinish)(JNIEnv *env, jclass type, jlong handle) {
-    (void)type;
-    char err[ERR_LEN] = {0};
-    char *json = loquara_stream_finish(stream(handle), err, sizeof err);
-    if (!json) throw_error(env, err);
-    return take_text(env, json);
-}
-
 NATIVE(void, nativeStreamFree)(JNIEnv *env, jclass type, jlong handle) {
     (void)env;
     (void)type;

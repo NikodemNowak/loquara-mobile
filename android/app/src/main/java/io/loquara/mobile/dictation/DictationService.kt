@@ -125,8 +125,10 @@ class DictationService : Service() {
 
     private fun transcribe(stopped: Recorder, live: LiveText? = null) {
         thread(name = "loquara-transcribe") {
-            stopped.halt()
-            dictation.finish(live, stopped.durationMs, stopped::stop)
+            val samples = stopped.stop()
+            // Stopping may take a moment, which the text need not wait for.
+            thread(name = "loquara-close") { live?.close() }
+            dictation.transcribe(samples)
             main.post(::leaveIfIdle)
         }
     }
