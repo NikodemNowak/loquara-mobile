@@ -32,8 +32,7 @@ struct LiveWave: View {
             .accessibilityHidden(true)
             .task(id: [isOn, isPaused]) {
                 if isOn && !isPaused { return await clock.run() }
-                // Let it come to rest first.
-                await clock.run(for: .seconds(1))
+                await motion.comeToRest(clock)
             }
     }
 }

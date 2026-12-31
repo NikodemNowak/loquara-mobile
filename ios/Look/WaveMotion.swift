@@ -21,6 +21,14 @@ final class WaveMotion {
     private var smooth: Float = 0
     private var history: [(at: TimeInterval, level: Float)] = []
 
+    /// Runs the clock until the line is closed. That takes longer when the phone is busy and misses frames.
+    func comeToRest(_ clock: FrameClock) async {
+        for _ in 0..<5 where !Task.isCancelled {
+            await clock.run(for: .seconds(1))
+            if open == 0 { return }
+        }
+    }
+
     func frame(at now: TimeInterval, level: Float, isOn: Bool, isCalm: Bool) -> Frame {
         // After a rest it goes on where it stopped.
         let passed = min(max(0, now - (last ?? now)), 0.1)
