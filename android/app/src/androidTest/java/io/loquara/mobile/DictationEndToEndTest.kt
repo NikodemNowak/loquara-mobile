@@ -13,6 +13,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import io.loquara.mobile.dictation.Phase
 import java.io.File
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -36,6 +37,14 @@ class DictationEndToEndTest {
         device.wakeUp()
         shell("wm dismiss-keyguard")
         speak("en.wav")
+    }
+
+    @After
+    fun nothing_blocks_the_screen_or_leaks() {
+        // What is never closed is only noticed when its memory is taken back.
+        Runtime.getRuntime().gc()
+        Runtime.getRuntime().runFinalization()
+        assertEquals("", StrictRunner.violations().joinToString("\n"))
     }
 
     @Test

@@ -17,7 +17,7 @@ android {
         versionCode = 10
         versionName = "0.4.9"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "io.loquara.mobile.StrictRunner"
 
         ndk {
             // Phones only need arm64; emulator builds pass -PloquaraAbis=x86_64.
@@ -49,6 +49,7 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+        allWarningsAsErrors = true
     }
     buildFeatures {
         compose = true
@@ -73,6 +74,13 @@ android {
         jniLibs {
             useLegacyPackaging = false
         }
+    }
+}
+
+// Writes down all that is part of the app, for the search for known vulnerabilities in tools/check.sh.
+if (gradle.startParameter.isWriteDependencyLocks) {
+    configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
+        resolutionStrategy.activateDependencyLocking()
     }
 }
 
