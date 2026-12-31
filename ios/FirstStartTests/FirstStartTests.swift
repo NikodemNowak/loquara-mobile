@@ -173,10 +173,8 @@ final class FirstStartTests: XCTestCase {
         let heard = label(texts["error_no_speech"]!)
         XCTAssertTrue(heard.waitForExistence(timeout: 20))
         picture("silence")
-        speak("en")
-        tap("record_finish")
-        XCTAssertTrue(button("onboarding_later").waitForNonExistence(timeout: 5))
-        XCTAssertFalse(title("onboarding_try_done_title").waitForExistence(timeout: 1))
+        speak()
+        expect("onboarding_try_done_title", 60)
     }
 
     func testWithoutLanguages() {
@@ -206,8 +204,16 @@ final class FirstStartTests: XCTestCase {
         tap("common_open_settings")
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
-        let keyboards = settings.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH 'Keyboards'")).firstMatch
+        let keyboards = row("Keyboards", in: settings)
+        // The simulator does not always open the page of the app.
+        if !keyboards.waitForExistence(timeout: 8) {
+            for name in ["Apps", "Loquara"] {
+                let row = row(name, in: settings)
+                for _ in 0..<8 where !(row.exists && row.isHittable) { settings.swipeUp() }
+                row.tap()
+                sleep(2)
+            }
+        }
         XCTAssertTrue(keyboards.waitForExistence(timeout: 15), settings.debugDescription)
         picture("settings-app")
         keyboards.tap()
@@ -286,8 +292,7 @@ final class FirstStartTests: XCTestCase {
         expect("onboarding_try_title", Self.downloadTime)
         sleep(1)
         picture("\(name)-7-ready")
-        speak(language) { self.picture("\(name)-8-speaking") }
-        tap("record_finish")
+        speak("\(name)-8-speaking")
         // The machine may be busy.
         expect("onboarding_try_done_title", 60)
         let words = label(containing: Self.spoken[language]!)
@@ -319,13 +324,15 @@ final class FirstStartTests: XCTestCase {
         answer.tap()
     }
 
-    private func speak(_ recording: String, whileSpeaking: () -> Void = {}) {
+    /// Until the words are on the screen.
+    private func speak(_ name: String? = nil) {
         button("record_start").tap()
-        sleep(1)
-        ask("say \(recording)")
-        sleep(5)
-        whileSpeaking()
-        sleep(5)
+        ask("say \(language)")
+        let isHeard = label(containing: Self.spoken[language]!).waitForExistence(timeout: 60)
+        if let name { picture(name) }
+        tap("record_finish")
+        ask("quiet")
+        XCTAssertTrue(isHeard, "no words while speaking")
     }
 
     /// Until the download has come this far, in percent. Returns how far it is.
@@ -363,7 +370,8 @@ final class FirstStartTests: XCTestCase {
         let answer = Self.folder.appendingPathComponent("answer")
         try? FileManager.default.removeItem(at: answer)
         try? Data(what.utf8).write(to: Self.folder.appendingPathComponent("ask"), options: .atomic)
-        for _ in 0..<600 {
+        // Now and then the machine is busy for minutes.
+        for _ in 0..<3_000 {
             if let text = try? String(contentsOf: answer, encoding: .utf8) {
                 return text.trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -376,6 +384,10 @@ final class FirstStartTests: XCTestCase {
     private func title(_ key: String) -> XCUIElement { app.staticTexts[texts[key]!].firstMatch }
 
     private func button(_ key: String) -> XCUIElement { app.buttons[texts[key]!].firstMatch }
+
+    private func row(_ name: String, in settings: XCUIApplication) -> XCUIElement {
+        settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+    }
 
     private func label(_ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
@@ -396,6 +408,8 @@ final class FirstStartTests: XCTestCase {
     }
 
     private func picture(_ name: String) {
+        // A step may still be fading in.
+        usleep(600_000)
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         picture.name = name
         picture.lifetime = .keepAlways

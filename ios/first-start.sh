@@ -59,7 +59,15 @@ serve() {
         allow) simctl privacy "$UDID" grant microphone $app ;;
         light | dark) simctl ui "$UDID" appearance "$what" ;;
         text) simctl ui "$UDID" content_size "$value" ;;
-        say) afplay "$audio/$value.wav" & ;;
+        # Again and again, as the first sound may come late.
+        say)
+          while true; do afplay "$audio/$value.wav"; sleep 1; done &
+          speaker=$!
+          ;;
+        quiet)
+          kill "$speaker"
+          killall afplay
+          ;;
         part) reply=$(find "$(packs)" -name "*.part" -exec stat -f %z {} \; | head -1) ;;
         network) network "$value" ;;
         disk) disk "$value" ;;
