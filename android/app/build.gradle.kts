@@ -6,6 +6,9 @@ plugins {
     id("io.github.takahirom.roborazzi")
 }
 
+// Release signing comes from the environment only. Without it the build stays debug-signed.
+val uploadKeystore: String? = providers.environmentVariable("LOQUARA_KEYSTORE").orNull
+
 android {
     namespace = "io.loquara.mobile"
     compileSdk = 36
@@ -30,13 +33,28 @@ android {
         }
     }
 
+    // Google Play needs a higher number with every upload; the bundle workflow sets it.
+    providers.environmentVariable("LOQUARA_VERSION_CODE").orNull?.let { defaultConfig.versionCode = it.toInt() }
+
+    signingConfigs {
+        if (uploadKeystore != null) {
+            create("upload") {
+                storeFile = file(uploadKeystore)
+                storePassword = providers.environmentVariable("LOQUARA_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("LOQUARA_KEY_ALIAS").orElse("upload").get()
+                // A PKCS12 keystore has one password for the store and the key.
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Debug-signed by default so CI APKs install cleanly on any phone without secrets.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 

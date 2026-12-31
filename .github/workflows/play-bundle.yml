@@ -1,0 +1,41 @@
+name: Build the Google Play bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-core
+        with:
+          abi: arm64-v8a
+      - name: Build the signed bundle
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LOQUARA_KEYSTORE_BASE64 }}
+          LOQUARA_KEYSTORE_PASSWORD: ${{ secrets.LOQUARA_KEYSTORE_PASSWORD }}
+          LOQUARA_KEY_ALIAS: upload
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "The LOQUARA_KEYSTORE_BASE64 secret is missing"; exit 1; }
+          export LOQUARA_KEYSTORE="$RUNNER_TEMP/upload.jks"
+          export LOQUARA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
+          trap 'rm -f "$LOQUARA_KEYSTORE"' EXIT
+          (umask 077 && base64 --decode <<< "$KEYSTORE_BASE64" > "$LOQUARA_KEYSTORE")
+          ./gradlew bundleRelease --no-daemon
+      - name: Refuse a debug-signed bundle
+        run: |
+          certificate=$(keytool -printcert -jarfile android/app/build/outputs/bundle/release/app-release.aab)
+          echo "$certificate"
+          grep -q 'SHA256:' <<< "$certificate"
+          ! grep -q 'CN=Android Debug' <<< "$certificate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Loquara-Google-Play
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
