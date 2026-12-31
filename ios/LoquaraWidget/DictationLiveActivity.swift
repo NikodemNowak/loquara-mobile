@@ -119,7 +119,7 @@ private struct Details: View {
                         .privacySensitive(state.stage == .done)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if state.standsByUntil != nil {
-                        Button(localized("standby_off"), intent: EndStandbyIntent())
+                        Button(localized("standby_ios_end"), intent: EndStandbyIntent())
                             .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
                             .frame(width: 84)
                     }

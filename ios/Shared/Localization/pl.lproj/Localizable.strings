@@ -145,6 +145,7 @@
 "standby_off" = "Wyłączona";
 "standby_minutes" = "%1$@ min";
 "standby_active" = "Gotowa do dyktowania";
+"standby_ios_end" = "Wyłącz";
 "record_ios_paused" = "Pauza";
 "record_ios_heard" = "Słyszę Cię";
 "record_paused" = "Pauza. Nagrywanie ruszy dalej, gdy mikrofon się zwolni.";

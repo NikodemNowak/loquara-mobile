@@ -16,6 +16,10 @@ struct Notices: View {
                 try? await Task.sleep(for: .seconds(6))
                 if !Task.isCancelled { app.deletedNote = nil }
             }
+        } else if app.recording.standsByUntil != nil {
+            Notice(text: localized("standby_active")) {
+                Button(localized("standby_ios_end")) { app.recording.endStandby() }
+            }
         } else if let preparing {
             VStack(alignment: .leading, spacing: 8) {
                 Text(localized("languages_preparing")).font(Theme.captionFont)

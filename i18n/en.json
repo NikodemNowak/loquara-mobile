@@ -155,6 +155,7 @@
   "standby_off": "Off",
   "standby_minutes": "{count} min",
   "standby_active": "Ready to dictate",
+  "standby_ios_end": "Turn off",
   "record_ios_paused": "Paused",
   "record_ios_heard": "I can hear you",
   "record_paused": "Paused. Recording continues when the microphone is free.",
