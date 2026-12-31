@@ -69,6 +69,7 @@ jobs:
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
       - name: Speak for hours, once with an end in the middle
+        timeout-minutes: 60
         working-directory: ios
         env:
           TEST_RUNNER_LOQUARA_HOURS: ${{ runner.temp }}/hours
@@ -79,8 +80,12 @@ jobs:
           echo "IPHONE=$IPHONE" >> $GITHUB_ENV
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           run() {
+            date
             xcodebuild test-without-building -project Loquara.xcodeproj -scheme Loquara -destination "id=$IPHONE" \
-              -derivedDataPath build -only-testing:LoquaraTests/LongRecordingTests/$1 > long/$1.txt 2>&1
+              -collect-test-diagnostics never -test-timeouts-enabled YES -maximum-test-execution-time-allowance 1500 \
+              -derivedDataPath build -only-testing:LoquaraTests/LongRecordingTests/$1 2>&1 | tee long/$1.txt \
+              | grep --line-buffered -E "LONG|error|Test Case|Restarting"
+            return ${PIPESTATUS[0]}
           }
           # Fails, because it kills its own process. Once is enough.
           run testCutOffInTheMiddle && exit 1

@@ -8,6 +8,8 @@ import XCTest
 ///     TEST_RUNNER_LOQUARA_HOURS=<folder> TEST_RUNNER_LOQUARA_MINUTES=120 xcodebuild test …
 @MainActor
 final class LongRecordingTests: XCTestCase {
+    private struct Stuck: Error {}
+
     private struct Setup {
         let folder: URL
         let minutes: Int
@@ -19,7 +21,7 @@ final class LongRecordingTests: XCTestCase {
 
     func testHoursBecomeANote() async throws {
         let setup = try await setUpAll()
-        await feed(setup, minutes: setup.minutes)
+        try await feed(setup, minutes: setup.minutes)
         let start = ContinuousClock.now
         await setup.dictation.finish()
         print("LONG: finished in \((ContinuousClock.now - start) / .milliseconds(1)) ms")
@@ -35,7 +37,7 @@ final class LongRecordingTests: XCTestCase {
     /// Ends the process, as an empty battery would.
     func testCutOffInTheMiddle() async throws {
         let setup = try await setUpAll()
-        await feed(setup, minutes: setup.minutes / 2)
+        try await feed(setup, minutes: setup.minutes / 2)
         print("LONG: cut off after \(setup.minutes / 2) minutes")
         fflush(stdout)
         kill(getpid(), SIGKILL)
@@ -66,6 +68,7 @@ final class LongRecordingTests: XCTestCase {
         let settings = SettingsStore(file: folder.appending(path: "settings.json"))
         let packs = LanguagePacks(core: core, settings: settings)
         await packs.add(["pl", "en"]).value
+        print("LONG: languages \(core.installedPacks().sorted())")
         let notes = try NoteStore(path: ":memory:")
         let recordings = RecordingFolder(url: folder.appending(path: "recordings"))
         let dictation = Dictation(
@@ -90,7 +93,7 @@ final class LongRecordingTests: XCTestCase {
     }
 
     /// The recordings again and again, with a pause after each.
-    private func feed(_ setup: Setup, minutes: Int) async {
+    private func feed(_ setup: Setup, minutes: Int) async throws {
         let speech = samples("pl") + [Float](repeating: 0.0001, count: 3 * Recording.sampleRate / 2)
         let sink = setup.dictation.open(["pl", "en"])
         setup.dictation.onRecordingStarted()
@@ -102,7 +105,15 @@ final class LongRecordingTests: XCTestCase {
                 let piece = (0..<second).map { speech[(position + $0) % speech.count] }
                 piece.withUnsafeBufferPointer(sink)
                 position += second
-                while position - setup.core.heard > 5 * second { try? await Task.sleep(for: .milliseconds(5)) }
+                var progress = (heard: setup.core.heard, at: ContinuousClock.now)
+                while position - setup.core.heard > 5 * second {
+                    try await Task.sleep(for: .milliseconds(5))
+                    if setup.core.heard > progress.heard { progress = (setup.core.heard, .now) }
+                    guard ContinuousClock.now - progress.at < .seconds(60) else {
+                        print("LONG: stuck, heard \(setup.core.heard) of \(position), \(setup.dictation.state)")
+                        throw Stuck()
+                    }
+                }
             }
             let memory = Double(MemoryUse.footprint) / 1_048_576
             let phrases = setup.dictation.state.phrases.count
