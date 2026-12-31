@@ -31,7 +31,7 @@ extension DictationActivity.ContentState {
     var title: String {
         if standsByUntil != nil { return localized("standby_ios_active") }
         return switch stage {
-        case .recording: localized(isPaused ? "record_ios_waiting" : "record_listening")
+        case .recording: localized(isPaused ? "record_waiting" : "record_listening")
         case .transcribing: localized("record_transcribing")
         case .done, .failed, .discarded: text
         }

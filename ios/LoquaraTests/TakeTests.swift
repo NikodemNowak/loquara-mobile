@@ -18,7 +18,7 @@ final class TakeTests: XCTestCase {
 
     func testRecognizesEverythingOnce() async throws {
         let stream = FakeStream(phrases: ["One.", "Two."])
-        let take = Take(recording: folder.begin(), recognition: worker, openStream: { stream })
+        let take = Take(recording: folder.begin(), recognition: worker, openStream: { _ in stream })
         for _ in 0..<3 { take.append(second) }
         let transcript = try await take.finish()
         XCTAssertEqual(transcript.text, "One. Two.")
@@ -39,7 +39,7 @@ final class TakeTests: XCTestCase {
 
     func testDiscardedTakeLeavesNoFileAndCanBeRestored() async throws {
         let stream = FakeStream(phrases: ["One.", "Two."])
-        let take = Take(recording: folder.begin(), recognition: worker, openStream: { stream })
+        let take = Take(recording: folder.begin(), recognition: worker, openStream: { _ in stream })
         for _ in 0..<3 { take.append(second) }
         take.hold()
         XCTAssertEqual(folder.ids, [])
@@ -57,7 +57,7 @@ final class TakeTests: XCTestCase {
         let take = Take(
             recording: folder.begin(),
             recognition: worker,
-            openStream: { throw RecognitionFailure(reason: "no model") }
+            openStream: { _ in throw RecognitionFailure(reason: "no model") }
         )
         take.append(second)
         do {
@@ -75,7 +75,7 @@ final class TakeTests: XCTestCase {
             recording: folder.begin(),
             recognition: worker,
             maxSamples: 20_000,
-            openStream: { stream },
+            openStream: { _ in stream },
             report: { events.add($0) }
         )
         for _ in 0..<3 { take.append(second) }
@@ -90,7 +90,7 @@ final class TakeTests: XCTestCase {
         let take = Take(
             recording: folder.begin(),
             recognition: worker,
-            openStream: { FakeStream(phrases: []) },
+            openStream: { _ in FakeStream(phrases: []) },
             report: { events.add($0) }
         )
         take.append([Float](repeating: 0, count: SilenceDetector.atStart))
@@ -103,7 +103,131 @@ final class TakeTests: XCTestCase {
 
         init(_ streams: [FakeStream]) { self.streams = streams }
 
-        @Sendable func next() throws -> SpeechStream { streams.removeFirst() }
+        @Sendable func next(_ language: String?) throws -> SpeechStream { streams.removeFirst() }
+    }
+
+    func testRecognitionGoesOnAfterTheLastPart() async throws {
+        let recording = folder.begin()
+        let first = PartStream(["One.": second.count, "Two.": 2 * second.count], failsAfter: 3 * second.count)
+        let rest = PartStream([:])
+        let opened = Opened([first, rest])
+        let events = Events()
+        let take = Take(
+            recording: recording,
+            recognition: worker,
+            openStream: opened.next,
+            report: { events.add($0) }
+        )
+        for _ in 0..<4 { take.append(second) }
+        let transcript = try await take.finish()
+        XCTAssertEqual(transcript.text, "One.\n\nTwo.\n\nThe rest.")
+        XCTAssertEqual(opened.languages, [nil, "pl"])
+        XCTAssertEqual(rest.heard, 2 * second.count, "what is done is not recognized again")
+        XCTAssertEqual(recording.parts.map(\.end), [second.count, 2 * second.count])
+    }
+
+    func testRecordingCutOffGoesOnAfterItsLastPart() async throws {
+        let recording = folder.begin()
+        for _ in 0..<3 { recording.append(second) }
+        recording.add(TextPart(text: "One.", language: "pl", end: second.count))
+        let leftover = try XCTUnwrap(folder.leftovers(now: .now + 60).first)
+        let rest = PartStream(["Two.": second.count])
+        let take = Take(recording: leftover, recognition: worker, openStream: { _ in rest })
+        let transcript = try await take.finish()
+        XCTAssertEqual(rest.heard, 2 * second.count)
+        XCTAssertEqual(transcript.text, "One.\n\nTwo.\n\nThe rest.", "each part once")
+        XCTAssertEqual(leftover.parts.map(\.end), [second.count, 2 * second.count])
+        take.discard()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()), [])
+    }
+
+    func testSlowRecognitionLetsTheSoundWaitOnTheDisk() async throws {
+        let stream = SlowStream()
+        let take = Take(recording: folder.begin(), recognition: worker, openStream: { _ in stream })
+        for _ in 0..<60 { take.append(second) }
+        _ = try await take.finish()
+        XCTAssertEqual(stream.heard, 60)
+        XCTAssertLessThanOrEqual(stream.mostWaiting, 6)
+    }
+
+    func testLittleRoomIsToldAndNoneEndsTheRecording() async throws {
+        let events = Events()
+        let room = Room()
+        let take = Take(
+            recording: folder.begin(),
+            recognition: worker,
+            room: { room.next() },
+            openStream: { _ in FakeStream(phrases: []) },
+            report: { events.add($0) }
+        )
+        for _ in 0..<(11 * 60) { take.append(second) }
+        _ = try await take.finish()
+        XCTAssertEqual(events.count { if case .room(20) = $0 { true } else { false } }, 1)
+        XCTAssertEqual(events.count { if case .full(.diskFull) = $0 { true } else { false } }, 1)
+        XCTAssertEqual(take.recording.duration, 600, accuracy: 10, "what fits was kept")
+    }
+
+    private final class Room: @unchecked Sendable {
+        private var checks = 0
+
+        /// Plenty, then little, then none.
+        func next() -> Int {
+            checks += 1
+            return checks < 5 ? 1_000 : checks < 10 ? 20 : 0
+        }
+    }
+
+    private final class Opened: @unchecked Sendable {
+        private var streams: [PartStream]
+        private(set) var languages: [String?] = []
+
+        init(_ streams: [PartStream]) { self.streams = streams }
+
+        @Sendable func next(_ language: String?) throws -> SpeechStream {
+            languages.append(language)
+            return streams.removeFirst()
+        }
+    }
+
+    /// Finishes parts at the given samples, and has something more to say at the end.
+    private final class PartStream: SpeechStream, @unchecked Sendable {
+        private let all: [TextPart]
+        private let failsAfter: Int
+        private(set) var heard = 0
+
+        init(_ parts: [String: Int], failsAfter: Int = .max) {
+            all = parts.map { TextPart(text: $0.key, language: "pl", end: $0.value) }.sorted { $0.end < $1.end }
+            self.failsAfter = failsAfter
+        }
+
+        func push(_ samples: [Float]) throws -> StreamUpdate {
+            let before = heard
+            heard += samples.count
+            if heard > failsAfter { throw RecognitionFailure(reason: "broken stream") }
+            let new = all.filter { $0.end > before && $0.end <= heard }
+            return StreamUpdate(phrases: new.map(\.text), parts: new)
+        }
+
+        func finish() throws -> Transcript {
+            Transcript(text: (all.map(\.text) + ["The rest."]).joined(separator: "\n\n"), language: "pl")
+        }
+    }
+
+    /// Recognizes one second with every call, and holds the others in memory.
+    private final class SlowStream: SpeechStream, @unchecked Sendable {
+        private(set) var heard = 0
+        private(set) var mostWaiting = 0
+        private var waiting = 0
+
+        func push(_ samples: [Float]) throws -> StreamUpdate {
+            if samples.isEmpty { waiting -= 1 }
+            waiting += samples.count / Recording.sampleRate
+            heard += samples.count / Recording.sampleRate
+            mostWaiting = max(mostWaiting, waiting)
+            return StreamUpdate(waiting: Float(waiting))
+        }
+
+        func finish() throws -> Transcript { Transcript() }
     }
 }
 
@@ -144,16 +268,59 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()).count, 1)
     }
 
-    func testRecordingThatEndsTheProcessIsGivenUp() {
+    func testRecordingThatEndsTheProcessIsTriedOnceADay() {
         folder.begin(now: start).append([Float](repeating: 0.5, count: 16_000))
         for _ in 0..<RecordingFolder.maxAttempts {
             let recording = folder.leftovers(now: .now + 60).first
+            XCTAssertEqual(recording?.isWorthTrying(), true)
             recording?.beginAttempt()
             recording?.cancelAttempt()
             recording?.beginAttempt()
-            XCTAssertNotNil(recording)
         }
-        XCTAssertEqual(folder.leftovers(now: .now + 60).count, 0)
+        let recording = folder.leftovers(now: .now + 60).first
+        XCTAssertEqual(recording?.isWorthTrying(now: .now + 3_600), false)
+        XCTAssertEqual(recording?.isWorthTrying(now: .now + 25 * 3_600), true)
+        recording?.add(TextPart(text: "One.", language: "en", end: 8_000))
+        XCTAssertEqual(folder.leftovers(now: .now + 60).first?.isWorthTrying(), true, "it got further")
+    }
+
+    func testHalfAJournalIsStillRead() throws {
+        let recording = folder.begin(now: start)
+        recording.append([Float](repeating: 0.5, count: 48_000))
+        let parts = [16_000, 32_000].map { TextPart(text: "Zażółć\ngęślą.", language: "pl", end: $0) }
+        recording.add(parts[0])
+        let journal = try XCTUnwrap(
+            FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil)
+                .first { $0.pathExtension == "journal" }
+        )
+        let handle = try FileHandle(forWritingTo: journal)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("\n{\"text\":\"cut o".utf8))
+        try handle.close()
+        recording.add(parts[1])
+        XCTAssertEqual(folder.leftovers(now: .now + 60).first?.parts, parts)
+        recording.delete()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()), [])
+        recording.undelete()
+        XCTAssertEqual(folder.leftovers(now: .now + 60).first?.parts, parts)
+    }
+
+    func testTextWithoutItsSoundIsDeleted() throws {
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: folder.url.appending(path: "1767110400000_\(UUID().uuidString).journal"))
+        XCTAssertEqual(folder.leftovers().count, 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()), [])
+    }
+
+    func testLevelsOfHoursStaySmall() {
+        var history = LevelHistory()
+        for minute in 0..<240 { history.add([Float](repeating: minute < 120 ? 0.25 : 0.5, count: 1_800)) }
+        XCTAssertLessThanOrEqual(history.recent.count, 600)
+        XCTAssertLessThanOrEqual(history.all.count, LevelHistory.mostLevels)
+        let bars = VoiceTrace(levels: history.all).bars
+        XCTAssertEqual(bars.first, 50)
+        XCTAssertEqual(bars.last, 100)
+        XCTAssertEqual(Double(bars.filter { $0 == 50 }.count), 16, accuracy: 1)
     }
 }
 

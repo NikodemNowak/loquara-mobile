@@ -4,6 +4,10 @@ import Foundation
 /// after a crash. One thread appends while others read.
 final class Recording: @unchecked Sendable {
     static let sampleRate = 16_000
+    /// Two minutes, 4 MB.
+    private static let mostInMemory = 2 * 60 * sampleRate
+    private static let triedAt = "io.loquara.triedAt"
+    private static let newline = UInt8(ascii: "\n")
 
     let id: UUID
     let startedAt: Date
@@ -13,11 +17,14 @@ final class Recording: @unchecked Sendable {
     private var written = 0
     /// What the disk had no room for.
     private var rest: [Int16] = []
+    /// Finished parts of the text, in order. They are in a journal next to the sound.
+    private var finished: [TextPart]
 
     fileprivate init(file: URL, name: RecordingFolder.Name) {
         self.file = file
         id = name.id
         startedAt = name.startedAt
+        finished = Self.readJournal(of: file)
         descriptor = open(file.path(percentEncoded: false), O_RDWR)
         if descriptor >= 0 { written = Int(lseek(descriptor, 0, SEEK_END)) / MemoryLayout<Int16>.size }
     }
@@ -46,6 +53,26 @@ final class Recording: @unchecked Sendable {
         }
     }
 
+    /// Neither the disk nor the memory set aside for that takes any more.
+    var isFull: Bool { lock.withLock { rest.count >= Self.mostInMemory } }
+
+    /// Makes the sound safe even when the battery dies.
+    func sync() {
+        if descriptor >= 0 { fsync(descriptor) }
+    }
+
+    var parts: [TextPart] { lock.withLock { finished } }
+
+    /// The recognition need not hear again what is before the end of `part`.
+    func add(_ part: TextPart) {
+        lock.withLock {
+            finished.append(part)
+            writeJournal([part])
+        }
+        // It got further than the last time.
+        rename { _ in 0 }
+    }
+
     /// Fewer than `limit` samples at the end, none once everything is read.
     func read(from start: Int, limit: Int) -> [Float] {
         lock.withLock {
@@ -58,7 +85,10 @@ final class Recording: @unchecked Sendable {
     }
 
     func delete() {
-        lock.withLock { try? FileManager.default.removeItem(at: file) }
+        lock.withLock {
+            try? FileManager.default.removeItem(at: file)
+            if !finished.isEmpty { try? FileManager.default.removeItem(at: RecordingFolder.journal(of: file)) }
+        }
     }
 
     /// Takes `delete()` back. The sound is still there: a deleted file lasts until it is closed.
@@ -71,12 +101,46 @@ final class Recording: @unchecked Sendable {
             defer { close(copy) }
             lseek(descriptor, 0, SEEK_SET)
             fcopyfile(descriptor, copy, nil, copyfile_flags_t(COPYFILE_DATA))
+            if !finished.isEmpty { writeJournal(finished) }
+        }
+    }
+
+    private func writeJournal(_ parts: [TextPart]) {
+        let journal = RecordingFolder.journal(of: file)
+        let path = journal.path(percentEncoded: false)
+        if !FileManager.default.fileExists(atPath: path) { RecordingFolder.create(journal) }
+        let encoder = JSONEncoder()
+        // A line that was cut off ends here, too.
+        let lines = parts.compactMap { try? encoder.encode($0) }.reduce(Data()) { $0 + [Self.newline] + $1 }
+        guard let handle = try? FileHandle(forWritingTo: journal) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: lines)
+    }
+
+    private static func readJournal(of file: URL) -> [TextPart] {
+        guard let data = try? Data(contentsOf: RecordingFolder.journal(of: file)) else { return [] }
+        return data.split(separator: newline).compactMap { try? JSONDecoder().decode(TextPart.self, from: $0) }
+    }
+
+    /// Nothing is given up. But a recording that ends the process again and again is tried only once a day.
+    func isWorthTrying(now: Date = .now) -> Bool {
+        lock.withLock {
+            let attempts = RecordingFolder.Name(file)?.attempts ?? 0
+            guard attempts >= RecordingFolder.maxAttempts else { return true }
+            var triedAt: TimeInterval = 0
+            getxattr(file.path(percentEncoded: false), Self.triedAt, &triedAt, MemoryLayout<TimeInterval>.size, 0, 0)
+            return abs(now.timeIntervalSince1970 - triedAt) > RecordingFolder.patience
         }
     }
 
     /// Marks that a recognition begins. The mark stays if the recognition ends the process.
-    func beginAttempt() {
+    func beginAttempt(now: Date = .now) {
         rename { $0 + 1 }
+        lock.withLock {
+            var time = now.timeIntervalSince1970
+            setxattr(file.path(percentEncoded: false), Self.triedAt, &time, MemoryLayout<TimeInterval>.size, 0, 0)
+        }
     }
 
     /// Takes the mark back: the recognition did not get to its end for another reason.
@@ -97,6 +161,7 @@ final class Recording: @unchecked Sendable {
         lock.withLock {
             let attempts = change(RecordingFolder.Name(file)?.attempts ?? 0)
             let name = RecordingFolder.Name(id: id, startedAt: startedAt, attempts: attempts)
+            guard name.text != file.lastPathComponent else { return }
             let renamed = file.deletingLastPathComponent().appending(path: name.text)
             if rename(file, to: renamed) { file = renamed }
         }
@@ -117,6 +182,11 @@ struct RecordingFolder {
 
     /// A recording that keeps ending the process would end it at every launch.
     static let maxAttempts = 2
+    /// Until it is tried again after that.
+    static let patience: TimeInterval = 24 * 60 * 60
+    /// Left for everything else on the phone.
+    private static let reserve = 50_000_000
+    private static let bytesPerMinute = 60 * 2 * Recording.sampleRate
     /// The keyboard may still be writing to a younger file.
     static let quietTime: TimeInterval = 10
     private static let shortest = Recording.sampleRate / 2
@@ -133,6 +203,20 @@ struct RecordingFolder {
         let file = url.appending(path: name.text)
         Self.create(file)
         return Recording(file: file, name: name)
+    }
+
+    /// How many minutes of sound still fit.
+    @Sendable static func minutesLeft() -> Int {
+        let values = try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        // Not knowing it is no reason to stop.
+        guard let free = values?.volumeAvailableCapacity, free > 0 else { return .max }
+        return max(0, free - reserve) / bytesPerMinute
+    }
+
+    /// The same for all names that `file` may have.
+    fileprivate static func journal(of file: URL) -> URL {
+        let name = file.deletingPathExtension().lastPathComponent.split(separator: "_").prefix(2).joined(separator: "_")
+        return file.deletingLastPathComponent().appending(path: name + ".journal")
     }
 
     fileprivate static func create(_ file: URL) {
@@ -160,13 +244,22 @@ struct RecordingFolder {
             }
             guard name.id != active else { return nil }
             let recording = Recording(file: file, name: name)
-            guard name.attempts < Self.maxAttempts, recording.count >= Self.shortest else {
+            guard recording.count >= Self.shortest else {
                 recording.delete()
                 return nil
             }
             return recording
         }
+        deleteJournals(besides: files ?? [])
         return recordings.sorted { $0.startedAt < $1.startedAt }
+    }
+
+    /// Text without sound is left when the app ends while it deletes a recording.
+    private func deleteJournals(besides files: [URL]) {
+        let needed = Set(files.filter { $0.pathExtension == "pcm" }.map { Self.journal(of: $0).lastPathComponent })
+        for file in files where file.pathExtension == "journal" && !needed.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// Of all recordings here, also those still being written.

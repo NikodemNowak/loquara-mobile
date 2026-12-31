@@ -5,6 +5,8 @@ struct HomeView: View {
     /// From the centre of the button up to the centre of the wave, and the room the wave needs.
     private static let waveRise: CGFloat = 146
     private static let waveHeight: CGFloat = 268
+    /// Three rows.
+    private static let hintHeight: CGFloat = 60
     /// Makes room for the light at the bottom edge.
     private static let returnRise: CGFloat = 104
 
@@ -41,7 +43,7 @@ struct HomeView: View {
                 .scrollDismissesKeyboard(.immediately)
                 .contentMargins(.top, isSearching ? 0 : 28, for: .scrollContent)
                 .contentMargins(.bottom, isBusy ? 0 : 170, for: .scrollContent)
-                .onChange(of: spoken) {
+                .onChange(of: [spoken.count, spoken.last?.count ?? 0, state.hint == nil ? 0 : 1]) {
                     if isBusy { withAnimation(.smooth(duration: 0.4)) { scroll.scrollTo("words", anchor: .bottom) } }
                 }
                 .onChange(of: session) { scroll.scrollTo("top", anchor: .top) }
@@ -65,6 +67,10 @@ struct HomeView: View {
         }
     }
 
+    private var room: CGFloat {
+        Self.waveRise + Self.waveHeight / 2 + 20 + (state.hint == nil ? 0 : Self.hintHeight)
+    }
+
     private func content(width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 0).id("top")
@@ -76,8 +82,8 @@ struct HomeView: View {
                     .onAppear { AccessibilityNotification.Announcement(localized("keyboard_ios_return")).post() }
             }
             if !isSearching { words(width: width) }
-            // Keeps the newest words above the wave.
-            Color.clear.frame(height: isBusy ? Self.waveRise + Self.waveHeight / 2 + 20 : 0).id("words")
+            // Keeps the newest words above the wave and the hint.
+            Color.clear.frame(height: isBusy ? room : 0).id("words")
             if !isBusy {
                 NoteList(
                     notes: app.notes.notes.matching(query).filter { isSearching || $0.id != freshNote },
@@ -96,7 +102,7 @@ struct HomeView: View {
 
     @ViewBuilder private func words(width: CGFloat) -> some View {
         let note = app.notes.notes.first { $0.id == freshNote }
-        SpectrumText(phrases: spoken, font: Theme.speechFont(typeSize), width: width)
+        LongSpectrumText(phrases: spoken, font: Theme.speechFont(typeSize), width: width)
             .contentShape(.rect)
             .onTapGesture { if let note { app.path.append(.note(note.id)) } }
             .accessibilityAddTraits(note == nil ? [] : .isButton)
@@ -173,7 +179,7 @@ private struct DictationHint: View {
     let state: DictationState
 
     var body: some View {
-        if let text {
+        if let text = state.hint {
             Text(text)
                 .font(Theme.labelFont)
                 .foregroundStyle(Theme.secondaryText)
@@ -184,9 +190,11 @@ private struct DictationHint: View {
                 .onAppear { AccessibilityNotification.Announcement(text).post() }
         }
     }
+}
 
-    private var text: String? {
-        if state.isPaused { return localized("record_ios_waiting") }
-        return state.advice?.message
+extension DictationState {
+    fileprivate var hint: String? {
+        if isPaused { return localized("record_waiting") }
+        return advice?.message ?? minutesLeft.map { localized("record_little_room", String($0)) }
     }
 }

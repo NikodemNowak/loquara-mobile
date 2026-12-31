@@ -92,7 +92,8 @@ private struct NoteRow: View {
     private var link: some View {
         NavigationLink(value: Screen.note(note.id)) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(note.text)
+                // Three rows need no more of it, and hours of text take long to lay out.
+                Text(note.text.prefix(400))
                     .font(Theme.noteFont)
                     .lineSpacing(3)
                     .lineLimit(3)

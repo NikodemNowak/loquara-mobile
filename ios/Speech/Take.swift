@@ -11,11 +11,22 @@ final class Take: @unchecked Sendable {
         /// Everything recognized so far, and what may still change after it.
         case text([String], tentative: String)
         case advice(SoundAdvice?)
-        /// The recording is as long as it can be.
-        case full
+        /// There is only room for so many minutes more, or enough of it again when nil.
+        case room(Int?)
+        /// The recording cannot go on.
+        case full(Ending)
     }
 
-    static let maxSamples = Recording.sampleRate * 60 * 60
+    /// Longer than any lecture, and 690 MB. iOS ends a Live Activity after eight hours.
+    static let maxHours = 6
+    static let maxSamples = maxHours * 60 * minute
+    private static let minute = 60 * Recording.sampleRate
+    /// How often the sound is made safe and the room for it is checked.
+    private static let checkInterval = 5 * Recording.sampleRate
+    private static let littleRoom = 30
+    /// Seconds of sound that may wait in the memory, 64 KB each.
+    private static let mostWaiting: Float = 5
+    private static let maxFailures = 2
     /// Smaller pieces would cost more than they bring forward.
     private static let smallestPiece = Recording.sampleRate / 10
     private static let largestPiece = Recording.sampleRate
@@ -24,6 +35,7 @@ final class Take: @unchecked Sendable {
     private let storage = DispatchQueue(label: "io.loquara.recording", qos: .userInitiated)
     private let recognition: Worker
     private let maxSamples: Int
+    private let room: @Sendable () -> Int
     private let report: @Sendable (Event) -> Void
 
     private let lock = NSLock()
@@ -33,30 +45,42 @@ final class Take: @unchecked Sendable {
     // Only on `storage`.
     private var hasEnded = false
     private var isFull = false
+    private var unchecked = 0
+    private var minutesLeft: Int?
     private var meter = LevelMeter()
     private var silence = SilenceDetector()
 
     // Only on `recognition`.
-    private var openStream: @Sendable () throws -> SpeechStream
+    private var openStream: OpenStream
     private var stream: SpeechStream?
-    private var hasFailed = false
+    private var failures = 0
+    /// What was finished before the stream, whose own text begins after it.
+    private var before: [TextPart] = []
+    /// The first sample that the stream has not heard yet.
     private var position = 0
     private var phrases: [String] = []
     private var tentative = ""
 
-    /// `openStream` may take as long as loading a model. `report` is called on background threads.
+    /// Gets the language of the text so far, nil at the beginning.
+    typealias OpenStream = @Sendable (String?) throws -> SpeechStream
+
+    /// `openStream` may take as long as loading a model. `room` tells how many minutes of sound still fit.
+    /// `report` is called on background threads.
     init(
         recording: Recording,
         recognition: Worker,
         maxSamples: Int = Take.maxSamples,
-        openStream: @escaping @Sendable () throws -> SpeechStream,
+        room: @escaping @Sendable () -> Int = RecordingFolder.minutesLeft,
+        openStream: @escaping OpenStream,
         report: @escaping @Sendable (Event) -> Void = { _ in }
     ) {
         self.recording = recording
         self.recognition = recognition
         self.maxSamples = maxSamples
+        self.room = room
         self.openStream = openStream
         self.report = report
+        recognition.async { self.startOver() }
         scheduleRecognition()
     }
 
@@ -69,12 +93,12 @@ final class Take: @unchecked Sendable {
         storage.async { self.store(samples) }
     }
 
-    /// Starts over with other languages.
-    func reopen(_ openStream: @escaping @Sendable () throws -> SpeechStream) {
+    /// Starts over with other languages. In a long recording that concerns only the last minutes.
+    func reopen(_ openStream: @escaping OpenStream) {
         recognition.async {
             self.openStream = openStream
             self.startOver()
-            self.report(.text([], tentative: ""))
+            self.report(.text(self.phrases, tentative: ""))
         }
         scheduleRecognition()
     }
@@ -123,11 +147,32 @@ final class Take: @unchecked Sendable {
         let wasSilent = silence.isSilent
         silence.hear(samples)
         if silence.isSilent != wasSilent { report(.advice(silence.isSilent ? .silent : nil)) }
+        unchecked += samples.count
+        if unchecked >= Self.checkInterval { check() }
         if recording.count >= maxSamples {
-            isFull = true
-            report(.full)
+            end(.limitReached)
+        } else if recording.isFull {
+            end(.diskFull)
         }
         scheduleRecognition()
+    }
+
+    private func check() {
+        unchecked = 0
+        recording.sync()
+        // A short dictation still fits on a phone that is nearly full.
+        guard recording.count >= Self.minute else { return }
+        let room = room()
+        let minutes = room <= Self.littleRoom ? room : nil
+        if minutes != minutesLeft { report(.room(minutes)) }
+        minutesLeft = minutes
+        if room == 0, recording.count >= 10 * Self.minute { end(.diskFull) }
+    }
+
+    private func end(_ ending: Ending) {
+        guard !isFull else { return }
+        isFull = true
+        report(.full(ending))
     }
 
     private func scheduleRecognition() {
@@ -138,56 +183,81 @@ final class Take: @unchecked Sendable {
         guard isFirst else { return }
         recognition.async {
             self.lock.withLock { self.isScheduled = false }
-            guard !self.hasFailed else { return }
+            guard self.failures < Self.maxFailures else { return }
             do {
                 try self.advance(smallest: Self.smallestPiece)
             } catch {
-                // The recording is safe, so `finish` tries again.
+                // The recording is safe, so the next sound or `finish` tries again.
                 Logger.loquara.error("Live recognition stopped: \(error)")
-                self.hasFailed = true
+                self.failures += 1
+                self.startOver()
             }
         }
     }
 
     private func advance(smallest: Int) throws {
         while !lock.withLock({ isCancelled }) {
-            let stream = try stream ?? openStream()
+            let stream = try stream ?? openStream(before.last?.language)
             self.stream = stream
             let samples = recording.read(from: position, limit: Self.largestPiece)
             guard samples.count >= smallest else { return }
             position += samples.count
-            let update = try stream.push(samples)
-            if !update.phrases.isEmpty || update.tentative != tentative {
-                phrases += update.phrases
-                tentative = update.tentative
-                report(.text(phrases, tentative: tentative))
-            }
+            var update = try stream.push(samples)
+            show(update)
             if !samples.allSatisfy({ $0 == 0 }) { report(.advice(update.advice)) }
+            // All that waits is in memory.
+            while update.waiting > Self.mostWaiting, !lock.withLock({ isCancelled }) {
+                usleep(20_000)
+                update = try stream.push([])
+                show(update)
+            }
         }
         throw CancellationError()
     }
 
+    private func show(_ update: StreamUpdate) {
+        for part in update.parts {
+            let end = (before.last?.end ?? 0) + part.end
+            recording.add(TextPart(text: part.text, language: part.language, end: end))
+            failures = 0
+        }
+        if !update.phrases.isEmpty || update.tentative != tentative {
+            phrases += update.phrases
+            tentative = update.tentative
+            report(.text(phrases, tentative: tentative))
+        }
+    }
+
     private func complete() throws -> Transcript {
         defer { stream = nil }
-        if !hasFailed {
+        if failures < Self.maxFailures {
             do {
-                try advance(smallest: 1)
-                if let stream { return try stream.finish() }
+                return try completeStream()
             } catch {
                 Logger.loquara.error("Recognition starts over: \(error)")
             }
         }
         startOver()
-        try advance(smallest: 1)
-        guard let stream else { throw CancellationError() }
-        return try stream.finish()
+        return try completeStream()
     }
 
+    private func completeStream() throws -> Transcript {
+        try advance(smallest: 1)
+        guard let stream else { throw CancellationError() }
+        var transcript = try stream.finish()
+        guard let last = before.last else { return transcript }
+        let rest = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        transcript.text = (before.map(\.text) + [rest]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if rest.isEmpty { transcript.language = last.language }
+        return transcript
+    }
+
+    /// Goes back to the end of the last finished part.
     private func startOver() {
         stream = nil
-        position = 0
-        phrases = []
+        before = recording.parts
+        position = before.last?.end ?? 0
+        phrases = before.map(\.text)
         tentative = ""
-        hasFailed = false
     }
 }

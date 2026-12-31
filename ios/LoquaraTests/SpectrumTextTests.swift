@@ -20,6 +20,27 @@ final class ArrivalsTests: XCTestCase {
     }
 }
 
+final class TextBlockTests: XCTestCase {
+    func testBlocksKeepEveryPhraseAndStayAsTheyAre() {
+        let phrases = (0..<500).map { "Zdanie numer \($0)." }
+        let blocks = TextBlock.blocks(of: phrases)
+        XCTAssertEqual(blocks.flatMap(\.phrases), phrases)
+        XCTAssertGreaterThan(blocks.count, 5)
+        let earlier = TextBlock.blocks(of: Array(phrases[..<400]))
+        XCTAssertEqual(Array(blocks.prefix(earlier.count - 1)), Array(earlier.dropLast()))
+        XCTAssertEqual(TextBlock.blocks(of: []).count, 1)
+    }
+
+    func testLongNoteIsSplitAtItsParagraphs() {
+        let paragraphs = (0..<20).map { "\($0) " + String(repeating: "słowo ", count: 100) + "\nkoniec" }
+        let blocks = TextBlock.blocks(of: [paragraphs.joined(separator: "\n\n")])
+        XCTAssertGreaterThan(blocks.count, 5)
+        XCTAssertEqual(blocks.flatMap(\.phrases).joined(separator: "\n\n"), paragraphs.joined(separator: "\n\n"))
+        XCTAssertEqual(blocks.last?.isApart, false)
+        XCTAssertEqual(TextBlock.blocks(of: ["a\n\nb"]).map(\.phrases), [["a\n\nb"]])
+    }
+}
+
 final class TextPiecesTests: XCTestCase {
     private let font = UIFont.systemFont(ofSize: 32)
 

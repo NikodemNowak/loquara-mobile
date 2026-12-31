@@ -6,8 +6,10 @@ import Observation
 @Observable
 final class KeyboardDictation {
     private(set) var status = DictationStatus()
-    /// Loudness from 0 to 1, `LevelMeter.levelsPerSecond` times a second, newest last.
-    private(set) var levels: [Float] = []
+    /// Loudness from 0 to 1, `LevelMeter.levelsPerSecond` times a second, newest last. Of a long dictation only the
+    /// end.
+    var levels: [Float] { history.recent }
+    private var history = LevelHistory()
     private(set) var isStarting = false
 
     /// What was said, once, if the user finished here and the keyboard did not leave since. Otherwise the
@@ -84,7 +86,7 @@ final class KeyboardDictation {
             return false
         }
         status = DictationStatus()
-        levels = []
+        history = LevelHistory()
         silence = SilenceDetector()
         isDismissed = false
         self.document = document
@@ -191,10 +193,13 @@ final class KeyboardDictation {
         return settings.value.activeLanguages.filter { core.catalogue.isReady($0, installed: installed) }
     }
 
-    private func stream(in languages: [String]) -> @Sendable () throws -> SpeechStream {
+    private func stream(in languages: [String]) -> Take.OpenStream {
         let vocabulary = settings.value.vocabulary
         let languages = shared.likeliestFirst(languages)
-        return { [core] in try core.openStream(languages: languages, vocabulary: vocabulary) }
+        return { [core] spoken in
+            let known = languages.filter { $0 == spoken }
+            return try core.openStream(languages: known.isEmpty ? languages : known, vocabulary: vocabulary)
+        }
     }
 
     private func handle(_ event: MicrophoneEvent) {
@@ -265,9 +270,10 @@ final class KeyboardDictation {
     private func handle(_ event: Take.Event, of id: UUID) {
         guard id == takeID else { return }
         switch event {
-        case .levels(let new): levels += new
+        case .levels(let new): history.add(new)
         case .text(let phrases, _): if status.phrases != phrases { status.phrases = phrases }
         case .advice(let advice): status.advice = advice
+        case .room: break
         case .full: finish(isTapped: false)
         }
     }
@@ -292,7 +298,7 @@ final class KeyboardDictation {
                 createdAt: finishedAt,
                 duration: take.recording.duration,
                 language: transcript.language,
-                trace: VoiceTrace(levels: levels).bars
+                trace: VoiceTrace(levels: history.all).bars
             )
         )
         shared.lastNote = text

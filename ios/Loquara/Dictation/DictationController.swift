@@ -65,7 +65,7 @@ final class DictationController {
         microphone.onPaused = { [weak self] in self?.onPaused($0) }
         microphone.beforeResuming = { [weak self] in self?.obeyKeyboard() }
         dictation.onSound = { [weak self] in self?.onSound($0) }
-        dictation.onFull = { [weak self] in self?.finish() }
+        dictation.onFull = { [weak self] in self?.finish($0) }
         observeRequests()
     }
 
@@ -174,7 +174,7 @@ final class DictationController {
             return true
         }
         if isAbandoned { return true }
-        dictation.dismissError()
+        dictation.dismiss()
         return false
     }
 
@@ -196,7 +196,7 @@ final class DictationController {
         startedFromKeyboard = request != nil
         Diary.note("app: starts, for the keyboard \(request != nil), active \(isActive())")
         shared.pending.expect(request?.target)
-        dictation.dismissError()
+        dictation.dismiss()
         let languages = await packs.usableLanguages()
         guard !languages.isEmpty else {
             return fail(settings.value.languages.isEmpty ? .noLanguage : .languageNotReady)
@@ -234,8 +234,9 @@ final class DictationController {
         return false
     }
 
+    /// `ending` tells why, if it was not the user.
     @discardableResult
-    func finish() -> Task<Void, Never>? {
+    func finish(_ ending: Ending? = nil) -> Task<Void, Never>? {
         guard dictation.state.phase == .recording else { return nil }
         if shared.orders.isDiscarded(id) {
             discard()
@@ -248,10 +249,11 @@ final class DictationController {
         let time = BackgroundTask("transcribe")
         let standsBy = releaseMicrophone()
         dictation.onTranscribing()
-        return transcribe(standsBy: standsBy, since: requestedAt, time)
+        return transcribe(ending, standsBy: standsBy, since: requestedAt, time)
     }
 
     private func transcribe(
+        _ ending: Ending? = nil,
         standsBy: Bool,
         since requestedAt: ContinuousClock.Instant,
         _ time: BackgroundTask
@@ -259,7 +261,7 @@ final class DictationController {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         return Task {
             await activity?.showTranscribing()
-            await dictation.finish()
+            await dictation.finish(ending)
             Self.log("Done to text", since: requestedAt)
             let succeeded = dictation.state.error == nil
             Diary.note("app: finished, error \(dictation.state.error.map(String.init(describing:)) ?? "none")")

@@ -13,6 +13,7 @@ enum DictationError: String, Codable {
     /// The language is still downloading.
     case languageNotReady
     case noSpeech
+    /// The recording is kept and tried again later.
     case recognitionFailed
 
     var message: String {
@@ -23,6 +24,18 @@ enum DictationError: String, Codable {
         case .languageNotReady: localized("languages_preparing")
         case .noSpeech: localized("error_no_speech")
         case .recognitionFailed: localized("error_recognition")
+        }
+    }
+}
+
+/// Why a dictation ended by itself. Its text is a note like any other.
+enum Ending: Equatable, Sendable {
+    case limitReached, diskFull
+
+    var message: String {
+        switch self {
+        case .limitReached: localized("ending_limit")
+        case .diskFull: localized("ending_disk_full")
         }
     }
 }

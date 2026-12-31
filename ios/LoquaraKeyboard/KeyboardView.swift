@@ -133,7 +133,7 @@ private struct KeyboardStrip: View {
 
     @ViewBuilder private var middle: some View {
         if isRecording {
-            message(status.isPaused ? localized("record_ios_waiting") : status.advice?.message)
+            message(status.isPaused ? localized("record_waiting") : status.advice?.message)
         } else if status.phase == .transcribing {
             message(localized("record_transcribing"))
         } else if isExplaining {

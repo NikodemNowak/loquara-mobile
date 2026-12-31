@@ -19,6 +19,14 @@ struct DictationState: Equatable {
     var error: DictationError?
     /// The note made by the last dictation.
     var lastNote: Note?
+    /// For how much more sound there is room, once that is little.
+    var minutesLeft: Int?
+    /// Why the last dictation ended by itself, if it did.
+    var ending: Ending?
+    /// The text of a recording that was cut off is being finished, ...
+    var isRescuing = false
+    /// ... and now it is a note.
+    var hasRescued = false
     /// Long enough to be brought back if it is discarded now.
     var isWorthRestoring = false
     /// The dictation `id` was discarded and can be brought back until then.
@@ -37,6 +45,10 @@ final class Dictation {
             var old = oldValue
             // Only for the screen of the app.
             old.tentative = state.tentative
+            old.minutesLeft = state.minutesLeft
+            old.isRescuing = state.isRescuing
+            old.hasRescued = state.hasRescued
+            old.ending = state.ending
             if state != old { publish() }
         }
     }
@@ -46,13 +58,15 @@ final class Dictation {
         didSet { if isStandingBy != oldValue { publish() } }
     }
 
-    /// Loudness of the running recording, `LevelMeter.levelsPerSecond` times a second, newest last.
-    private(set) var levels: [Float] = []
+    /// Loudness of the running recording, `LevelMeter.levelsPerSecond` times a second, newest last. Of a long one
+    /// only the end.
+    var levels: [Float] { history.recent }
+    private var history = LevelHistory()
 
     /// Called while recording, many times a second.
     @ObservationIgnored var onSound: (SoundAdvice?) -> Void = { _ in }
     /// The recording cannot get any longer.
-    @ObservationIgnored var onFull: () -> Void = {}
+    @ObservationIgnored var onFull: (Ending) -> Void = { _ in }
 
     private let core: SpeechCore
     private let packs: LanguagePacks
@@ -106,7 +120,7 @@ final class Dictation {
         // Recognizing an old recording would keep the new one waiting.
         recovered?.cancel()
         dropDiscarded()
-        levels = []
+        history = LevelHistory()
         self.languages = languages
         self.id = id
         let takeID = UUID()
@@ -165,7 +179,9 @@ final class Dictation {
         guard discarded != nil else { return }
         dropDiscarded()
         shared.orders.forget(id)
-        if state.phase == .idle { state = DictationState(error: state.error, lastNote: state.lastNote) }
+        if state.phase == .idle {
+            state = DictationState(error: state.error, lastNote: state.lastNote, ending: state.ending)
+        }
     }
 
     private func dropDiscarded() {
@@ -177,6 +193,7 @@ final class Dictation {
         state.phase = .transcribing
         state.isPaused = false
         state.advice = nil
+        state.minutesLeft = nil
     }
 
     func fail(_ error: DictationError) {
@@ -185,8 +202,13 @@ final class Dictation {
         state = DictationState(error: error)
     }
 
-    func dismissError() {
-        if state.error != nil { state.error = nil }
+    /// The user has seen what went wrong or came to an end.
+    func dismiss() {
+        var new = state
+        new.error = nil
+        new.ending = nil
+        new.hasRescued = false
+        if new != state { state = new }
     }
 
     /// Loads the model early, so that the first words appear sooner.
@@ -210,8 +232,8 @@ final class Dictation {
         take.reopen(stream(in: chosen))
     }
 
-    /// Turns what was recorded into a note.
-    func finish() async {
+    /// Turns what was recorded into a note. `ending` tells why, if it was not the user.
+    func finish(_ ending: Ending? = nil) async {
         guard let take = close() else { return fail(.recognitionFailed) }
         let id = take.recording.id
         let finishedAt = clock()
@@ -220,7 +242,7 @@ final class Dictation {
             transcript = try await take.finish()
         } catch {
             Logger.loquara.error("Recognition failed: \(error)")
-            // The recording stays and is tried again at the next launch.
+            // The recording stays and is tried again when the app is opened.
             state = DictationState(error: .recognitionFailed)
             return
         }
@@ -240,19 +262,19 @@ final class Dictation {
                 createdAt: clock(),
                 duration: take.recording.duration,
                 language: transcript.language,
-                trace: VoiceTrace(levels: levels)
+                trace: VoiceTrace(levels: history.all)
             ),
             from: take
         )
         shared.pending.offer(text, now: clock())
-        state = DictationState(lastNote: note)
+        state = DictationState(lastNote: note, ending: ending)
     }
 
     /// Makes notes of recordings that a crash cut off.
     func recover(from folders: [RecordingFolder]) async {
         guard state.phase == .idle, take == nil, recovered == nil else { return }
         defer { shared.orders.forgetOld(except: Set(folders.flatMap(\.ids)), now: clock()) }
-        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) {
+        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) where recording.isWorthTrying(now: clock()) {
             let languages = await packs.usableLanguages()
             guard state.phase == .idle, take == nil else { return }
             if isUnwanted(recording) {
@@ -260,16 +282,14 @@ final class Dictation {
                 continue
             }
             guard !languages.isEmpty else { return }
-            recording.beginAttempt()
-            // Nobody watches, and a stream for live words would read the whole recording into memory.
-            let vocabulary = settings.value.vocabulary
-            let take = Take(
-                recording: recording,
-                recognition: worker,
-                openStream: { [core] in SegmentStream(core: core, languages: languages, vocabulary: vocabulary) }
-            )
+            recording.beginAttempt(now: clock())
+            let take = Take(recording: recording, recognition: worker, openStream: stream(in: languages))
             recovered = take
-            defer { recovered = nil }
+            state.isRescuing = true
+            defer {
+                recovered = nil
+                if state.isRescuing { state.isRescuing = false }
+            }
             do {
                 let transcript = try await take.finish()
                 let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -290,6 +310,7 @@ final class Dictation {
                     ),
                     from: take
                 )
+                if state.phase == .idle { state.hasRescued = true }
             } catch is CancellationError {
                 return recording.cancelAttempt()
             } catch {
@@ -340,10 +361,13 @@ final class Dictation {
         shared.orders.forget(recording.id)
     }
 
-    private func stream(in languages: [String]) -> @Sendable () throws -> SpeechStream {
+    private func stream(in languages: [String]) -> Take.OpenStream {
         let vocabulary = settings.value.vocabulary
         let languages = shared.likeliestFirst(languages)
-        return { [core] in try core.openStream(languages: languages, vocabulary: vocabulary) }
+        return { [core] spoken in
+            let known = languages.filter { $0 == spoken }
+            return try core.openStream(languages: known.isEmpty ? languages : known, vocabulary: vocabulary)
+        }
     }
 
     /// Events that are still on their way are ignored afterwards.
@@ -357,7 +381,7 @@ final class Dictation {
         guard id == takeID else { return }
         switch event {
         case .levels(let new):
-            levels += new
+            history.add(new)
             if !state.isWorthRestoring, let take, Discarding.canRestore(recorded: take.recording.duration) {
                 state.isWorthRestoring = true
             }
@@ -369,8 +393,10 @@ final class Dictation {
             state = new
         case .advice(let advice):
             state.advice = advice
-        case .full:
-            onFull()
+        case .room(let minutes):
+            state.minutesLeft = minutes
+        case .full(let ending):
+            onFull(ending)
         }
     }
 

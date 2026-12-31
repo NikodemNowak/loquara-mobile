@@ -12,6 +12,8 @@ struct Notices: View {
             Notice(text: localized("record_discarded")) {
                 Button(localized("record_restore")) { app.recording.restore() }
             }
+        } else if let ending = state.ending {
+            PassingNotice(text: ending.message)
         } else if let deleted = app.deletedNote {
             Notice(text: localized("notes_deleted")) {
                 Button(localized("common_undo")) { app.restoreDeletedNote() }
@@ -20,6 +22,10 @@ struct Notices: View {
                 try? await Task.sleep(for: .seconds(6))
                 if !Task.isCancelled { app.deletedNote = nil }
             }
+        } else if state.hasRescued {
+            PassingNotice(text: localized("record_rescued"))
+        } else if state.isRescuing {
+            Notice(text: localized("record_rescuing")) {}
         } else if app.recording.standsByUntil != nil {
             Notice(text: localized("standby_ios_active")) {
                 Button(localized("standby_ios_end")) { app.recording.endStandby() }
@@ -58,7 +64,19 @@ private struct ErrorNotice: View {
             default:
                 EmptyView()
             }
-            IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.dismissError() }
+            IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.dismiss() }
+        }
+    }
+}
+
+/// Stays until the user has seen it.
+private struct PassingNotice: View {
+    @Environment(AppModel.self) private var app
+    let text: String
+
+    var body: some View {
+        Notice(text: text) {
+            IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.dismiss() }
         }
     }
 }
@@ -78,6 +96,9 @@ private struct Notice<Actions: View>: View {
                 .frame(minHeight: Theme.minimumTarget)
         }
         .padding(.horizontal, Theme.margin)
+        // A long one stands above the soft edge of the page.
+        .padding(.top, 28)
+        .background { BottomFade(height: 28) }
         .transition(.opacity)
         .onAppear { AccessibilityNotification.Announcement(text).post() }
     }

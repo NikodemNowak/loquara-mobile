@@ -160,6 +160,40 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(notes.notes, [Note(id: 1, text: "Saved.", createdAt: spokenAt, duration: 2, language: "en")])
         XCTAssertEqual(savedRecordings, 0)
         XCTAssertEqual(copied, [], "nobody expects it on the clipboard")
+        XCTAssertTrue(dictation.state.hasRescued)
+        XCTAssertFalse(dictation.state.isRescuing)
+        dictation.dismiss()
+        XCTAssertFalse(dictation.state.hasRescued)
+    }
+
+    func testRecordingThatCannotBeRecognizedStays() async {
+        recordings.begin(now: now - 60).append(twoSeconds)
+        core.transcript = nil
+        for _ in 0..<4 {
+            leaveAlone(since: now - 60)
+            await dictation.recover(from: [recordings])
+        }
+        XCTAssertEqual(savedRecordings, 1)
+        XCTAssertFalse(dictation.state.hasRescued)
+        XCTAssertFalse(dictation.state.isRescuing)
+        core.transcript = Transcript(text: "At last.", language: "en")
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes, [], "not at every start")
+        now += 25 * 60 * 60
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes.map(\.text), ["At last."])
+    }
+
+    func testDictationThatEndsByItselfTellsWhy() async {
+        core.transcript = Transcript(text: "Hi.", language: "en")
+        let sink = dictation.open(["en"])
+        dictation.onRecordingStarted()
+        twoSeconds.withUnsafeBufferPointer(sink)
+        await dictation.finish(.limitReached)
+        XCTAssertEqual(dictation.state.ending, .limitReached)
+        XCTAssertEqual(notes.notes.map(\.text), ["Hi."])
+        dictation.dismiss()
+        XCTAssertNil(dictation.state.ending)
     }
 
     private func leaveAlone(since date: Date) {
