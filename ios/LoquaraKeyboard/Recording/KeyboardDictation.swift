@@ -280,13 +280,19 @@ final class KeyboardDictation {
 
     private func finish(_ take: Take, isTapped: Bool) async {
         let finishedAt = clock()
+        let spokenLanguages = languages
         let transcript = try? await take.finish()
         MemoryUse.log("after recognition")
         recognition.end()
         // The recording stays, and the app tries again.
         guard let transcript else { return fail(.recognitionFailed) }
-        defer { take.discard() }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty, Discarding.canRestore(recorded: take.recording.duration) {
+            // The app tries again when its language is added.
+            take.recording.setForeign(to: spokenLanguages, now: finishedAt)
+            return fail(.nothingRecognized)
+        }
+        defer { take.discard() }
         guard !text.isEmpty else { return fail(.noSpeech) }
         if shared.isDeleted(spokenUntil: finishedAt) {
             status = DictationStatus()

@@ -13,6 +13,10 @@ enum DictationError: String, Codable {
     /// The language is still downloading.
     case languageNotReady
     case noSpeech
+    /// The recording is too long to be thrown away, and kept in case its language is added.
+    case nothingRecognized
+    /// There is no room for the note. The recording is kept and tried again later.
+    case notSaved
     /// The recording is kept and tried again later.
     case recognitionFailed
 
@@ -23,6 +27,8 @@ enum DictationError: String, Codable {
         case .noLanguage: localized("error_no_language")
         case .languageNotReady: localized("languages_preparing")
         case .noSpeech: localized("error_no_speech")
+        case .nothingRecognized: localized("error_nothing_recognized")
+        case .notSaved: localized("error_not_saved")
         case .recognitionFailed: localized("error_recognition")
         }
     }

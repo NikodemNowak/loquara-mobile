@@ -21,12 +21,21 @@ final class Recording: @unchecked Sendable {
     private var isDeleted = false
     /// Finished parts of the text, in order. They are in a journal next to the sound.
     private var finished: [TextPart]
+    /// Where nothing was recognized.
+    private var foreign: Foreign?
+
+    /// The languages in which nothing was recognized.
+    private struct Foreign: Codable {
+        var foreignTo: Set<String>
+        var since: Date
+    }
 
     fileprivate init(file: URL, name: RecordingFolder.Name) {
         self.file = file
         id = name.id
         startedAt = name.startedAt
         finished = Self.readJournal(of: file)
+        foreign = Self.readJournal(of: file).last
         descriptor = open(file.path(percentEncoded: false), O_RDWR)
         if descriptor >= 0 { written = Int(lseek(descriptor, 0, SEEK_END)) / MemoryLayout<Int16>.size }
     }
@@ -106,30 +115,48 @@ final class Recording: @unchecked Sendable {
             lseek(descriptor, 0, SEEK_SET)
             fcopyfile(descriptor, copy, nil, copyfile_flags_t(COPYFILE_DATA))
             if !finished.isEmpty { writeJournal(finished) }
+            if let foreign { writeJournal([foreign]) }
         }
     }
 
-    private func writeJournal(_ parts: [TextPart]) {
+    private func writeJournal<Entry: Encodable>(_ entries: [Entry]) {
         let journal = RecordingFolder.journal(of: file)
         let path = journal.path(percentEncoded: false)
         if !FileManager.default.fileExists(atPath: path) { RecordingFolder.create(journal) }
         let encoder = JSONEncoder()
         // A line that was cut off ends here, too.
-        let lines = parts.compactMap { try? encoder.encode($0) }.reduce(Data()) { $0 + [Self.newline] + $1 }
+        let lines = entries.compactMap { try? encoder.encode($0) }.reduce(Data()) { $0 + [Self.newline] + $1 }
         guard let handle = try? FileHandle(forWritingTo: journal) else { return }
         defer { try? handle.close() }
         _ = try? handle.seekToEnd()
         try? handle.write(contentsOf: lines)
     }
 
-    private static func readJournal(of file: URL) -> [TextPart] {
+    private static func readJournal<Entry: Decodable>(of file: URL) -> [Entry] {
         guard let data = try? Data(contentsOf: RecordingFolder.journal(of: file)) else { return [] }
-        return data.split(separator: newline).compactMap { try? JSONDecoder().decode(TextPart.self, from: $0) }
+        return data.split(separator: newline).compactMap { try? JSONDecoder().decode(Entry.self, from: $0) }
     }
 
-    /// Nothing is given up. But a recording that ends the process again and again is tried only once a day.
-    func isWorthTrying(now: Date = .now) -> Bool {
+    /// Nothing was recognized. Another language may help.
+    func setForeign(to languages: [String], now: Date = .now) {
         lock.withLock {
+            let new = Foreign(foreignTo: (foreign?.foreignTo ?? []).union(languages), since: now)
+            foreign = new
+            if !isDeleted { writeJournal([new]) }
+        }
+        rename { _ in 0 }
+    }
+
+    /// Nobody added its language for so long.
+    func isForgotten(now: Date) -> Bool {
+        lock.withLock { foreign.map { now.timeIntervalSince($0.since) > RecordingFolder.foreignPatience } ?? false }
+    }
+
+    /// Nothing is given up. But a recording that ends the process again and again is tried only once a day, and one
+    /// in which nothing was recognized only in other languages.
+    func isWorthTrying(now: Date = .now, in languages: [String] = []) -> Bool {
+        lock.withLock {
+            if let foreign, foreign.foreignTo.isSuperset(of: languages) { return false }
             let attempts = RecordingFolder.Name(file)?.attempts ?? 0
             guard attempts >= RecordingFolder.maxAttempts else { return true }
             var triedAt: TimeInterval = 0
@@ -189,6 +216,8 @@ struct RecordingFolder {
     static let maxAttempts = 2
     /// Until it is tried again after that.
     static let patience: TimeInterval = 24 * 60 * 60
+    /// For a recording in which nothing was recognized.
+    static let foreignPatience: TimeInterval = 30 * 24 * 60 * 60
     /// Left for everything else on the phone.
     private static let reserve = 50_000_000
     private static let bytesPerMinute = 60 * 2 * Recording.sampleRate
@@ -249,7 +278,7 @@ struct RecordingFolder {
             }
             guard name.id != active else { return nil }
             let recording = Recording(file: file, name: name)
-            guard recording.count >= Self.shortest else {
+            guard recording.count >= Self.shortest, !recording.isForgotten(now: now) else {
                 recording.delete()
                 return nil
             }

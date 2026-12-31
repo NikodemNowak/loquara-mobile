@@ -236,6 +236,7 @@ final class Dictation {
     func finish(_ ending: Ending? = nil) async {
         guard let take = close() else { return fail(.recognitionFailed) }
         let id = take.recording.id
+        let spokenLanguages = languages
         let finishedAt = clock()
         let transcript: Transcript
         do {
@@ -248,10 +249,14 @@ final class Dictation {
         }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isDiscarded = shared.orders.isDiscarded(id) || shared.isDeleted(spokenUntil: finishedAt)
-        guard !text.isEmpty, !isDiscarded else {
+        guard !isDiscarded else {
             take.discard()
-            state = DictationState(error: isDiscarded ? nil : .noSpeech)
+            state = DictationState()
             shared.orders.forget(id)
+            return
+        }
+        guard !text.isEmpty else {
+            state = DictationState(error: keep(take.recording, foreignTo: spokenLanguages))
             return
         }
         shared.lastLanguage = transcript.language
@@ -267,14 +272,24 @@ final class Dictation {
             from: take
         )
         shared.pending.offer(text, now: clock())
-        state = DictationState(lastNote: note, ending: ending)
+        state = note.map { DictationState(lastNote: $0, ending: ending) } ?? DictationState(error: .notSaved)
+    }
+
+    /// Nothing was recognized. Only a slip is thrown away.
+    private func keep(_ recording: Recording, foreignTo languages: [String]) -> DictationError {
+        guard Discarding.canRestore(recorded: recording.duration) else {
+            delete(recording)
+            return .noSpeech
+        }
+        recording.setForeign(to: languages, now: clock())
+        return .nothingRecognized
     }
 
     /// Makes notes of recordings that a crash cut off.
     func recover(from folders: [RecordingFolder]) async {
         guard state.phase == .idle, take == nil, recovered == nil else { return }
         defer { shared.orders.forgetOld(except: Set(folders.flatMap(\.ids)), now: clock()) }
-        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) where recording.isWorthTrying(now: clock()) {
+        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) {
             let languages = await packs.usableLanguages()
             guard state.phase == .idle, take == nil else { return }
             if isUnwanted(recording) {
@@ -282,6 +297,7 @@ final class Dictation {
                 continue
             }
             guard !languages.isEmpty else { return }
+            guard recording.isWorthTrying(now: clock(), in: languages) else { continue }
             recording.beginAttempt(now: clock())
             let take = Take(recording: recording, recognition: worker, openStream: stream(in: languages))
             recovered = take
@@ -294,14 +310,18 @@ final class Dictation {
                 let transcript = try await take.finish()
                 let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 // The user may have deleted everything meanwhile.
-                guard !text.isEmpty, !isUnwanted(recording) else {
+                guard !isUnwanted(recording) else {
                     delete(recording)
+                    continue
+                }
+                guard !text.isEmpty else {
+                    failRecovery(keep(recording, foreignTo: languages))
                     continue
                 }
                 if let target = shared.orders.finishTarget(recording.id, now: clock()) {
                     shared.pending.offer(text, to: target, now: clock())
                 }
-                _ = save(
+                let note = save(
                     Note(
                         text: text,
                         createdAt: recording.startedAt,
@@ -310,13 +330,22 @@ final class Dictation {
                     ),
                     from: take
                 )
-                if state.phase == .idle { state.hasRescued = true }
+                if note == nil {
+                    failRecovery(.notSaved)
+                } else if state.phase == .idle {
+                    state.hasRescued = true
+                }
             } catch is CancellationError {
                 return recording.cancelAttempt()
             } catch {
                 Logger.loquara.error("A recording could not be recovered: \(error)")
+                failRecovery(.recognitionFailed)
             }
         }
+    }
+
+    private func failRecovery(_ error: DictationError) {
+        if state.phase == .idle { state.error = error }
     }
 
     /// Forgets the outcome if it is this note. False if it is another one.
@@ -418,7 +447,8 @@ final class Dictation {
         )
     }
 
-    private func save(_ note: Note, from take: Take) -> Note {
+    /// Nil when there is no room for it.
+    private func save(_ note: Note, from take: Take) -> Note? {
         do {
             let saved = try notes.add(note)
             take.discard()
@@ -427,7 +457,7 @@ final class Dictation {
         } catch {
             // The text still reaches the clipboard and the keyboard, and the recording stays.
             Logger.loquara.error("The note could not be saved: \(String(describing: error))")
-            return note
+            return nil
         }
     }
 }

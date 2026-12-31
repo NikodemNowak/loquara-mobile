@@ -54,6 +54,8 @@ final class AppModel {
             activity: LiveActivity(),
             trustsURLs: { !AppGroup.isAvailable && !KeyboardAccess.wasSeen }
         )
+        // Perhaps this was the language of a recording in which nothing was recognized.
+        packs.onInstalled = { [weak self] in self?.recoverRecordings() }
         informKeyboard()
         observeSystem()
         takeKeyboardNotes()
