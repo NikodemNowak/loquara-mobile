@@ -87,6 +87,11 @@ jobs:
           for k in neon dot i8mm sme2; do
             TINYASR_KERNEL=$k cargo test --release --lib kernels -- --nocapture
           done
+      - name: Kernel chosen here
+        working-directory: new
+        run: |
+          for t in 1 2 4; do cargo run -q --release --example kernel $t; done
+          TINYASR_KERNEL=sdot cargo run -q --release --example kernel
       - name: Compare
         run: node bench/bench/arm.mjs old/target/release/examples/compare new/target/release/examples/compare data 10
       - uses: actions/upload-artifact@v4
