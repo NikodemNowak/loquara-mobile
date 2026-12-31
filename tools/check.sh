@@ -80,12 +80,15 @@ ios_tests() {
     # First without a simulator, which takes most of the processor while it starts.
     xcodebuild build-for-testing -quiet -project ios/Loquara.xcodeproj -scheme Loquara \
         -destination "generic/platform=iOS Simulator" -derivedDataPath ios/build \
-        ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@"
+        ARCHS=arm64 SWIFT_TREAT_WARNINGS_AS_ERRORS=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@"
     xcrun simctl bootstatus "$iphone" -b
     TEST_RUNNER_LOQUARA_MODELS="${LOQUARA_MODELS:-}" \
         xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara \
         -destination "id=$iphone" -derivedDataPath ios/build \
+        -test-timeouts-enabled YES -maximum-test-execution-time-allowance 180 \
         -skip-testing:LoquaraKeyboardTests/KeyboardLook "$@"
+    # Otherwise CI waits long for its processes.
+    xcrun simctl shutdown "$iphone"
 }
 
 # With watching, everything takes more memory than MemoryTests allows.

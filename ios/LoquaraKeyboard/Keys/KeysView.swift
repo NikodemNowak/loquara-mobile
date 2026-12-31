@@ -365,6 +365,7 @@ extension UIInputView: @retroactive UIInputViewAudioFeedback {
 }
 
 extension KeyField {
+    @MainActor
     init(_ proxy: UITextDocumentProxy) {
         switch proxy.keyboardType ?? .default {
         case .numberPad, .phonePad, .decimalPad, .numbersAndPunctuation, .asciiCapableNumberPad: page = .numbers

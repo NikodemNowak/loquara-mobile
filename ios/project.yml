@@ -9,6 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
+    SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "0.4.9"
     CURRENT_PROJECT_VERSION: 13
     ENABLE_BITCODE: NO

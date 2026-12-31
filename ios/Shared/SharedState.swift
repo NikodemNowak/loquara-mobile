@@ -2,7 +2,8 @@ import Foundation
 
 /// What the app and the keyboard tell each other.
 struct SharedState {
-    static let group = SharedState(defaults: AppGroup.isAvailable ? groupDefaults : KeychainStore())
+    /// Both stores may be used from any thread.
+    nonisolated(unsafe) static let group = SharedState(defaults: AppGroup.isAvailable ? groupDefaults : KeychainStore())
     private static var groupDefaults: UserDefaults { UserDefaults(suiteName: AppGroup.id) ?? .standard }
 
     let defaults: SharedStore

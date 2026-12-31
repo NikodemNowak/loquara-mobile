@@ -12,7 +12,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     private let microphone = WebMicrophone()
     private lazy var model = makeModel()
     private lazy var router = DictationRouter(model: model, shared: shared, host: self)
-    private var observer: NSObjectProtocol?
+    nonisolated(unsafe) private var observer: NSObjectProtocol?
     private var height: NSLayoutConstraint?
 
     /// The text around the cursor changed, or another field took over.
