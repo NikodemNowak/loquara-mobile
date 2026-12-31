@@ -44,7 +44,7 @@ jobs:
           done
           echo BUILT=1 >> $GITHUB_ENV
       - name: Unit tests
-        if: false
+        if: success()
         run: |
           set -o pipefail
           export TEST_RUNNER_LOQUARA_MODELS=$RUNNER_TEMP/models

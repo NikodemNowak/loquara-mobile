@@ -29,13 +29,11 @@ struct SpectrumText: View {
         .accessibilityLabel(TextPieces.join(phrases))
         .onChange(of: phrases, initial: true) { welcome() }
         .task(id: arrivals) {
-            guard self.arrivals.isMoving else { return clock.stop() }
-            clock.run()
-            try? await Task.sleep(for: .seconds(ArrivingText.longest))
+            guard self.arrivals.isMoving else { return }
+            await clock.run(for: .seconds(ArrivingText.longest))
             guard !Task.isCancelled else { return }
             self.arrivals.settle()
         }
-        .onDisappear { clock.stop() }
     }
 
     /// Words that were not welcomed yet wait for the next update, unseen.

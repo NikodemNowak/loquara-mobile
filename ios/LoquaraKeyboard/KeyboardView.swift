@@ -25,8 +25,6 @@ struct KeyboardView: View {
                 .frame(height: max(0, area.size.height - metrics.strip - metrics.bottom))
             }
         }
-        // TEMPORARY
-        .overlay { WaveTrial().allowsHitTesting(false) }
         .foregroundStyle(Theme.text)
         // Some fields ask for a dark keyboard in a light app.
         .environment(\.colorScheme, isDark ? .dark : systemScheme)
@@ -249,45 +247,5 @@ private struct KeyboardStrip: View {
         } else {
             isExplaining = true
         }
-    }
-}
-
-// TEMPORARY
-private struct WaveTrial: View {
-    @State private var levels: [Float] = []
-    @State private var isLate = false
-
-    var body: some View {
-        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-            GridRow {
-                wave(isOn: true)
-                wave(isOn: true).opacity(isLate ? 1 : 0.25)
-            }
-            GridRow {
-                wave(isOn: isLate)
-                HStack(spacing: 6) {
-                    if isLate { Image(systemName: "xmark").frame(width: 40, height: 44).transition(.opacity) }
-                    ZStack {
-                        wave(isOn: isLate).opacity(1)
-                        if isLate { Text("").frame(maxWidth: .infinity) } else { Text("chips").transition(.opacity) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .animation(.easeOut(duration: 0.18), value: isLate)
-                .frame(height: 58)
-            }
-        }
-        .task {
-            for step in 0... {
-                levels.append(Float(0.3 + 0.3 * sin(Double(step) / 5)))
-                isLate = step > 50
-                try? await Task.sleep(for: .milliseconds(60))
-                if Task.isCancelled { return }
-            }
-        }
-    }
-
-    private func wave(isOn: Bool) -> some View {
-        LiveWave(levels: levels, isOn: isOn, size: .strip).frame(height: 58)
     }
 }
