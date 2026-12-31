@@ -27,6 +27,23 @@ pub struct Update {
     /// Loudness from 0 to 1.
     pub level: f32,
     pub advice: Option<Advice>,
+    /// Seconds of audio that were not recognized yet. Whoever has more ready, from a file, should
+    /// wait: all of it is kept in memory.
+    pub waiting: f32,
+    /// Finished parts of the text, in order.
+    pub parts: Vec<Part>,
+}
+
+/// A part of a long recording that is done with. The others neither need its audio nor change it, so
+/// after a crash the recognition can go on behind the last one with a new stream.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Part {
+    /// The same as its phrases, with paragraphs. The whole text is all parts with empty lines
+    /// between them.
+    pub text: String,
+    pub language: String,
+    /// Samples from the beginning of the stream to the end of the part.
+    pub end: usize,
 }
 
 /// A recording in progress. Dropping it cancels the recognition.
@@ -46,6 +63,7 @@ pub struct Stream {
 struct Heard {
     phrases: Vec<String>,
     tentative: String,
+    parts: Vec<Part>,
 }
 
 #[derive(Default)]
@@ -79,6 +97,7 @@ impl Stream {
                 audio: queue,
                 shared: shared.clone(),
                 piece: Vec::new().into_iter(),
+                taken: 0,
             },
             heard: sender,
             shown: String::new(),
@@ -104,9 +123,10 @@ impl Stream {
         if !self.send(samples) {
             self.end()?;
         }
-        let mut phrases = Vec::new();
+        let (mut phrases, mut parts) = (Vec::new(), Vec::new());
         for heard in self.heard.try_iter() {
             phrases.extend(heard.phrases);
+            parts.extend(heard.parts);
             self.tentative = heard.tentative;
         }
         Ok(Update {
@@ -114,6 +134,8 @@ impl Stream {
             tentative: self.tentative.clone(),
             level: self.conditioner.take_level(),
             advice: self.conditioner.advice(),
+            waiting: self.shared.waiting.load(Ordering::Relaxed) as f32 / SECOND as f32,
+            parts,
         })
     }
 
@@ -164,6 +186,8 @@ struct Queue {
     shared: Arc<Shared>,
     /// What is left of the piece taken last.
     piece: std::vec::IntoIter<f32>,
+    /// Samples that came out so far.
+    taken: usize,
 }
 
 impl Queue {
@@ -192,6 +216,7 @@ impl Iterator for Queue {
         self.shared
             .waiting
             .fetch_sub(piece.len(), Ordering::Relaxed);
+        self.taken += piece.len();
         Some(piece)
     }
 }
@@ -221,6 +246,7 @@ impl Worker {
             // Loaded models can be used without holding up others.
             let engine = self.lock().engine_for(&language)?;
             let mut live = Live::new(&engine.models, &language, &vocabulary)?;
+            live.position = self.queue.taken - listener.audio.len();
             live.push(&listener.audio, 0)?;
             guess = self.listen(&mut live, &language, &mut listener)?;
             if guess.is_none() {
@@ -294,19 +320,25 @@ impl Worker {
 
     /// Everything is tentative until the language is sure.
     fn show(&mut self, live: &mut Live, is_sure: bool) {
+        let mut parts = Vec::new();
         let (phrases, tentative) = if is_sure {
+            parts = std::mem::take(&mut live.parts);
             (std::mem::take(&mut live.phrases), live.tentative.clone())
         } else {
             let all = live.phrases.iter().chain([&live.tentative]);
             let all: Vec<&str> = all.map(String::as_str).filter(|s| !s.is_empty()).collect();
             (Vec::new(), all.join(" "))
         };
-        if phrases.is_empty() && tentative == self.shown {
+        if phrases.is_empty() && parts.is_empty() && tentative == self.shown {
             return;
         }
         self.shown.clone_from(&tentative);
         // Nobody listens any more when the stream was cancelled.
-        let _ = self.heard.send(Heard { phrases, tentative });
+        let _ = self.heard.send(Heard {
+            phrases,
+            tentative,
+            parts,
+        });
     }
 
     fn candidates(&self) -> Vec<&str> {
@@ -385,6 +417,14 @@ struct Live<'a> {
     words: Vec<Word>,
     /// Text of the sessions before.
     text: String,
+    /// The same, as far as it was not shown yet.
+    parts: Vec<Part>,
+    /// Samples of the stream heard so far, ...
+    position: usize,
+    /// ... and by this session.
+    length: usize,
+    /// The last sentence is over and the next one has not begun.
+    is_between: bool,
     /// The end of the audio.
     recent: Vec<f32>,
     /// Samples since the session last had something to say.
@@ -405,6 +445,12 @@ impl<'a> Live<'a> {
     /// that this session might have missed is in the last seconds, which the new one hears too.
     const PAUSE: usize = 30 * SECOND;
     const OVERLAP: usize = 6 * SECOND;
+    /// A session keeps all its words to divide them into paragraphs at its end. So after that long the
+    /// next pause between two sentences ends it, and the work and memory it takes stay the same for
+    /// hours.
+    const LONG: usize = 5 * 60 * SECOND;
+    /// What a session looks at in one step.
+    const FRAME: usize = 640;
 
     fn new(
         models: &'a Models,
@@ -423,6 +469,10 @@ impl<'a> Live<'a> {
             pace,
             words: Vec::new(),
             text: String::new(),
+            parts: Vec::new(),
+            position: 0,
+            length: 0,
+            is_between: false,
             recent: Vec::new(),
             idle: 0,
         })
@@ -436,28 +486,45 @@ impl<'a> Live<'a> {
         } else {
             Self::PACE
         });
-        self.idle += samples.len();
-        let events = self.session.push(samples);
-        self.take(events);
-        self.recent.extend_from_slice(samples);
-        let old = self.recent.len().saturating_sub(Self::OVERLAP);
-        self.recent.drain(..old);
-        if self.idle >= Self::PAUSE {
-            self.restart()?;
+        // Only in small steps can the pause be found before somebody speaks again.
+        let step = if self.length + samples.len() < Self::LONG {
+            samples.len().max(1)
+        } else {
+            Self::FRAME
+        };
+        for samples in samples.chunks(step) {
+            self.idle += samples.len();
+            self.length += samples.len();
+            self.position += samples.len();
+            let events = self.session.push(samples);
+            self.take(events);
+            self.recent.extend_from_slice(samples);
+            let old = self.recent.len().saturating_sub(Self::OVERLAP);
+            self.recent.drain(..old);
+            if self.idle >= Self::PAUSE {
+                self.restart(true)?;
+            } else if self.length >= Self::LONG && self.is_between {
+                self.restart(false)?;
+            }
         }
         Ok(())
     }
 
-    fn restart(&mut self) -> Result<(), String> {
+    /// `is_late` when the session may have missed the beginning of speech during a long pause.
+    fn restart(&mut self, is_late: bool) -> Result<(), String> {
         let next = session(self.models, self.language, &self.vocabulary, &self.pace)?;
         let events = std::mem::replace(&mut self.session, next).finish();
         let is_silent = !events
             .iter()
             .any(|e| matches!(e, Event::Commit(w) if !w.is_empty()));
         self.take(events);
-        self.end_session();
+        let hears_again = is_late && is_silent;
+        let again = if hears_again { self.recent.len() } else { 0 };
+        self.end_session(self.position - again);
         self.idle = 0;
-        if is_silent {
+        self.length = again;
+        self.is_between = false;
+        if hears_again {
             let events = self.session.push(&self.recent);
             self.take(events);
         }
@@ -474,6 +541,7 @@ impl<'a> Live<'a> {
                         self.phrases.push(phrase);
                     }
                     self.tentative.clear();
+                    self.is_between = true;
                     self.words.extend(words);
                 }
                 // The same words with paragraphs, at the end.
@@ -481,6 +549,7 @@ impl<'a> Live<'a> {
                 Event::Partial { open, tail } => {
                     self.tentative = join(&[open, tail].concat());
                     if !self.tentative.is_empty() {
+                        self.is_between = false;
                         self.idle = 0;
                     }
                 }
@@ -489,19 +558,28 @@ impl<'a> Live<'a> {
         }
     }
 
-    fn end_session(&mut self) {
+    /// `end` is where the next one begins.
+    fn end_session(&mut self, end: usize) {
         let text = join(&std::mem::take(&mut self.words));
-        if !(self.text.is_empty() || text.is_empty()) {
-            // Whoever is silent for so long starts something new.
+        if text.is_empty() {
+            return;
+        }
+        if !self.text.is_empty() {
+            // Whoever is silent or speaks for so long starts something new.
             self.text.push_str("\n\n");
         }
         self.text.push_str(&text);
+        self.parts.push(Part {
+            text,
+            language: self.language.to_owned(),
+            end,
+        });
     }
 
     fn finish(mut self) -> String {
         let events = self.session.finish();
         self.take(events);
-        self.end_session();
+        self.end_session(self.position);
         self.text
     }
 }
