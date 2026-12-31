@@ -1,14 +1,15 @@
 package io.loquara.mobile.dictation
 
 import android.content.Context
+import io.loquara.mobile.settings.MicrophoneChoice
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Emulators have no usable microphone, so tests can put a recording at files/test.wav instead. */
-fun openAudioSource(context: Context): AudioSource {
+fun openAudioSource(context: Context, choice: MicrophoneChoice): AudioSource {
     val recording = File(context.filesDir, "test.wav")
-    return if (recording.isFile) WavSource(recording) else Microphone()
+    return if (recording.isFile) WavSource(recording) else Microphone(context, choice)
 }
 
 /** Plays a 16 kHz mono PCM file at normal speed, then silence. */

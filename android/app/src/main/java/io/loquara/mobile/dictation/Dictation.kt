@@ -5,7 +5,9 @@ import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.notes.VoiceTrace
 import io.loquara.mobile.settings.SettingsStore
 import io.loquara.mobile.speech.LanguagePacks
+import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.SpeechCore
+import io.loquara.mobile.speech.SpeechStream
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,12 +34,17 @@ enum class DictationError {
 
 /**
  * @property startedAt when recording began, from [android.os.SystemClock.elapsedRealtime]
+ * @property phrases text recognized so far, in pieces that stay as they are
+ * @property tentative what follows them and may still change
  * @property error why the last dictation failed, until dismissed or the next one starts
  * @property lastNote the note made by the last dictation
  */
 data class DictationState(
     val phase: Phase = Phase.Idle,
     val startedAt: Long = 0,
+    val phrases: List<String> = emptyList(),
+    val tentative: String = "",
+    val advice: SoundAdvice? = null,
     val error: DictationError? = null,
     val lastNote: Note? = null
 )
@@ -54,26 +61,58 @@ class Dictation(
     private val current = MutableStateFlow(DictationState())
     val state: StateFlow<DictationState> = current.asStateFlow()
 
-    private val loudness = MutableStateFlow<List<Float>>(emptyList())
+    /** Of the whole recording, for the trace of the note. */
+    private val levels = ArrayList<Float>()
+    private val loudness = MutableStateFlow(0f)
 
-    /** Loudness of the running recording, about 16 values a second, newest last. */
-    val levels: StateFlow<List<Float>> = loudness.asStateFlow()
+    /** How loud the user speaks right now, from 0 to 1. */
+    val level: StateFlow<Float> = loudness.asStateFlow()
+
+    @Volatile
+    private var live: LiveText? = null
 
     /** Text for the keyboard to insert. */
     val pending = PendingText()
 
-    fun onRecordingStarted(startedAt: Long) {
-        loudness.value = emptyList()
+    /** Returns what shows the words while they are spoken. It wants every sound and to be closed. */
+    fun onRecordingStarted(startedAt: Long): LiveText {
+        synchronized(levels) { levels.clear() }
+        loudness.value = 0f
         current.value = DictationState(Phase.Recording, startedAt)
+        return LiveText(::openStream, ::onLiveText).also { live = it }
     }
 
-    fun onLevel(level: Float) = loudness.update { it + level }
+    fun onSound(samples: ShortArray) {
+        val level = Recorder.loudness(samples)
+        synchronized(levels) { levels += level }
+        loudness.value = level
+    }
 
-    fun onDiscarded() = current.update { it.copy(phase = Phase.Idle) }
+    fun onDiscarded() {
+        current.value = DictationState()
+    }
 
-    fun onTranscribing() = current.update { it.copy(phase = Phase.Transcribing) }
+    fun onTranscribing() = current.update { it.copy(phase = Phase.Transcribing, advice = null) }
 
-    fun fail(error: DictationError) = current.update { it.copy(phase = Phase.Idle, error = error) }
+    private fun openStream(): SpeechStream {
+        val languages = packs.usableLanguages()
+        // Most people go on in the language they spoke last.
+        val last = notes.notes.value?.firstOrNull()?.language
+        return core.openStream(languages.sortedBy { it != last }, settings.settings.value.vocabulary)
+    }
+
+    private fun onLiveText(source: LiveText, phrases: List<String>, tentative: String, advice: SoundAdvice?) {
+        // Something may still come from a recording that is over.
+        if (source !== live) return
+        current.update {
+            if (it.phase != Phase.Recording) return@update it
+            it.copy(phrases = phrases, tentative = tentative, advice = advice)
+        }
+    }
+
+    fun fail(error: DictationError) {
+        current.value = DictationState(error = error)
+    }
 
     fun dismissError() = current.update { it.copy(error = null) }
 
@@ -101,7 +140,7 @@ class Dictation(
                 createdAt = clock(),
                 durationMs = samples.size * 1000L / SAMPLE_RATE,
                 language = transcript.language,
-                trace = VoiceTrace.of(loudness.value)
+                trace = VoiceTrace.of(synchronized(levels) { levels.toList() })
             )
         )
         if (settings.settings.value.copyNotes) copy(text)

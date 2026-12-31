@@ -32,6 +32,7 @@ class DictationService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private var recorder: Recorder? = null
+    private var liveText: LiveText? = null
 
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -61,15 +62,23 @@ class DictationService : Service() {
         // Every startForegroundService() must be answered with startForeground(), even when busy.
         if (!enterForeground() || dictation.state.value.phase != Phase.Idle) return
         val source = try {
-            openAudioSource(this)
+            openAudioSource(this, app.settings.settings.value.microphone)
         } catch (e: IllegalStateException) {
             return onMicrophoneUnavailable(e)
         } catch (e: IllegalArgumentException) {
             // The device cannot record 16 kHz mono.
             return onMicrophoneUnavailable(e)
         }
-        dictation.onRecordingStarted(SystemClock.elapsedRealtime())
-        recorder = Recorder(source, dictation::onLevel) { end -> main.post { onRecorderEnd(end) } }.also { it.start() }
+        val live = dictation.onRecordingStarted(SystemClock.elapsedRealtime())
+        liveText = live
+        recorder = Recorder(
+            source,
+            onSound = {
+                dictation.onSound(it)
+                live.hear(it)
+            },
+            onEnd = { end -> main.post { onRecorderEnd(end) } }
+        ).also { it.start() }
         audio.requestAudioFocus(focus)
         thread(name = "loquara-prepare") { dictation.prepare() }
     }
@@ -82,31 +91,46 @@ class DictationService : Service() {
     private fun onRecorderEnd(end: Recorder.End) = when (end) {
         Recorder.End.LimitReached -> finish()
         Recorder.End.SourceFailed -> {
-            release()
+            discardRecording()
             dictation.fail(DictationError.MicrophoneFailed)
             leaveIfIdle()
         }
     }
 
     private fun finish() {
+        val live = liveText
         val stopped = release() ?: return
         dictation.onTranscribing()
         thread(name = "loquara-transcribe") {
-            dictation.transcribe(stopped.stop())
+            val samples = stopped.stop()
+            // Stopping may take a moment, which the text need not wait for.
+            thread(name = "loquara-close") { live?.close() }
+            dictation.transcribe(samples)
             main.post(::leaveIfIdle)
         }
     }
 
     private fun discard() {
-        val stopped = release() ?: return
-        thread(name = "loquara-discard") { stopped.stop() }
+        if (!discardRecording()) return
         dictation.onDiscarded()
         leaveIfIdle()
+    }
+
+    /** False when nothing is recorded. */
+    private fun discardRecording(): Boolean {
+        val live = liveText
+        val stopped = release() ?: return false
+        thread(name = "loquara-discard") {
+            stopped.stop()
+            live?.close()
+        }
+        return true
     }
 
     private fun release(): Recorder? {
         val stopped = recorder ?: return null
         recorder = null
+        liveText = null
         audio.abandonAudioFocusRequest(focus)
         return stopped
     }
@@ -143,7 +167,7 @@ class DictationService : Service() {
     }
 
     private fun notification() = NotificationCompat.Builder(this, createChannel())
-        .setSmallIcon(R.drawable.ic_mic)
+        .setSmallIcon(R.drawable.ic_mark)
         .setContentTitle(getString(R.string.notification_listening))
         .setContentText(getString(R.string.notification_body))
         .setContentIntent(

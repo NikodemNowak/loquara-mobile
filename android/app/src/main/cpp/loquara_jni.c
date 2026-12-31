@@ -149,3 +149,44 @@ NATIVE(jbyteArray, nativeTranscribe)(
     free(c_vocabulary);
     return take_text(env, json);
 }
+
+/* ---- Recognition while somebody speaks ---- */
+
+static loquara_stream *stream(jlong handle) {
+    return (loquara_stream *)(uintptr_t)handle;
+}
+
+NATIVE(jlong, nativeStreamStart)(
+    JNIEnv *env, jclass type, jlong handle, jbyteArray languages, jbyteArray vocabulary
+) {
+    (void)type;
+    char *c_languages = copy_text(env, languages);
+    char *c_vocabulary = c_languages ? copy_text(env, vocabulary) : NULL;
+    loquara_stream *started = NULL;
+    if (c_vocabulary) {
+        char err[ERR_LEN] = {0};
+        started = loquara_stream_start(recognizer(handle), c_languages, c_vocabulary, err, sizeof err);
+        if (!started) throw_error(env, err);
+    }
+    free(c_languages);
+    free(c_vocabulary);
+    return (jlong)(uintptr_t)started;
+}
+
+NATIVE(jbyteArray, nativeStreamPush)(JNIEnv *env, jclass type, jlong handle, jfloatArray samples) {
+    (void)type;
+    jsize count = (*env)->GetArrayLength(env, samples);
+    jfloat *c_samples = (*env)->GetFloatArrayElements(env, samples, NULL);
+    if (!c_samples) return NULL;
+    char err[ERR_LEN] = {0};
+    char *json = loquara_stream_push(stream(handle), c_samples, (size_t)count, err, sizeof err);
+    (*env)->ReleaseFloatArrayElements(env, samples, c_samples, JNI_ABORT);
+    if (!json) throw_error(env, err);
+    return take_text(env, json);
+}
+
+NATIVE(void, nativeStreamFree)(JNIEnv *env, jclass type, jlong handle) {
+    (void)env;
+    (void)type;
+    loquara_stream_free(stream(handle));
+}

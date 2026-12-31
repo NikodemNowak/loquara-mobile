@@ -3,17 +3,30 @@ package io.loquara.mobile.settings
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Which microphone to record with. */
+enum class MicrophoneChoice {
+    /** The phone, or a headset with a cable. */
+    Automatic,
+    Phone,
+
+    /** Also one without a cable. */
+    Headset
+}
+
 /**
  * @property languages codes of the languages the user dictates in, in the order they were added
  * @property language the one to dictate in now, or null to detect it among [languages]
  * @property vocabulary names and terms to prefer when recognizing
+ * @property style only for text the keyboard inserts
  */
 data class Settings(
     val languages: List<String> = emptyList(),
     val language: String? = null,
     val vocabulary: List<String> = emptyList(),
     val copyNotes: Boolean = true,
-    val onboarded: Boolean = false
+    val onboarded: Boolean = false,
+    val microphone: MicrophoneChoice = MicrophoneChoice.Automatic,
+    val style: TextStyle = TextStyle.Plain
 ) {
     val detectsLanguage get() = language == null && languages.size > 1
 
@@ -45,6 +58,8 @@ data class Settings(
         .put("vocabulary", JSONArray(vocabulary))
         .put("copyNotes", copyNotes)
         .put("onboarded", onboarded)
+        .put("microphone", microphone.name)
+        .put("style", style.name)
         .toString()
 
     companion object {
@@ -56,9 +71,15 @@ data class Settings(
                 language = root.optString("language").takeIf { it in languages },
                 vocabulary = root.optJSONArray("vocabulary").strings(),
                 copyNotes = root.optBoolean("copyNotes", true),
-                onboarded = root.optBoolean("onboarded", false)
+                onboarded = root.optBoolean("onboarded", false),
+                microphone = root.choice("microphone", MicrophoneChoice.Automatic),
+                style = root.choice("style", TextStyle.Plain)
             )
         }
+
+        /** Missing in an older file. */
+        private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, default: T): T =
+            enumValues<T>().find { it.name == optString(key) } ?: default
 
         private fun JSONArray?.strings() = this?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
     }
