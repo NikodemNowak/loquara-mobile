@@ -1,3 +1,5 @@
+import Metal
+import OSLog
 import SwiftUI
 
 /// The voice as a line of light. It opens with a dictation, closes after it, and rests without drawing.
@@ -53,6 +55,13 @@ struct LiveWave: View {
                 if !Task.isCancelled { clock.stop() }
             }
             .onDisappear { clock.stop() }
+            // TEMPORARY
+            .task(id: isOn) {
+                try? await Task.sleep(for: .seconds(2))
+                let names = MTLCreateSystemDefaultDevice()?.makeDefaultLibrary()?.functionNames ?? ["no library"]
+                Logger.loquara.notice("WAVE on \(isOn), paused \(isPaused), \(motion.about, privacy: .public), clock \(clock.now), \(names, privacy: .public), levels \(levels.count)")
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { Logger.loquara.notice("WAVE size \(String(describing: $0), privacy: .public)") }
     }
 }
 
@@ -67,6 +76,7 @@ final class WaveMotion {
         let levels: [Float]
     }
 
+    var about: String { "open \(open), time \(time), last \(last ?? -1)" }
     private static let count = 40
     private static let quietest: Float = 0.05
 
