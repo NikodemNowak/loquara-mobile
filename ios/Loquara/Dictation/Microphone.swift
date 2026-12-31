@@ -57,7 +57,7 @@ final class Microphone: AudioCapture {
         try? configure()
     }
 
-    func _ choice: MicrophoneChoice, quietingOthers: Bool, into sink: @escaping SampleSink) async throws {
+    func start(_ choice: MicrophoneChoice, quietingOthers: Bool, into sink: @escaping SampleSink) async throws {
         outlet.open(sink)
         let wasStandingBy = use == .standby && engine?.isRunning == true
         self.choice = choice

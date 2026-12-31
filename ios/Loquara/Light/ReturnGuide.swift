@@ -91,6 +91,8 @@ struct ReturnGuide: ViewModifier {
                 .position(x: gesture.finger * area.size.width, y: area.size.height - Self.edge)
         }
         .frame(height: Self.height)
+        // Fills the screen, so that it starts at its very bottom and not above the home indicator.
+        .frame(maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
