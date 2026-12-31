@@ -73,6 +73,8 @@ class DictationEndToEndTest {
 
     private fun tile() {
         speak("en.wav")
+        // From here the words that came while speaking are the text.
+        app.settings.update { it.copy(language = "en") }
         val component = "${context.packageName}/io.loquara.mobile.dictation.DictationTileService"
         shell("cmd statusbar add-tile $component")
         context.startActivity(settings())
