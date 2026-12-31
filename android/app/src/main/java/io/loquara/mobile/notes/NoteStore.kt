@@ -3,7 +3,9 @@ package io.loquara.mobile.notes
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +54,14 @@ class NoteStore(context: Context, private val scope: CoroutineScope, name: Strin
     /** The screen changes at once, the database follows in order. */
     private fun change(inMemory: (List<Note>) -> List<Note>, onDisk: SQLiteDatabase.() -> Unit) {
         current.update { it?.let(inMemory) }
-        scope.launch { synchronized(this@NoteStore) { database.writableDatabase.onDisk() } }
+        scope.launch {
+            try {
+                synchronized(this@NoteStore) { database.writableDatabase.onDisk() }
+            } catch (e: SQLiteException) {
+                // A full disk must not end the app. The change lasts until the next start.
+                Log.e("Loquara", "A change to the notes could not be saved", e)
+            }
+        }
     }
 
     @Synchronized
