@@ -1,11 +1,15 @@
-# Takes hours itself, so it runs only when it is asked to or changes.
+# Takes hours itself, so it runs only when it is asked to.
 name: Hours of speech
 
 on:
-  push:
-    branches: [long-recordings]
-    paths: [.github/workflows/long.yml]
   workflow_dispatch:
+    inputs:
+      android:
+        description: Which to run in the Android emulator
+        default: '[{"mode":"hours","minutes":130},{"mode":"killed","minutes":60},{"mode":"limit","minutes":360},{"mode":"call","minutes":2},{"mode":"full","minutes":5},{"mode":"real","minutes":125}]'
+      ios:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -17,13 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { mode: hours, minutes: 130 }
-          - { mode: killed, minutes: 60 }
-          - { mode: limit, minutes: 360 }
-          - { mode: call, minutes: 2 }
-          - { mode: full, minutes: 5 }
-          - { mode: real, minutes: 125 }
+        include: ${{ fromJSON(inputs.android) }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/android-core
@@ -52,6 +50,7 @@ jobs:
           path: android/long
 
   ios:
+    if: inputs.ios
     runs-on: xcode-27
     timeout-minutes: 120
     env:
