@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import io.loquara.mobile.introduction.Step
@@ -333,7 +334,17 @@ class FirstStartTest {
 
     private fun tapDescription(text: Int) = tap(By.desc(context.getString(text)))
 
-    private fun tap(what: BySelector) = find(what).click()
+    private fun tap(what: BySelector) {
+        repeat(TRIES) {
+            try {
+                return find(what).click()
+            } catch (_: StaleObjectException) {
+                // Drawn anew in between.
+                Thread.sleep(200)
+            }
+        }
+        missing("$what")
+    }
 
     private fun find(what: BySelector) = device.wait(Until.findObject(what), WAIT_MS) ?: missing("$what")
 
@@ -373,5 +384,6 @@ class FirstStartTest {
         /** As long as the longer recording. */
         const val SPEECH_MS = 8_500L
         const val WAV_HEADER = 44
+        const val TRIES = 5
     }
 }
