@@ -44,6 +44,10 @@ class Recording internal constructor(private val sound: File, private val folder
     private var tries = 0
     private var triedAt = 0L
 
+    /** The languages in which nothing was recognized, and when, or null. */
+    private var foreignTo: Set<String>? = null
+    private var foreignSince = 0L
+
     init {
         if (journal.isFile) readJournal()
     }
@@ -51,14 +55,17 @@ class Recording internal constructor(private val sound: File, private val folder
     private fun readJournal() {
         val text = journal.readText()
         // The phone went out in the middle of the last line. The next one must not continue it.
-        if (text.isNotEmpty() && !text.endsWith("\n")) journal.appendText("\n")
+        if (text.isNotEmpty() && !text.endsWith("\n")) write("\n")
         for (line in text.lines()) {
             val entry = try {
                 JSONObject(line)
             } catch (_: JSONException) {
                 continue
             }
-            if (entry.has("text")) {
+            if (entry.has("foreign")) {
+                foreignTo = entry.getString("foreign").split(',').toSet()
+                foreignSince = entry.getLong("at")
+            } else if (entry.has("text")) {
                 parts = parts + Part(entry.getString("text"), entry.getString("language"), entry.getLong("end"))
                 tries = 0
             } else {
@@ -68,9 +75,11 @@ class Recording internal constructor(private val sound: File, private val folder
         }
     }
 
-    private fun note(entry: JSONObject) {
+    private fun note(entry: JSONObject) = write("$entry\n")
+
+    private fun write(line: String) {
         try {
-            journal.appendText("$entry\n")
+            journal.appendText(line)
         } catch (e: IOException) {
             Log.w("Loquara", "The journal of a recording is not saved", e)
         }
@@ -149,10 +158,23 @@ class Recording internal constructor(private val sound: File, private val folder
     }
 
     /** Nothing is given up. But something that fails again and again is tried only once a day. */
-    fun isWorthTrying(now: Long): Boolean {
+    fun isWorthTrying(now: Long, languages: List<String>): Boolean {
+        foreignTo?.let { if (it.containsAll(languages)) return false }
         val patience = if (tries < MAX_TRIES) SHORT_PATIENCE_MS else PATIENCE_MS
         return tries == 0 || now - triedAt !in 0..patience
     }
+
+    /** Nothing was recognized. Another language may help. */
+    fun setForeignTo(languages: List<String>, now: Long) {
+        val all = foreignTo.orEmpty() + languages
+        foreignTo = all
+        foreignSince = now
+        setTries(0, now)
+        note(JSONObject().put("foreign", all.joinToString(",")).put("at", now))
+    }
+
+    /** Nobody added its language for so long. */
+    fun isForgotten(now: Long) = foreignTo != null && now - foreignSince > FOREIGN_MS
 
     fun onTry(now: Long) = setTries(tries + 1, now)
 
@@ -201,6 +223,7 @@ class Recording internal constructor(private val sound: File, private val folder
         private const val MAX_TRIES = 2
         private const val SHORT_PATIENCE_MS = 60 * 1000L
         private const val PATIENCE_MS = 24 * 60 * 60 * 1000L
+        private const val FOREIGN_MS = 30 * 24 * 60 * 60 * 1000L
 
         /** Two minutes, 4 MB. */
         private const val MAX_REST = 2 * 60 * Dictation.SAMPLE_RATE
@@ -243,13 +266,17 @@ class RecordingFolder(
 
     /** Opens the oldest recording that was left behind and that [isWanted]. */
     @Synchronized
-    fun takeLeftover(isWanted: (Recording) -> Boolean): Recording? {
+    fun takeLeftover(now: Long, isWanted: (Recording) -> Boolean): Recording? {
         for (sound in unused()) {
             if (Recording.isDiscarded(sound) || !sound.exists()) {
                 Recording.remove(sound)
                 continue
             }
             val recording = Recording(sound, this)
+            if (recording.isForgotten(now)) {
+                Recording.remove(sound)
+                continue
+            }
             if (!isWanted(recording)) continue
             used += sound
             return recording

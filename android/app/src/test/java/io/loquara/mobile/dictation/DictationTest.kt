@@ -1,6 +1,7 @@
 package io.loquara.mobile.dictation
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import io.loquara.mobile.FakeSpeechCore
 import io.loquara.mobile.notes.NoteStore
@@ -146,6 +147,82 @@ class DictationTest {
     }
 
     @Test
+    fun `a long recording without a word is kept until its language is added`() {
+        fun speakFor(seconds: Int) = dictation.onRecordingStarted(startedAt = 1).also {
+            repeat(seconds) { _ -> it.recording.append(ShortArray(Dictation.SAMPLE_RATE) { 1_000 }) }
+        }
+        dictation.transcribe(speakFor(4))
+        assertEquals(DictationError.NoSpeech, dictation.state.value.error)
+        assertEquals("a slip", emptyList<String>(), files())
+
+        dictation.transcribe(speakFor(5))
+        assertEquals(DictationError.NothingRecognized, dictation.state.value.error)
+        val spokenAt = now
+        now += 2 * DAY
+        core.transcript = Transcript("Ahoj.", "cs")
+        start().rescue()
+        assertEquals("the same languages again help nobody", emptyList<Any>(), notes.notes.value)
+        packs.add(listOf("cs"))
+        start().rescue()
+        val note = notes.notes.value!!.single()
+        assertEquals(listOf("Ahoj.", spokenAt + 5_000, 5_000L), listOf(note.text, note.createdAt, note.durationMs))
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `a recording that nobody added a language for is deleted after a month`() {
+        val take = dictation.onRecordingStarted(startedAt = 1)
+        take.recording.append(ShortArray(6 * Dictation.SAMPLE_RATE))
+        take.recording.close()
+        dictation.onInterrupted()
+        now += 60_000
+        dictation.rescue()
+        assertEquals(
+            "cut off, and nothing was recognized",
+            DictationError.NothingRecognized,
+            dictation.state.value.error
+        )
+        now += 30 * DAY
+        dictation.rescue()
+        assertEquals(2, files().size)
+        now += 1
+        dictation.rescue()
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `a note that cannot be saved closes nothing and loses nothing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = NoteStore(context, scope, name = "full.db")
+        assertEquals(emptyList<Any>(), store.notes.value)
+        val disk = SQLiteDatabase.openDatabase(
+            context.getDatabasePath("full.db").path,
+            null,
+            SQLiteDatabase.OPEN_READWRITE
+        )
+        disk.execSQL("CREATE TRIGGER full BEFORE INSERT ON notes BEGIN SELECT RAISE(FAIL, 'disk is full'); END")
+        val dictation =
+            Dictation(core, packs, settings, store, RecordingFolder(recordings), copied::add, clock = { now })
+        core.transcript = Transcript("Hi.", "en")
+        dictation.transcribe(record(dictation))
+        assertEquals(DictationError.NotSaved, dictation.state.value.error)
+        assertEquals(listOf("Hi."), copied)
+        dictation.dismiss()
+        now += 61_000
+        dictation.rescue()
+        assertEquals(DictationError.NotSaved, dictation.state.value.error)
+        assertEquals(emptyList<Any>(), store.notes.value)
+
+        disk.execSQL("DROP TRIGGER full")
+        disk.close()
+        now += DAY + 1
+        dictation.rescue()
+        assertEquals("Hi.", store.notes.value!!.single().text)
+        assertEquals(emptyList<String>(), files())
+        store.close()
+    }
+
+    @Test
     fun `nothing comes back after everything was deleted`() {
         core.transcript = Transcript("Too late.", "en")
         core.duringRecognition = dictation::deleteAll
@@ -195,5 +272,9 @@ class DictationTest {
         core.transcript = Transcript("Old.", "en")
         next.rescue()
         assertEquals("the newest is on top", listOf("New.", "Old."), notes.notes.value!!.map { it.text })
+    }
+
+    private companion object {
+        const val DAY = 24 * 60 * 60 * 1000L
     }
 }

@@ -157,7 +157,7 @@ class DiscardingTest {
         waitUntil { folder.list().orEmpty().any { it.endsWith(".discarded") } }
         // What the next start of the app sees.
         val later = RecordingFolder(folder)
-        assertEquals(null, later.takeLeftover { true })
+        assertEquals(null, later.takeLeftover(0) { true })
         assertEquals(emptyList<String>(), folder.list()?.toList())
     }
 

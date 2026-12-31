@@ -25,6 +25,8 @@ val DictationError.message: Int
         DictationError.NoLanguage -> R.string.error_no_language
         DictationError.LanguageNotReady -> R.string.languages_preparing
         DictationError.NoSpeech -> R.string.error_no_speech
+        DictationError.NothingRecognized -> R.string.error_nothing_recognized
+        DictationError.NotSaved -> R.string.error_not_saved
         DictationError.RecognitionFailed -> R.string.error_recognition
     }
 

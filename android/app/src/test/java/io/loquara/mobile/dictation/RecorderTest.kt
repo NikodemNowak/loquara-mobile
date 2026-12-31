@@ -134,7 +134,7 @@ class RecorderTest {
         java.io.RandomAccessFile(folder.root.resolve("5.pcm"), "rw").use {
             it.setLength(2L * Dictation.SAMPLE_RATE * (Recorder.MAX_HOURS * 3600 - 1))
         }
-        val long = RecordingFolder(folder.root).takeLeftover { true }!!
+        val long = RecordingFolder(folder.root).takeLeftover(0) { true }!!
         Recorder(loud { 512 }, { error("not needed") }, long, { 100 }, log).start()
         waitUntil { log.events.isNotEmpty() }
         assertEquals(listOf(Recorder.End.LimitReached), log.events)

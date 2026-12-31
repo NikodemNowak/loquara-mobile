@@ -1,5 +1,6 @@
 package io.loquara.mobile.dictation
 
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import io.loquara.mobile.notes.Note
 import io.loquara.mobile.notes.NoteStore
@@ -33,6 +34,12 @@ enum class DictationError {
     /** The language is still downloading. */
     LanguageNotReady,
     NoSpeech,
+
+    /** The recording is too long to be thrown away, and kept in case its language is added. */
+    NothingRecognized,
+
+    /** There is no room for the note. The recording is kept and tried again later. */
+    NotSaved,
 
     /** The recording is kept and tried again later. */
     RecognitionFailed
@@ -206,7 +213,8 @@ class Dictation(
     fun transcribe(take: Take, ending: Ending? = null) {
         val recording = take.recording
         val before = deletionsBefore
-        if (packs.usableLanguages().isEmpty()) {
+        val languages = packs.usableLanguages()
+        if (languages.isEmpty()) {
             leave(recording, before)
             return fail(DictationError.NoLanguage)
         }
@@ -219,18 +227,39 @@ class Dictation(
             return fail(DictationError.RecognitionFailed)
         }
         val text = transcript.text.trim()
-        if (text.isEmpty()) {
-            recording.delete()
-            return fail(DictationError.NoSpeech)
+        if (text.isEmpty()) return fail(onNothingRecognized(recording, languages, before))
+        val note = try {
+            add(recording, transcript, clock(), levels, before)
+        } catch (e: SQLiteException) {
+            Log.e("Loquara", "The note is not saved", e)
+            recording.onTry(clock())
+            leave(recording, before)
+            // At least it arrives where it is needed now.
+            offer(NO_NOTE, text)
+            return fail(DictationError.NotSaved)
         }
-        val note = add(recording, transcript, clock(), levels, before)
         if (note == null) {
             current.value = DictationState()
             return
         }
-        if (settings.settings.value.copyNotes) copy(text)
-        pending.offer(note.id, text, clock())
+        offer(note.id, text)
         current.value = DictationState(lastNote = note, ending = ending)
+    }
+
+    private fun offer(id: Long, text: String) {
+        if (settings.settings.value.copyNotes) copy(text)
+        pending.offer(id, text, clock())
+    }
+
+    /** Only a slip is thrown away. */
+    private fun onNothingRecognized(recording: Recording, languages: List<String>, before: Int): DictationError {
+        if (!Discarding.canRestore(recording.durationMs)) {
+            recording.delete()
+            return DictationError.NoSpeech
+        }
+        recording.setForeignTo(languages, clock())
+        leave(recording, before)
+        return DictationError.NothingRecognized
     }
 
     /** Returns null when everything was deleted since there were [before] deletions. */
@@ -253,15 +282,18 @@ class Dictation(
     fun rescue() {
         if (!isRescuing.compareAndSet(false, true)) return
         try {
-            while (current.value.phase == Phase.Idle && packs.usableLanguages().isNotEmpty()) {
-                rescue(recordings.takeLeftover { it.isWorthTrying(clock()) } ?: return)
+            while (current.value.phase == Phase.Idle) {
+                val languages = packs.usableLanguages().ifEmpty { return }
+                val now = clock()
+                val leftover = recordings.takeLeftover(now) { it.isWorthTrying(now, languages) } ?: return
+                rescue(leftover, languages)
             }
         } finally {
             isRescuing.set(false)
         }
     }
 
-    private fun rescue(recording: Recording) {
+    private fun rescue(recording: Recording, languages: List<String>) {
         val before = deletions
         recording.onTry(clock())
         val take = Take(recording, ::openStream) { _, _, _, _ -> }
@@ -271,7 +303,7 @@ class Dictation(
         current.update { if (it.phase == Phase.Idle) it.copy(isRescuing = true) else it }
         try {
             val transcript = take.finish()
-            if (transcript.text.isBlank()) return recording.delete()
+            if (transcript.text.isBlank()) return failRescue(onNothingRecognized(recording, languages, before))
             add(recording, transcript, recording.endedAt, levelsOf(recording), before) ?: return
             current.update { if (it.phase == Phase.Idle) it.copy(hasRescued = true) else it }
         } catch (_: CancellationException) {
@@ -280,12 +312,19 @@ class Dictation(
         } catch (e: IllegalStateException) {
             Log.e("Loquara", "No text from a recording that was cut off", e)
             leave(recording, before)
-            current.update { if (it.phase == Phase.Idle) it.copy(error = DictationError.RecognitionFailed) else it }
+            failRescue(DictationError.RecognitionFailed)
+        } catch (e: SQLiteException) {
+            Log.e("Loquara", "The note of a recording that was cut off is not saved", e)
+            leave(recording, before)
+            failRescue(DictationError.NotSaved)
         } finally {
             rescued = null
             current.update { it.copy(isRescuing = false) }
         }
     }
+
+    private fun failRescue(error: DictationError) =
+        current.update { if (it.phase == Phase.Idle) it.copy(error = error) else it }
 
     /** For the next time, unless it was to be deleted with everything else. */
     private fun leave(recording: Recording, before: Int) =
@@ -318,5 +357,6 @@ class Dictation(
 
     companion object {
         const val SAMPLE_RATE = 16_000
+        private const val NO_NOTE = 0L
     }
 }

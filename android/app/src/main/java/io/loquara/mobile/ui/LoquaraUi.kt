@@ -38,6 +38,8 @@ import io.loquara.mobile.ui.screens.OnboardingScreen
 import io.loquara.mobile.ui.screens.SettingsScreen
 import io.loquara.mobile.ui.screens.VocabularyScreen
 import io.loquara.mobile.ui.theme.Theme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 enum class Screen { Home, Note, Settings, Languages, Vocabulary, Anywhere }
 
@@ -94,6 +96,10 @@ fun LoquaraUi(app: LoquaraApp, shouldDictate: Boolean, onDictateHandled: () -> U
     }
     LaunchedEffect(dictation) { spoken.follow(dictation) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { app.rescue() }
+    // Perhaps this was the language of a recording in which nothing was recognized.
+    LaunchedEffect(settings.languages) {
+        app.packs.state.map { it.installed }.distinctUntilChanged().collect { app.rescue() }
+    }
     LaunchedEffect(isBusy) {
         if (!isBusy) return@LaunchedEffect app.rescue()
         navigator.home()

@@ -21,7 +21,7 @@ class RecordingTest {
     private val files get() = temporary.root.list().orEmpty().toList()
 
     /** The app starts again. */
-    private fun leftover() = RecordingFolder(temporary.root).takeLeftover { true }
+    private fun leftover() = RecordingFolder(temporary.root).takeLeftover(0) { true }
 
     @Test
     fun `gives back the sound, also after a crash`() {
@@ -56,19 +56,19 @@ class RecordingTest {
     @Test
     fun `waits after vain tries, but not after progress`() {
         val recording = folder.create(7)
-        assertTrue(recording.isWorthTrying(100))
+        assertTrue(recording.isWorthTrying(100, listOf("pl")))
         recording.onTry(100)
-        assertFalse(recording.isWorthTrying(60_100))
-        assertTrue(recording.isWorthTrying(60_101))
+        assertFalse(recording.isWorthTrying(60_100, listOf("pl")))
+        assertTrue(recording.isWorthTrying(60_101, listOf("pl")))
         recording.onTry(100_000)
-        assertFalse(recording.isWorthTrying(100_000 + DAY))
-        assertTrue(recording.isWorthTrying(100_001 + DAY))
-        assertTrue("the clock was set back", recording.isWorthTrying(99_999))
+        assertFalse(recording.isWorthTrying(100_000 + DAY, listOf("pl")))
+        assertTrue(recording.isWorthTrying(100_001 + DAY, listOf("pl")))
+        assertTrue("the clock was set back", recording.isWorthTrying(99_999, listOf("pl")))
         recording.append(ShortArray(1))
-        assertFalse(leftover()!!.isWorthTrying(200_000))
+        assertFalse(leftover()!!.isWorthTrying(200_000, listOf("pl")))
         recording.forgetTry()
         recording.add(Part("One.", "en", 1))
-        assertTrue(leftover()!!.isWorthTrying(200_000))
+        assertTrue(leftover()!!.isWorthTrying(200_000, listOf("pl")))
     }
 
     @Test
@@ -87,11 +87,11 @@ class RecordingTest {
     @Test
     fun `only those that nobody works with are left over`() {
         val recording = folder.create(7).apply { append(ShortArray(1)) }
-        assertNull(folder.takeLeftover { true })
+        assertNull(folder.takeLeftover(0) { true })
         folder.clear()
         recording.close()
-        assertEquals(7L, folder.takeLeftover { true }?.startedAt)
-        assertNull(folder.takeLeftover { true })
+        assertEquals(7L, folder.takeLeftover(0) { true }?.startedAt)
+        assertNull(folder.takeLeftover(0) { true })
         folder.create(8).apply { append(ShortArray(1)) }.close()
         folder.create(8).apply { append(ShortArray(1)) }.close()
         folder.clear()
