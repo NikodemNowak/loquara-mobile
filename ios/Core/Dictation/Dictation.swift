@@ -74,8 +74,15 @@ final class Dictation {
     private weak var active: Recording?
     private var languages: [String] = []
     private var recovered: Take?
-    /// What the user may still want back, with the words that were on the screen.
-    private var discarded: (take: Take, phrases: [String])?
+    /// What the user may still want back, with what was on the screen and where its text belongs.
+    private struct Discarded {
+        let take: Take
+        let phrases: [String]
+        let levels: [Float]
+        let target: TextTarget?
+    }
+
+    private var discarded: Discarded?
 
     init(
         core: SpeechCore,
@@ -105,7 +112,6 @@ final class Dictation {
     func open(_ languages: [String], id: UUID = UUID()) -> SampleSink {
         // Recognizing an old recording would keep the new one waiting.
         recovered?.cancel()
-        dropDiscarded()
         levels = []
         self.languages = languages
         self.id = id
@@ -139,7 +145,8 @@ final class Dictation {
         let take = close()
         if let take, let end, Discarding.canRestore(recorded: take.recording.duration) {
             take.hold()
-            discarded = (take, phrases)
+            forgetDiscarded()
+            discarded = Discarded(take: take, phrases: phrases, levels: levels, target: shared.pending.expected)
             state = DictationState(id: id, restorableUntil: end)
         } else {
             take?.discard()
@@ -149,28 +156,46 @@ final class Dictation {
         shared.orders.forget(id)
     }
 
+    /// The next dictation begins. It may be a slip, so the discarded one is not gone yet.
+    func withdrawOffer() {
+        state.id = nil
+        state.restorableUntil = nil
+    }
+
+    /// The next dictation is over before it was worth much, so the user may still want the discarded one. Returns
+    /// its ID.
+    func offerAgain(until end: Date) -> UUID? {
+        guard state.phase == .idle, let discarded else { return nil }
+        id = discarded.take.recording.id
+        state.id = id
+        state.restorableUntil = end
+        return id
+    }
+
     /// Brings the discarded dictation back, as if the user had finished it. False if it is gone.
     func restore() -> Bool {
-        guard let discarded else { return false }
+        guard state.phase == .idle, let discarded else { return false }
         self.discarded = nil
         recovered?.cancel()
         discarded.take.restore()
         take = discarded.take
+        active = discarded.take.recording
+        id = discarded.take.recording.id
+        levels = discarded.levels
+        shared.pending.expect(discarded.target)
         state = DictationState(phase: .transcribing, id: id, phrases: discarded.phrases)
         return true
     }
 
-    /// Nobody wanted it back.
-    func forgetDiscarded() {
-        guard discarded != nil else { return }
-        dropDiscarded()
-        shared.orders.forget(id)
-        if state.phase == .idle { state = DictationState(error: state.error, lastNote: state.lastNote) }
-    }
-
-    private func dropDiscarded() {
-        discarded?.take.discard()
-        discarded = nil
+    /// Nobody wanted it back. False if there was none.
+    @discardableResult
+    func forgetDiscarded() -> Bool {
+        guard let discarded else { return false }
+        self.discarded = nil
+        discarded.take.discard()
+        shared.orders.forget(discarded.take.recording.id)
+        if state.restorableUntil != nil { withdrawOffer() }
+        return true
     }
 
     func onTranscribing() {
@@ -181,7 +206,6 @@ final class Dictation {
 
     func fail(_ error: DictationError) {
         close()?.discard()
-        dropDiscarded()
         state = DictationState(error: error)
     }
 
@@ -360,6 +384,8 @@ final class Dictation {
             levels += new
             if !state.isWorthRestoring, let take, Discarding.canRestore(recorded: take.recording.duration) {
                 state.isWorthRestoring = true
+                // This one is no slip.
+                forgetDiscarded()
             }
             if state.phase == .recording { onSound(state.advice) }
         case .text(let phrases, let tentative):

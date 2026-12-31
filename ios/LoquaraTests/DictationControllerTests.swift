@@ -256,7 +256,17 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(notes.notes, [])
     }
 
-    func testNextDictationReplacesTheDiscardedOne() async throws {
+    func testNextLongDictationReplacesTheDiscardedOne() async throws {
+        try await dictateForLong()
+        controller.discard()
+        try await dictateForLong()
+        await controller.finish()?.value
+        XCTAssertNil(dictation.state.restorableUntil)
+        XCTAssertNil(controller.restore())
+        XCTAssertEqual(notes.notes.count, 1)
+    }
+
+    func testTheEndOfTheTimeToRestoreDoesNotConcernTheNextDictation() async throws {
         timeToRestore = 0.2
         try await dictateForLong()
         controller.discard()
@@ -314,13 +324,18 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertNil(controller.restore())
     }
 
-    func testFailedStartEndsTheOfferToo() async throws {
+    func testFailedStartDoesNotEndTheTimeToRestore() async throws {
         try await dictateForLong()
+        let id = dictation.state.id
         controller.discard()
         microphone.isBroken = true
         await controller.start()
-        XCTAssertEqual(dictation.state, DictationState(error: .microphoneFailed))
-        XCTAssertNil(controller.restore())
+        XCTAssertEqual(
+            dictation.state,
+            DictationState(id: id, error: .microphoneFailed, restorableUntil: now + 60)
+        )
+        await controller.restore()?.value
+        XCTAssertEqual(notes.notes.map(\.duration), [5])
     }
 
     func testDiscardingAStartKeepsTheMicrophoneOff() async {

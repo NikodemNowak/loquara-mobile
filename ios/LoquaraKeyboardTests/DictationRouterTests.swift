@@ -214,14 +214,30 @@ final class DictationRouterTests: XCTestCase {
         XCTAssertEqual(model.status, DictationStatus())
     }
 
-    func testDictationHereReplacesTheDiscardedOneOfTheApp() {
+    func testLongDictationHereReplacesTheDiscardedOneOfTheApp() async throws {
         let id = UUID()
         host.canRecord = true
         appShows(DictationStatus(id: id, restorableUntil: .now + 8))
         router.toggle()
+        microphone.onEvent(.started)
+        for _ in 0..<160 { microphone.onEvent(.samples([Float](repeating: 0.25, count: 500))) }
+        for _ in 0..<200 where !shared.orders.isDiscarded(id) { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(shared.orders.isDiscarded(id))
+        XCTAssertEqual(model.status.phase, .recording)
+    }
+
+    func testRunningDictationOfTheAppShowsBeforeTheDiscardedOneHere() async throws {
+        host.canRecord = true
+        router.toggle()
+        microphone.onEvent(.started)
+        for _ in 0..<160 { microphone.onEvent(.samples([Float](repeating: 0.25, count: 500))) }
+        for _ in 0..<200 where model.levels.count < 150 { try await Task.sleep(for: .milliseconds(10)) }
         router.discard()
-        XCTAssertNil(model.status.restorableUntil)
+        XCTAssertNotNil(model.status.restorableUntil)
+        appShows(DictationStatus(phase: .recording, id: UUID()))
+        XCTAssertEqual(model.status.phase, .recording)
+        appShows(DictationStatus())
+        XCTAssertNotNil(model.status.restorableUntil)
     }
 
     func testDiscardedDictationStaysAwayWhateverASuspendedAppSays() async throws {

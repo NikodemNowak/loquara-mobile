@@ -38,6 +38,7 @@ final class DictationRouter {
         self.patience = patience
         dictation.onText = { [weak self] in self?.host?.insertDictated($0) }
         dictation.onUnavailable = { [weak self] in self?.recordInApp() }
+        dictation.onWorthKeeping = { [weak self] in self?.forgetDiscardedInApp() }
     }
 
     func onAppear() {
@@ -117,7 +118,6 @@ final class DictationRouter {
     }
 
     private func start() {
-        forgetDiscarded()
         guard model.appStatus.isStandingBy else { return startWithoutStandby() }
         leaveRequest()
         DarwinNotification.startRequested.post()
@@ -130,9 +130,9 @@ final class DictationRouter {
         }
     }
 
-    /// The next dictation begins, so the last one is gone for good.
-    private func forgetDiscarded() {
-        dictation.forgetDiscarded()
+    /// The dictation here is no slip, so the last one is gone for good.
+    private func forgetDiscardedInApp() {
+        model.refresh()
         guard model.appStatus.restorableUntil != nil, let id = model.appStatus.id else { return }
         // Otherwise the app has not even seen the first order yet.
         guard !shared.orders.isDiscarded(id) else { return }

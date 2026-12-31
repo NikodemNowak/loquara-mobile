@@ -121,12 +121,16 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertNil(dictation.restore())
     }
 
-    func testNextDictationReplacesTheDiscardedOne() async throws {
+    func testNextLongDictationReplacesTheDiscardedOne() async throws {
         try await recordForLong()
         dictation.discard()
-        record(500)
+        record(80_000)
+        for _ in 0..<100 where dictation.levels.count < 150 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(dictation.restore(), "not while the user speaks")
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertNil(dictation.status.restorableUntil)
         XCTAssertNil(dictation.restore())
-        XCTAssertEqual(dictation.status.phase, .recording)
+        XCTAssertEqual(takeNotes(), ["Cześć."])
     }
 
     func testASlipDoesNotEndTheTimeToRestore() async throws {

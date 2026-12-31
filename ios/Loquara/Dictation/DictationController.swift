@@ -196,7 +196,7 @@ final class DictationController {
         isInterrupted = false
         // Its activity stays for this one, as iOS allows no new one in the background.
         regret?.cancel()
-        dictation.forgetDiscarded()
+        dictation.withdrawOffer()
         id = request?.id ?? UUID()
         standby?.cancel()
         defer { isStarting = false }
@@ -234,10 +234,11 @@ final class DictationController {
     private var isAbandoned: Bool { isDiscarded || shared.orders.isDiscarded(id) }
 
     private func abandonStart() -> Bool {
+        isDiscarded = true
         microphone.stop()
         dictation.discard()
         standsByUntil = nil
-        activity?.discard()
+        if !offerAgain() { activity?.discard() }
         return false
     }
 
@@ -286,6 +287,7 @@ final class DictationController {
                 await activity?.finish(dictation.state)
                 if !isActive() { await dictation.unloadIfIdle() }
             }
+            offerAgain()
             time.end()
         }
     }
@@ -303,15 +305,33 @@ final class DictationController {
         let isLate = orderedAt.map { Date.now.timeIntervalSince($0) > time } ?? false
         microphone.stop()
         dictation.discard(restorableUntil: isLate ? nil : clock() + time)
-        if dictation.state.restorableUntil != nil { waitForRegret(time) } else { activity?.discard() }
+        if isLate { dictation.forgetDiscarded() }
+        if dictation.state.restorableUntil != nil {
+            waitForRegret(time)
+        } else if !offerAgain() {
+            activity?.discard()
+        }
+    }
+
+    /// The dictation after the discarded one was a slip or a few words, so all of the time to restore begins anew.
+    /// False if there is nothing to restore.
+    @discardableResult
+    private func offerAgain() -> Bool {
+        let time = timeToRestore()
+        guard let old = dictation.offerAgain(until: clock() + time) else { return false }
+        id = old
+        waitForRegret(time)
+        return true
     }
 
     private func waitForRegret(_ seconds: TimeInterval) {
         // Without the running microphone iOS would suspend the app.
         let time = BackgroundTask("discarded")
+        regret?.cancel()
         regret = Task {
             defer { time.end() }
-            if !Task.isCancelled { await activity?.showDiscarded() }
+            // A standby shows that the microphone is open.
+            if !Task.isCancelled, standsByUntil == nil { await activity?.showDiscarded() }
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             forgetDiscarded()
@@ -319,8 +339,8 @@ final class DictationController {
         }
     }
 
-    /// Goes on as if the user had finished the dictation instead of discarding it. The microphone is off, so there
-    /// is none to keep open.
+    /// Goes on as if the user had finished the dictation instead of discarding it. The microphone stays as it is: off,
+    /// or standing by.
     @discardableResult
     func restore() -> Task<Void, Never>? {
         guard !isStarting, dictation.restore() else { return nil }
@@ -329,14 +349,13 @@ final class DictationController {
         regret?.cancel()
         // Without an order the text stays with the field where dictation started.
         if let target = shared.orders.finishTarget(id) { shared.pending.expect(target) }
-        return transcribe(since: requestedAt, time) { false }
+        return transcribe(since: requestedAt, time) { [self] in standsByUntil != nil }
     }
 
     private func forgetDiscarded() {
-        guard dictation.state.restorableUntil != nil else { return }
+        guard dictation.forgetDiscarded() else { return }
         regret?.cancel()
-        dictation.forgetDiscarded()
-        activity?.discard()
+        if dictation.state.phase == .idle, !isStarting, standsByUntil == nil { activity?.discard() }
     }
 
     func endStandby() {
@@ -405,7 +424,7 @@ final class DictationController {
     private func fail(_ error: DictationError) -> Bool {
         dictation.fail(error)
         endStandby()
-        activity?.discard()
+        if !offerAgain() { activity?.discard() }
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         return false
     }
