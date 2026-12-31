@@ -1,5 +1,7 @@
 package io.loquara.mobile.dictation
 
+import androidx.annotation.StringRes
+import io.loquara.mobile.R
 import io.loquara.mobile.notes.Note
 import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.notes.VoiceTrace
@@ -14,23 +16,27 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class Phase { Idle, Recording, Transcribing }
+enum class Phase(@StringRes val label: Int) {
+    Idle(R.string.record_start),
+    Recording(R.string.record_finish),
+    Transcribing(R.string.record_transcribing)
+}
 
-enum class DictationError {
+enum class DictationError(@StringRes val message: Int) {
     /** The user has not allowed the microphone. */
-    MicrophoneDenied,
+    MicrophoneDenied(R.string.error_microphone_denied),
 
     /** Android does not let the app start the microphone from the background. */
-    MicrophoneBlocked,
+    MicrophoneBlocked(R.string.error_microphone_blocked),
 
     /** The microphone could not be opened or stopped working. */
-    MicrophoneFailed,
-    NoLanguage,
+    MicrophoneFailed(R.string.error_microphone_failed),
+    NoLanguage(R.string.error_no_language),
 
     /** The language is still downloading. */
-    LanguageNotReady,
-    NoSpeech,
-    RecognitionFailed
+    LanguageNotReady(R.string.languages_preparing),
+    NoSpeech(R.string.error_no_speech),
+    RecognitionFailed(R.string.error_recognition)
 }
 
 /**

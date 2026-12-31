@@ -29,7 +29,6 @@ import io.loquara.mobile.dictation.DictationError
 import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.DictationState
 import io.loquara.mobile.ui.NoteActions
-import io.loquara.mobile.ui.message
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
 

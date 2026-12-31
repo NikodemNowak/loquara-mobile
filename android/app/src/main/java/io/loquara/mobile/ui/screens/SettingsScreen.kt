@@ -42,7 +42,6 @@ import io.loquara.mobile.ui.components.SwitchRow
 import io.loquara.mobile.ui.components.TextAction
 import io.loquara.mobile.ui.components.Value
 import io.loquara.mobile.ui.theme.Theme
-import io.loquara.mobile.ui.title
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

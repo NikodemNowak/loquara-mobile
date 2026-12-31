@@ -1,14 +1,17 @@
 package io.loquara.mobile.speech
 
+import androidx.annotation.StringRes
+import io.loquara.mobile.R
+
 data class Transcript(val text: String, val language: String)
 
 /** What the user could do to be understood better, while they speak. */
-enum class SoundAdvice {
+enum class SoundAdvice(@StringRes val message: Int) {
     /** The microphone delivers nothing at all, e.g. another app holds it. */
-    Silent,
-    TooQuiet,
-    TooNoisy,
-    TooLoud
+    Silent(R.string.advice_silent),
+    TooQuiet(R.string.advice_too_quiet),
+    TooNoisy(R.string.advice_too_noisy),
+    TooLoud(R.string.advice_too_loud)
 }
 
 /**
@@ -31,7 +34,12 @@ interface SpeechStream : AutoCloseable {
     override fun close()
 }
 
-enum class DownloadFailure { Cancelled, Network, Storage, Other }
+enum class DownloadFailure(@StringRes val message: Int) {
+    Cancelled(R.string.error_download),
+    Network(R.string.error_network),
+    Storage(R.string.error_storage),
+    Other(R.string.error_download)
+}
 
 class DownloadException(val failure: DownloadFailure) : Exception(failure.name)
 

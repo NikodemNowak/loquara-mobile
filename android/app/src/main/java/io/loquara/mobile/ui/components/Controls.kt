@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.loquara.mobile.R
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.ui.theme.Theme
 
@@ -80,13 +79,7 @@ fun Modifier.pressable(
 /** The round button that starts and finishes dictation, everywhere: a microphone, then a check mark. */
 @Composable
 fun DictateButton(phase: Phase, modifier: Modifier = Modifier, size: Dp = 72.dp, onClick: () -> Unit) {
-    val label = stringResource(
-        when (phase) {
-            Phase.Idle -> R.string.record_start
-            Phase.Recording -> R.string.record_finish
-            Phase.Transcribing -> R.string.record_transcribing
-        }
-    )
+    val label = stringResource(phase.label)
     Box(
         modifier
             .size(size)

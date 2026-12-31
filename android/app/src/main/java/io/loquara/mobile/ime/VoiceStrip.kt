@@ -91,13 +91,7 @@ private fun DictateCapsule(phase: Phase, isRound: Boolean, modifier: Modifier, o
     val look = Theme.look
     val round by animateFloatAsState(if (isRound) 1f else 0f, tween(260), label = "capsule")
     val busy by animateFloatAsState(if (phase == Phase.Idle) 0f else 1f, tween(260), label = "sign")
-    val label = stringResource(
-        when (phase) {
-            Phase.Idle -> R.string.record_start
-            Phase.Recording -> R.string.record_finish
-            Phase.Transcribing -> R.string.record_transcribing
-        }
-    )
+    val label = stringResource(phase.label)
     Box(
         modifier
             .layout { measurable, constraints ->

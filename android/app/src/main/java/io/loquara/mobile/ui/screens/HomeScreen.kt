@@ -68,7 +68,6 @@ import io.loquara.mobile.ui.components.SearchField
 import io.loquara.mobile.ui.components.bottomFade
 import io.loquara.mobile.ui.light.LiveWave
 import io.loquara.mobile.ui.light.SpectrumText
-import io.loquara.mobile.ui.message
 import io.loquara.mobile.ui.theme.Theme
 
 /** The room the wave needs. */

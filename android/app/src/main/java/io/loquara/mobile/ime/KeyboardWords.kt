@@ -47,9 +47,7 @@ import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.settings.TextStyle
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.light.SpectrumText
-import io.loquara.mobile.ui.message
 import io.loquara.mobile.ui.theme.Theme
-import io.loquara.mobile.ui.title
 import kotlinx.coroutines.delay
 
 /** What the top of the keyboard shows. */

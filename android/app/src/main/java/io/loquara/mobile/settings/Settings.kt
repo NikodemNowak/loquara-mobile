@@ -1,16 +1,18 @@
 package io.loquara.mobile.settings
 
+import androidx.annotation.StringRes
+import io.loquara.mobile.R
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Which microphone to record with. */
-enum class MicrophoneChoice {
+enum class MicrophoneChoice(@StringRes val title: Int) {
     /** The phone, or a headset with a cable. */
-    Automatic,
-    Phone,
+    Automatic(R.string.microphone_automatic),
+    Phone(R.string.microphone_phone),
 
     /** Also one without a cable. */
-    Headset
+    Headset(R.string.microphone_headset)
 }
 
 /**
