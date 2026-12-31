@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/ic_mic"
-    android:inset="30%" />
+<!-- The mark in one colour, for themed icons -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M26.66,62.22l1.17,-.18l1.1,-.26l1.04,-.35l.67,-.32l1.36,-.88l1.44,-1.37l1.57,-2.02l1.25,-1.97l1.72,-3.15l3.62,-7.16l1.46,-2.51l1.03,-1.5l1.15,-1.34l.65,-.59l.71,-.53l.8,-.45l.9,-.33l.98,-.17l1,.02l.96,.21l.88,.35l.79,.47l.7,.54l1.22,1.26l1.07,1.44l1,1.59l.95,1.72l3.25,6.25l1.88,3.17l1.39,1.96l.91,1.07l.86,.87l1.22,.94l1.1,.56l1,.27l.94,.08l1.29,-.1l1.77,-.35l1.96,-.52l5.61,-1.84l-.06,16.47l-9.16,-3.03l-2.77,-1.08l-1.74,-.86l-1.18,-.7l-1.72,-1.26l-1.11,-1l-1.05,-1.11l-1,-1.24l-.95,-1.35l-.92,-1.47l-1.75,-3.25l-3.02,-6.34l-1.75,-3.47l-1.25,-2.2l-.78,-1.14l-.66,-.8l-.6,-.49l.24,0l-.54,.43l-.65,.77l-1.17,1.77l-1.28,2.32l-3.6,7.13l-1.42,2.55l-.96,1.56l-.99,1.44l-1.53,1.9l-1.06,1.09l-1.1,.95l-1.11,.79l-1.13,.66l-1.13,.52l-1.66,.58l-1.6,.37l-1.53,.24z" />
+</vector>

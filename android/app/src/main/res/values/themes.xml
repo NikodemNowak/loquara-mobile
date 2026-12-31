@@ -1,7 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Loquara" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#141414</item>
+    <style name="Theme.Loquara.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
     </style>
+    <style name="Theme.Loquara" parent="Theme.Loquara.Base" />
     <style name="Theme.Loquara.Invisible" parent="android:Theme.Translucent.NoTitleBar">
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowDisablePreview">true</item>
