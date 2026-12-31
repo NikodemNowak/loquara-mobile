@@ -5,11 +5,13 @@ import Foundation
 struct DictationActivity: ActivityAttributes {
     enum Stage: String, Codable {
         case recording, transcribing, done, failed
+        /// Can still be brought back.
+        case discarded
     }
 
     struct ContentState: Codable, Hashable {
         var stage: Stage
-        /// The beginning of the note, or why there is none.
+        /// The beginning of the note, or what became of it.
         var text = ""
         /// Of the running recording. One activity shows several of them after a standby.
         var startedAt = Date.now
@@ -31,7 +33,7 @@ extension DictationActivity.ContentState {
         return switch stage {
         case .recording: localized(isPaused ? "record_ios_waiting" : "record_listening")
         case .transcribing: localized("record_transcribing")
-        case .done, .failed: text
+        case .done, .failed, .discarded: text
         }
     }
 }

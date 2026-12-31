@@ -121,7 +121,7 @@ struct HomeView: View {
                         .opacity(isReturning ? 0 : 1)
                         .padding(.bottom, Self.waveRise + 54)
                 } else {
-                    Notices(error: state.error)
+                    Notices(state: state)
                 }
                 DictationBar(state: state, isOn: isOn, isBusy: isBusy) { isSearching = true }
                     .padding(.bottom, isReturning ? Self.returnRise : 0)
@@ -129,6 +129,7 @@ struct HomeView: View {
             .frame(maxWidth: Theme.readableWidth)
         }
         .animation(.easeInOut(duration: 0.25), value: isBusy)
+        .animation(.easeInOut(duration: 0.25), value: state.restorableUntil)
         .animation(.smooth(duration: 0.5), value: isReturning)
         // The search keyboard covers the bar instead of pushing it up.
         .ignoresSafeArea(.keyboard)

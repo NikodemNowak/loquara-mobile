@@ -111,8 +111,34 @@ final class SharedStateTests: XCTestCase {
         XCTAssertFalse(state.orders.isDiscarded(thrownAway))
     }
 
+    func testOnlyALongDictationCanBeRestored() {
+        XCTAssertFalse(Discarding.canRestore(recorded: 0))
+        XCTAssertFalse(Discarding.canRestore(recorded: 4.99))
+        XCTAssertTrue(Discarding.canRestore(recorded: 5))
+        XCTAssertEqual(Discarding.restorable, 8)
+
+        let id = UUID()
+        let short = DictationStatus(phase: .recording, id: id)
+        XCTAssertEqual(short.discarded(until: start), DictationStatus())
+        let long = DictationStatus(phase: .recording, id: id, isWorthRestoring: true)
+        XCTAssertEqual(long.discarded(until: start), DictationStatus(id: id, restorableUntil: start))
+    }
+
+    func testRestoringOverridesDiscarding() {
+        let id = UUID()
+        state.orders.discard(id, now: start)
+        XCTAssertEqual(state.orders.discardedAt(id), start)
+        state.orders.restore(id, for: field, now: start + 5)
+        XCTAssertFalse(state.orders.isDiscarded(id))
+        XCTAssertEqual(state.orders.finishTarget(id, now: start + 6), field)
+    }
+
     func testStatusOfAClosedAppDoesNotCount() {
-        for status in [DictationStatus(phase: .recording), DictationStatus(isStandingBy: true)] {
+        let statuses = [
+            DictationStatus(phase: .recording), DictationStatus(isStandingBy: true),
+            DictationStatus(id: UUID(), restorableUntil: start),
+        ]
+        for status in statuses {
             XCTAssertEqual(status.ifAlive(true), status)
             XCTAssertEqual(status.ifAlive(false), DictationStatus())
         }

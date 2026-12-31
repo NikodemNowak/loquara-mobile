@@ -112,6 +112,7 @@ private struct KeyboardStrip: View {
         .animation(.easeOut(duration: 0.18), value: isRecording)
         .animation(.easeOut(duration: 0.18), value: isChoosingStyle)
         .animation(.easeOut(duration: 0.18), value: result)
+        .animation(.easeOut(duration: 0.18), value: status.restorableUntil)
         .onChange(of: status.phase) { old, new in
             isErrorSeen = false
             isChoosingStyle = false
@@ -137,6 +138,9 @@ private struct KeyboardStrip: View {
             message(localized("record_transcribing"))
         } else if isExplaining {
             message(localized("keyboard_ios_full_access"))
+        } else if status.restorableUntil != nil {
+            // Once the cross and the voice are out of the way.
+            discarded.transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.15)))
         } else if let error = status.error, !isErrorSeen {
             message(error.message)
         } else if let result {
@@ -158,6 +162,14 @@ private struct KeyboardStrip: View {
             .onChange(of: text, initial: true) {
                 if let text { AccessibilityNotification.Announcement(text).post() }
             }
+    }
+
+    /// The way back is far from the cross, so a second tap there does nothing.
+    private var discarded: some View {
+        HStack(spacing: 8) {
+            message(localized("record_discarded"))
+            chip(localized("record_restore")) { controller?.restore() }
+        }
     }
 
     private var chips: some View {

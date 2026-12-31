@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// What just happened, above the bar: an error, a deleted note, a language on its way.
+/// What just happened, above the bar: an error, something thrown away, a language on its way.
 struct Notices: View {
     @Environment(AppModel.self) private var app
-    let error: DictationError?
+    let state: DictationState
 
     var body: some View {
-        if let error {
+        if let error = state.error {
             ErrorNotice(error: error)
+        } else if state.restorableUntil != nil {
+            Notice(text: localized("record_discarded")) {
+                Button(localized("record_restore")) { app.recording.restore() }
+            }
         } else if let deleted = app.deletedNote {
             Notice(text: localized("notes_deleted")) {
                 Button(localized("common_undo")) { app.restoreDeletedNote() }

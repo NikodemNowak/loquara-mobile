@@ -61,6 +61,19 @@ final class Recording: @unchecked Sendable {
         lock.withLock { try? FileManager.default.removeItem(at: file) }
     }
 
+    /// Takes `delete()` back. The sound is still there: a deleted file lasts until it is closed.
+    func undelete() {
+        lock.withLock {
+            guard descriptor >= 0 else { return }
+            RecordingFolder.create(file)
+            let copy = open(file.path(percentEncoded: false), O_WRONLY)
+            guard copy >= 0 else { return }
+            defer { close(copy) }
+            lseek(descriptor, 0, SEEK_SET)
+            fcopyfile(descriptor, copy, nil, copyfile_flags_t(COPYFILE_DATA))
+        }
+    }
+
     /// Marks that a recognition begins. The mark stays if the recognition ends the process.
     func beginAttempt() {
         rename { $0 + 1 }
@@ -111,18 +124,25 @@ struct RecordingFolder {
     let url: URL
 
     func begin(id: UUID = UUID(), now: Date = .now) -> Recording {
-        let manager = FileManager.default
-        try? manager.createDirectory(at: url, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var folder = url
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
         let name = Name(id: id, startedAt: now, attempts: 0)
         let file = url.appending(path: name.text)
+        Self.create(file)
+        return Recording(file: file, name: name)
+    }
+
+    fileprivate static func create(_ file: URL) {
         // Recording goes on while the phone is locked.
         let attributes = [FileAttributeKey.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-        manager.createFile(atPath: file.path(percentEncoded: false), contents: nil, attributes: attributes)
-        return Recording(file: file, name: name)
+        FileManager.default.createFile(
+            atPath: file.path(percentEncoded: false),
+            contents: nil,
+            attributes: attributes
+        )
     }
 
     /// Oldest first. Deletes those with nothing to recognize or an unknown name, so that no sound stays

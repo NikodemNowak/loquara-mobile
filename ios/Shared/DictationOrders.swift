@@ -23,8 +23,15 @@ struct DictationOrders {
         if !isDiscarded(id) { give(Order(target: target, givenAt: now), to: id) }
     }
 
-    func isDiscarded(_ id: UUID) -> Bool {
-        order(for: id).map { $0.target == nil } ?? false
+    /// The user wants a discarded dictation after all, and its text here.
+    func restore(_ id: UUID, for target: TextTarget, now: Date = .now) {
+        give(Order(target: target, givenAt: now), to: id)
+    }
+
+    func isDiscarded(_ id: UUID) -> Bool { discardedAt(id) != nil }
+
+    func discardedAt(_ id: UUID) -> Date? {
+        order(for: id).flatMap { $0.target == nil ? $0.givenAt : nil }
     }
 
     /// Long after the tap it matches no place, so the text waits until the user asks for it.

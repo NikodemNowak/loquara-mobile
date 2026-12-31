@@ -41,12 +41,23 @@ struct DictationStatus: Codable, Equatable {
     var advice: SoundAdvice?
     /// The app holds the microphone open, so a dictation can start without opening it.
     var isStandingBy = false
+    /// Long enough to be brought back if it is discarded now.
+    var isWorthRestoring = false
+    /// The dictation `id` was discarded and can be brought back until then.
+    var restorableUntil: Date?
 }
 
 extension DictationStatus {
     /// What is still true when the app may be gone. iOS suspends an app that waits for the microphone, and
     /// it goes on later.
     func ifAlive(_ isAlive: Bool) -> DictationStatus {
-        isAlive || isPaused || (phase == .idle && !isStandingBy) ? self : DictationStatus()
+        let needsApp = phase != .idle || isStandingBy || restorableUntil != nil
+        return isAlive || isPaused || !needsApp ? self : DictationStatus()
+    }
+
+    /// What is left once the user discarded it, even if the app does not know it yet.
+    func discarded(until end: Date) -> DictationStatus {
+        guard phase == .recording, isWorthRestoring else { return DictationStatus() }
+        return DictationStatus(id: id, restorableUntil: end)
     }
 }

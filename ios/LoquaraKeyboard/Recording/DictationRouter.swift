@@ -62,11 +62,7 @@ final class DictationRouter {
         case .recording:
             // It may have started anywhere, but the text is wanted here.
             if let id = model.status.id { shared.orders.finish(id, for: here) }
-            DarwinNotification.ordered.post()
-            Task {
-                try? await Task.sleep(for: patience)
-                if isAppRecording { host?.open(AppURL.finish) }
-            }
+            announceFinish()
         case .transcribing:
             break
         case .idle:
@@ -83,6 +79,25 @@ final class DictationRouter {
         shared.orders.discard(shared.status.id ?? requestedID)
         DarwinNotification.ordered.post()
         model.refresh()
+    }
+
+    /// Brings back what was just discarded and puts its text here.
+    func restore() {
+        if dictation.restore(in: host?.document) != nil { return }
+        model.refresh()
+        guard model.appStatus.restorableUntil != nil, let id = model.appStatus.id else { return }
+        shared.orders.restore(id, for: here)
+        announceFinish()
+        model.refresh()
+    }
+
+    /// Opens an app that does not answer because iOS suspended it.
+    private func announceFinish() {
+        DarwinNotification.ordered.post()
+        Task {
+            try? await Task.sleep(for: patience)
+            if isAppRecording { host?.open(AppURL.finish) }
+        }
     }
 
     /// The user asks for the text, so it may go anywhere. False if there is none.
@@ -102,6 +117,7 @@ final class DictationRouter {
     }
 
     private func start() {
+        forgetDiscarded()
         guard model.appStatus.isStandingBy else { return startWithoutStandby() }
         leaveRequest()
         DarwinNotification.startRequested.post()
@@ -112,6 +128,17 @@ final class DictationRouter {
             // Taking the request back keeps a late app from recording too.
             if model.status.phase == .idle, shared.keyboardRequest.take() != nil { startWithoutStandby() }
         }
+    }
+
+    /// The next dictation begins, so the last one is gone for good.
+    private func forgetDiscarded() {
+        dictation.forgetDiscarded()
+        guard model.appStatus.restorableUntil != nil, let id = model.appStatus.id else { return }
+        // Otherwise the app has not even seen the first order yet.
+        guard !shared.orders.isDiscarded(id) else { return }
+        shared.orders.discard(id)
+        DarwinNotification.ordered.post()
+        model.refresh()
     }
 
     private func startWithoutStandby() {

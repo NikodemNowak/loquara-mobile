@@ -84,6 +84,20 @@ struct DiscardDictationIntent: LiveActivityIntent {
     }
 }
 
+/// Brings back what was just discarded.
+struct RestoreDictationIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "record_restore"
+    static let isDiscoverable = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOQUARA_APP
+            await AppModel.shared.recording.restore()?.value
+        #endif
+        return .result()
+    }
+}
+
 /// Closes the microphone the app keeps open for the keyboard.
 struct EndStandbyIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "standby_ios_off"
