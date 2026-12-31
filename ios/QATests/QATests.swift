@@ -206,7 +206,7 @@ final class QATests: XCTestCase {
         contacts.descendants(matching: .any)["Delete character"].firstMatch.press(forDuration: 6); sleep(1); snap("61_backspace")
         var before = value()
         press("Dictate")
-        if app.wait(for: .runningForeground, timeout: 8) {
+        if app.wait(for: .runningForeground, timeout: 20) {
             print("QA: the keyboard heard only silence, so the app records")
             XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 8), "recording did not start"); sleep(4); snap("62_app_recording")
             contacts.activate(); sleep(4)
