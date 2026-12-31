@@ -2,9 +2,6 @@ name: Nightly
 
 # What takes too long for a pull request: the same tests with memory and threads watched.
 on:
-  # For now, so that GitHub knows this file before it is on the main branch.
-  push:
-    branches: [guards]
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
