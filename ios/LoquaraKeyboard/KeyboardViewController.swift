@@ -42,7 +42,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         ])
 
         // Behind the keys, as it can record only while it is part of the screen.
-        view.insertSubview(microphone.view, at: 0)
+        // Without the App Group it has no language packs, so the app records anyway.
+        if AppGroup.isAvailable { view.insertSubview(microphone.view, at: 0) }
 
         _ = Self.receiveOnce
         observer = NotificationCenter.default.observe(DarwinNotification.stateChanged.name) { [weak self] _ in

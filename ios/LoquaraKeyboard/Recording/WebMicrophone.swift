@@ -10,14 +10,15 @@ final class WebMicrophone: KeyboardMicrophone {
     static let page = URL(string: "loquara-microphone://keyboard/microphone.html")!
 
     var onEvent: (MicrophoneEvent) -> Void = { _ in }
-    let view: WKWebView
+    /// Made only when somebody asks for it, as WebKit starts processes of its own for it.
+    private(set) lazy var view = makeView()
 
     private let handler = PageHandler()
     private var isReady = false
     private var isWanted = false
     private var heartbeat: Timer?
 
-    init() {
+    private func makeView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -30,7 +31,7 @@ final class WebMicrophone: KeyboardMicrophone {
                 configuration.preferences.setValue(false, forKey: "mockCaptureDevicesEnabled")
             }
         #endif
-        view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
         view.alpha = 0.01
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
@@ -39,6 +40,7 @@ final class WebMicrophone: KeyboardMicrophone {
         handler.onMessage = { [weak self] in self?.receive($0) }
         handler.onCrash = { [weak self] in self?.reload() }
         view.load(URLRequest(url: Self.page))
+        return view
     }
 
     deinit {
@@ -47,7 +49,7 @@ final class WebMicrophone: KeyboardMicrophone {
 
     func start() {
         isWanted = true
-        if isReady { startPage() }
+        if isReady { startPage() } else { _ = view }
     }
 
     func stop() {

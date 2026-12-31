@@ -170,7 +170,6 @@ struct HomeView: View {
 /// What the user should know while they speak, if anything.
 private struct DictationHint: View {
     let state: DictationState
-    let startedFromKeyboard: Bool
 
     var body: some View {
         if let text {

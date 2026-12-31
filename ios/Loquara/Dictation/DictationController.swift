@@ -350,6 +350,6 @@ final class DictationController {
 
     private nonisolated static func log(_ step: String, since start: ContinuousClock.Instant) {
         let milliseconds = (ContinuousClock.now - start) / .milliseconds(1)
-        Logger.loquara.notice("\(step, privacy: .public): \(Int(milliseconds), privacy: .public) ms")
+        Diary.note("app: \(step), \(Int(milliseconds)) ms")
     }
 }
