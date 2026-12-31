@@ -3,6 +3,7 @@ package io.loquara.mobile.dictation
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import android.media.AudioRecord
 import android.os.Looper
 import android.view.accessibility.AccessibilityManager
 import androidx.test.core.app.ApplicationProvider
@@ -23,6 +24,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAudioRecord
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = TestApp::class)
@@ -149,6 +151,25 @@ class DiscardingTest {
         send("FINISH")
         waitUntil { state.phase == Phase.Idle }
         assertEquals(listOf("Hello."), notes)
+    }
+
+    @Test
+    fun `a microphone that breaks just before the end costs nothing`() {
+        app.filesDir.resolve("test.wav").delete()
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, isBlocking: Boolean) =
+                AudioRecord.ERROR_DEAD_OBJECT
+        })
+        send("START")
+        assertEquals(Phase.Recording, state.phase)
+        val end = System.nanoTime() + 5_000_000_000
+        while (main.isIdle && System.nanoTime() < end) Thread.sleep(5)
+        // The user is quicker than the bad news, which waits for the main thread.
+        send("FINISH")
+        main.idle()
+        assertNull(state.error)
+        waitUntil { state.phase == Phase.Idle }
+        assertEquals("Hello.", state.lastNote?.text)
     }
 
     @Test

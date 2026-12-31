@@ -91,7 +91,7 @@ class DictationService : Service() {
                 dictation.onSound(it)
                 live.hear(it)
             },
-            onEnd = { end -> main.post { onRecorderEnd(end) } }
+            onEnd = { ended, end -> main.post { onRecorderEnd(ended, end) } }
         ).also { it.start() }
         audio.requestAudioFocus(focus)
         thread(name = "loquara-prepare") { dictation.prepare() }
@@ -102,12 +102,17 @@ class DictationService : Service() {
         dictation.fail(DictationError.MicrophoneFailed)
     }
 
-    private fun onRecorderEnd(end: Recorder.End) = when (end) {
-        Recorder.End.LimitReached -> finish()
-        Recorder.End.SourceFailed -> {
-            discardRecording()
-            dictation.fail(DictationError.MicrophoneFailed)
-            leaveIfIdle()
+    private fun onRecorderEnd(ended: Recorder, end: Recorder.End) {
+        // The user may have finished it before this got here, or even begun the next one.
+        if (ended !== recorder) return
+        when (end) {
+            Recorder.End.LimitReached -> finish()
+
+            Recorder.End.SourceFailed -> {
+                discardRecording()
+                dictation.fail(DictationError.MicrophoneFailed)
+                leaveIfIdle()
+            }
         }
     }
 

@@ -14,7 +14,7 @@ class Recorder(
     private val source: AudioSource,
     /** Gets every new piece of sound, on the thread of the recorder. */
     private val onSound: (ShortArray) -> Unit,
-    private val onEnd: (End) -> Unit
+    private val onEnd: (Recorder, End) -> Unit
 ) {
     /** Why recording ended without [stop]. */
     enum class End { LimitReached, SourceFailed }
@@ -51,7 +51,7 @@ class Recorder(
             Log.e("Loquara", "Recording failed", e)
             End.SourceFailed
         }
-        if (end != null && running) onEnd(end)
+        if (end != null && running) onEnd(this, end)
     }
 
     private fun record(): End? {

@@ -29,7 +29,7 @@ class RecorderTest {
             Thread.sleep(1)
             100
         }
-        val recorder = Recorder(source, onSound = {}, onEnd = {}).apply { start() }
+        val recorder = Recorder(source, onSound = {}, onEnd = { _, _ -> }).apply { start() }
         assertTrue(enough.await(5, TimeUnit.SECONDS))
         val samples = recorder.stop()
         assertTrue(samples.size >= 200 && samples.size % 100 == 0)
@@ -42,8 +42,8 @@ class RecorderTest {
         val ended = CountDownLatch(1)
         var end: Recorder.End? = null
         val source = FakeSource { -6 }
-        Recorder(source, onSound = {}) {
-            end = it
+        Recorder(source, onSound = {}) { _, reason ->
+            end = reason
             ended.countDown()
         }.start()
         assertTrue(ended.await(5, TimeUnit.SECONDS))
