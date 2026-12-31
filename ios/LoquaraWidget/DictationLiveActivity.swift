@@ -17,7 +17,7 @@ struct DictationLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading, priority: 1) {
-                    Headline(state: context.state).frame(height: 28).padding(.leading, 18)
+                    Headline(state: context.state, isNarrow: true).frame(height: 28).padding(.leading, 18)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Clock(state: context.state).font(Theme.headlineFont).frame(height: 28).padding(.trailing, 18)
@@ -63,6 +63,8 @@ private struct LockScreenView: View {
 /// What is going on, in one or two words.
 private struct Headline: View {
     let state: DictationActivity.ContentState
+    /// The island has room for one word, and its light already shows that Loquara hears you.
+    var isNarrow = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -75,7 +77,7 @@ private struct Headline: View {
         if state.standsByUntil != nil { return state.title }
         return switch state.stage {
         case .recording where state.isPaused: localized("record_ios_paused")
-        case .recording: localized(state.isHeard ? "record_ios_heard" : "record_listening")
+        case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
         case .done: localized(Self.copiesNotes ? "record_copied" : "record_finish")
         case .failed: "Loquara"
