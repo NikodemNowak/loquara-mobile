@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -25,6 +26,8 @@ struct KeyboardView: View {
                 .frame(height: max(0, area.size.height - metrics.strip - metrics.bottom))
             }
         }
+        // TEMPORARY
+        .overlay { WaveTrial(recording: model.status.id).allowsHitTesting(false) }
         .foregroundStyle(Theme.text)
         // Some fields ask for a dark keyboard in a light app.
         .environment(\.colorScheme, isDark ? .dark : systemScheme)
@@ -247,5 +250,48 @@ private struct KeyboardStrip: View {
         } else {
             isExplaining = true
         }
+    }
+}
+
+// TEMPORARY
+private struct WaveTrial: View {
+    @State private var clock = FrameClock()
+    let recording: UUID?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 1 and 2: as it is, and made anew for each recording.
+            HStack(spacing: 0) { wave; wave.id(recording) }
+            // 3 and 4: no shader, moved by SwiftUI and by our clock.
+            TimelineView(.animation) { frame in bar(frame.date.timeIntervalSinceReferenceDate) }
+            bar(clock.now)
+            // 5: the shader with the time of SwiftUI.
+            TimelineView(.animation) { frame in
+                Rectangle()
+                    .colorEffect(
+                        ShaderLibrary.liveWave(
+                            .boundingRect, .float(frame.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 100)),
+                            .float(1), .float3(25, 1.7, 34), .float2(0.4, 180), .float(3), .color(.white),
+                            .floatArray([Float](repeating: 0.6, count: 40))
+                        )
+                    )
+                    .frame(height: 58)
+            }
+        }
+        .task(id: recording) { await clock.run() }
+        .task {
+            while !Task.isCancelled {
+                Logger.loquara.notice("CLOCK \(clock.now), real \(CACurrentMediaTime())")
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private var wave: some View {
+        LiveWave(levels: [0.6], isOn: true, size: .strip).frame(height: 58)
+    }
+
+    private func bar(_ time: Double) -> some View {
+        Color.red.frame(width: 30, height: 12).offset(x: 150 * sin(time * 2))
     }
 }
