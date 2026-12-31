@@ -61,12 +61,12 @@ class KeyboardActions(
 
 /** The words, the voice, and the few keys that dictated text needs. */
 @Composable
-fun Keyboard(app: LoquaraApp, actions: KeyboardActions) {
+fun Keyboard(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions) {
     Column(
         Modifier.fillMaxWidth().background(Theme.look.background).navigationBarsPadding().padding(bottom = 8.dp)
     ) {
-        KeyboardWords(app, actions, Modifier.fillMaxWidth().height(64.dp))
-        VoiceStrip(app, actions, Modifier.fillMaxWidth().height(72.dp))
+        KeyboardWords(app, isPassword, actions, Modifier.fillMaxWidth().height(64.dp))
+        VoiceStrip(app, isPassword, actions, Modifier.fillMaxWidth().height(72.dp))
         Row(
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp).height(48.dp),
             Arrangement.spacedBy(6.dp)

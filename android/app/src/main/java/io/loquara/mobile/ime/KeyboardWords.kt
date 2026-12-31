@@ -58,7 +58,7 @@ private enum class Shown { Chips, Words, Message }
 
 /** What to dictate in and how, then the words as they come, then a short word about the outcome. */
 @Composable
-fun KeyboardWords(app: LoquaraApp, actions: KeyboardActions, modifier: Modifier = Modifier) {
+fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions, modifier: Modifier = Modifier) {
     val state by app.dictation.state.collectAsStateWithLifecycle()
     var seen by remember { mutableStateOf<DictationState?>(null) }
     LaunchedEffect(state.error) {
@@ -72,6 +72,7 @@ fun KeyboardWords(app: LoquaraApp, actions: KeyboardActions, modifier: Modifier 
         state.phase == Phase.Recording -> state.advice?.let { stringResource(it.message) }
             ?: stringResource(R.string.record_listening).takeIf { words.isEmpty() }
         else -> state.error?.takeIf { state != seen }?.let { stringResource(it.message) }
+            ?: stringResource(R.string.keyboard_android_password).takeIf { isPassword }
     }
     val shown = when {
         message != null -> Shown.Message

@@ -113,6 +113,7 @@
   "keyboard_ios_next": "Next keyboard",
   "keyboard_paste": "Paste",
   "keyboard_style": "Text style",
+  "keyboard_android_password": "Passwords are not for dictating.",
   "keyboard_ios_shift": "Shift",
   "keyboard_ios_letters": "Letters",
   "keyboard_ios_numbers": "Numbers",

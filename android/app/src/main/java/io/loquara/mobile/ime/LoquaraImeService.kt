@@ -8,6 +8,9 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -35,6 +38,7 @@ class LoquaraImeService :
     /** The field the user is in, as long as they stay there. */
     private var field = Any()
     private var fieldLook: List<Any?> = emptyList()
+    private var isPassword by mutableStateOf(false)
 
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry get() = savedState.savedStateRegistry
@@ -57,6 +61,7 @@ class LoquaraImeService :
                 LoquaraTheme(isKeyboard = true) {
                     Keyboard(
                         app,
+                        isPassword,
                         KeyboardActions(
                             onDictate = ::dictate,
                             onRestore = ::restore,
@@ -73,6 +78,7 @@ class LoquaraImeService :
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        isPassword = isPasswordField(attribute)
         // A page in a browser is one field for Android, which only starts again with another look.
         val look = attribute?.run { listOf(packageName, fieldId, inputType, hintText?.toString()) }.orEmpty()
         if (restarting && look == fieldLook) return
@@ -98,7 +104,7 @@ class LoquaraImeService :
     }
 
     private fun insertPending() {
-        if (!isInputViewShown || isPasswordField()) return
+        if (!isInputViewShown || isPassword) return
         app.dictation.pending.deliver(field, System.currentTimeMillis(), ::insert)
     }
 
@@ -112,9 +118,12 @@ class LoquaraImeService :
         when {
             app.dictation.state.value.phase == Phase.Recording -> {
                 // The user looks at this field now.
-                if (!isPasswordField()) app.dictation.pending.expect(field)
+                if (!isPassword) app.dictation.pending.expect(field)
                 DictationService.finish(this)
             }
+
+            // Passwords are not for saying aloud, and the note would keep them.
+            isPassword -> Unit
 
             DictationService.canStart(this) -> DictationService.start(this, field)
 
@@ -122,7 +131,7 @@ class LoquaraImeService :
         }
     }
 
-    private fun restore() = DictationService.restore(this, field.takeUnless { isPasswordField() })
+    private fun restore() = DictationService.restore(this, field.takeUnless { isPassword })
 
     internal fun paste(text: String) {
         // Otherwise text that waits for its field would come once more.
@@ -139,8 +148,8 @@ class LoquaraImeService :
         if (!switched) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
     }
 
-    private fun isPasswordField(): Boolean {
-        val type = currentInputEditorInfo?.inputType ?: return false
+    private fun isPasswordField(field: EditorInfo?): Boolean {
+        val type = field?.inputType ?: return false
         val variation = type and InputType.TYPE_MASK_VARIATION
         return when (type and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_TEXT ->

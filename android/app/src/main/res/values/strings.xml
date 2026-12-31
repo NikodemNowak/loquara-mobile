@@ -88,6 +88,7 @@
     <string name="keyboard_switch">Previous keyboard</string>
     <string name="keyboard_paste">Paste</string>
     <string name="keyboard_style">Text style</string>
+    <string name="keyboard_android_password">Passwords are not for dictating.</string>
     <string name="notification_channel">Dictation</string>
     <string name="notification_listening">Loquara is listening</string>
     <string name="notification_body">The text will be copied and saved as a note.</string>

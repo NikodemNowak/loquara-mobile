@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
@@ -272,6 +275,7 @@ class ScreensTest(private val look: String) {
     fun keyboard() {
         useApp()
         addNotes()
+        var isPassword by mutableStateOf(false)
         compose.setContent {
             LoquaraTheme {
                 Box(Modifier.fillMaxSize().background(Theme.look.background)) {
@@ -282,7 +286,9 @@ class ScreensTest(private val look: String) {
                         color = Theme.look.secondaryText
                     )
                     Box(Modifier.align(Alignment.BottomCenter)) {
-                        LoquaraTheme(isKeyboard = true) { Keyboard(app, KeyboardActions({}, {}, {}, {}, {}, {})) }
+                        LoquaraTheme(isKeyboard = true) {
+                            Keyboard(app, isPassword, KeyboardActions({}, {}, {}, {}, {}, {}))
+                        }
                     }
                 }
             }
@@ -298,6 +304,13 @@ class ScreensTest(private val look: String) {
         app.dictation.onGone()
         pass(1_000)
         picture("25-keyboard-again")
+        app.dictation.pending.expect("another field")
+        app.dictation.pending.offer(1, "Hello.", now = 0)
+        pass(500)
+        picture("26-keyboard-waiting")
+        isPassword = true
+        pass(1_000)
+        picture("27-keyboard-password")
     }
 
     companion object {
