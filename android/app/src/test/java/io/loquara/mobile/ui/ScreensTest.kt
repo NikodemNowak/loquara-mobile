@@ -282,7 +282,7 @@ class ScreensTest(private val look: String) {
                         color = Theme.look.secondaryText
                     )
                     Box(Modifier.align(Alignment.BottomCenter)) {
-                        LoquaraTheme(isKeyboard = true) { Keyboard(app, KeyboardActions({}, {}, {}, {}, {})) }
+                        LoquaraTheme(isKeyboard = true) { Keyboard(app, KeyboardActions({}, {}, {}, {}, {}, {})) }
                     }
                 }
             }

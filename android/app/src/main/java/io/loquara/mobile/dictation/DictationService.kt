@@ -293,8 +293,8 @@ class DictationService : Service() {
         /** Whether [start] can work. When not, the app's screen has to explain or ask first. */
         fun canStart(context: Context) = hasPermission(context) && context.app.packs.usableLanguages().isNotEmpty()
 
-        /** @param target the app that should receive the text, see [PendingText] */
-        fun start(context: Context, target: String? = null) {
+        /** @param target the field that should receive the text, see [PendingText] */
+        fun start(context: Context, target: Any? = null) {
             val dictation = context.app.dictation
             if (dictation.state.value.phase != Phase.Idle) return
             dictation.dismissError()
@@ -311,8 +311,14 @@ class DictationService : Service() {
 
         fun discard(context: Context) = send(context, ACTION_DISCARD) { it.phase == Phase.Recording }
 
-        /** Goes on as if the user had finished the dictation instead of throwing it away. */
-        fun restore(context: Context) = send(context, ACTION_RESTORE) { it.canRestore }
+        /**
+         * Goes on as if the user had finished the dictation instead of throwing it away.
+         * @param target the field that should receive the text, or null for the one it was dictated for
+         */
+        fun restore(context: Context, target: Any? = null) {
+            if (target != null) context.app.dictation.redirectDiscarded(target)
+            send(context, ACTION_RESTORE) { it.canRestore }
+        }
 
         private fun send(context: Context, action: String, isPossible: (DictationState) -> Boolean) {
             // Only a running service can be reached from the background.

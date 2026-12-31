@@ -49,7 +49,7 @@ import io.loquara.mobile.ui.theme.Theme
  * threw it away. So a second tap on the cross does not start the next dictation.
  */
 @Composable
-fun VoiceStrip(app: LoquaraApp, onDictate: () -> Unit, modifier: Modifier = Modifier) {
+fun VoiceStrip(app: LoquaraApp, actions: KeyboardActions, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state by app.dictation.state.collectAsStateWithLifecycle()
     val isRecording = state.phase == Phase.Recording
@@ -68,12 +68,12 @@ fun VoiceStrip(app: LoquaraApp, onDictate: () -> Unit, modifier: Modifier = Modi
             // Once the cross and the voice are out of the way.
             fadeIn(tween(200, delayMillis = 200)),
             fadeOut()
-        ) { Discarded { DictationService.restore(context) } }
+        ) { Discarded(actions.onRestore) }
         DictateCapsule(
             state.phase,
             isRound = state.phase != Phase.Idle || state.canRestore,
             Modifier.align(Alignment.CenterEnd),
-            onDictate
+            actions.onDictate
         )
     }
 }

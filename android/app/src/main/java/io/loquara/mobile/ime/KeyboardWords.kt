@@ -130,6 +130,7 @@ private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
     val context = LocalContext.current
     val settings by app.settings.settings.collectAsStateWithLifecycle()
     val notes by app.notes.notes.collectAsStateWithLifecycle()
+    val isWaiting by app.dictation.pending.isWaiting.collectAsStateWithLifecycle()
     var isChoosingStyle by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
@@ -154,8 +155,8 @@ private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
         }
         Chip(stringResource(settings.style.title), stringResource(R.string.keyboard_style)) { isChoosingStyle = true }
         val last = notes?.firstOrNull() ?: return@Row
-        Chip(stringResource(R.string.keyboard_paste), stringResource(R.string.keyboard_paste_last)) {
-            actions.onInsert(last.text)
+        Chip(stringResource(R.string.keyboard_paste), stringResource(R.string.keyboard_paste_last), isOn = isWaiting) {
+            actions.onPaste(last.text)
         }
     }
 }

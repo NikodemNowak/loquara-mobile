@@ -52,7 +52,8 @@ import kotlinx.coroutines.launch
 
 class KeyboardActions(
     val onDictate: () -> Unit,
-    val onInsert: (String) -> Unit,
+    val onRestore: () -> Unit,
+    val onPaste: (String) -> Unit,
     val onKey: (Int) -> Unit,
     val onEnter: () -> Unit,
     val onSwitchKeyboard: () -> Unit
@@ -65,7 +66,7 @@ fun Keyboard(app: LoquaraApp, actions: KeyboardActions) {
         Modifier.fillMaxWidth().background(Theme.look.background).navigationBarsPadding().padding(bottom = 8.dp)
     ) {
         KeyboardWords(app, actions, Modifier.fillMaxWidth().height(64.dp))
-        VoiceStrip(app, actions.onDictate, Modifier.fillMaxWidth().height(72.dp))
+        VoiceStrip(app, actions, Modifier.fillMaxWidth().height(72.dp))
         Row(
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp).height(48.dp),
             Arrangement.spacedBy(6.dp)

@@ -74,7 +74,7 @@ class Dictation(
     private var live: LiveText? = null
 
     /** What the user threw away, as it was then. */
-    private class Discarded(val state: DictationState, val levels: List<Float>, val target: String?)
+    private class Discarded(val state: DictationState, val levels: List<Float>, val target: Any?)
 
     private var discarded: Discarded? = null
 
@@ -98,6 +98,11 @@ class Dictation(
     fun onDiscarded(canRestore: Boolean = false) {
         if (canRestore) discarded = Discarded(current.value, synchronized(levels) { levels.toList() }, pending.target)
         current.value = DictationState(canRestore = canRestore)
+    }
+
+    /** The user wants it back in another field, [target]. */
+    fun redirectDiscarded(target: Any) {
+        discarded = discarded?.let { Discarded(it.state, it.levels, target) }
     }
 
     /** The user may want it back after all: what they did next is over. */

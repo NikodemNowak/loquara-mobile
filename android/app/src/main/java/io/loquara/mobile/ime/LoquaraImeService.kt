@@ -31,6 +31,11 @@ class LoquaraImeService :
     SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val savedState = SavedStateRegistryController.create(this)
+
+    /** The field the user is in, as long as they stay there. */
+    private var field = Any()
+    private var fieldLook: List<Any?> = emptyList()
+
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry get() = savedState.savedStateRegistry
 
@@ -54,7 +59,8 @@ class LoquaraImeService :
                         app,
                         KeyboardActions(
                             onDictate = ::dictate,
-                            onInsert = ::insert,
+                            onRestore = ::restore,
+                            onPaste = ::paste,
                             onKey = ::sendDownUpKeyEvents,
                             onEnter = ::enter,
                             onSwitchKeyboard = ::switchKeyboard
@@ -63,6 +69,15 @@ class LoquaraImeService :
                 }
             }
         }
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        // A page in a browser is one field for Android, which only starts again with another look.
+        val look = attribute?.run { listOf(packageName, fieldId, inputType, hintText?.toString()) }.orEmpty()
+        if (restarting && look == fieldLook) return
+        field = Any()
+        fieldLook = look
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -84,7 +99,7 @@ class LoquaraImeService :
 
     private fun insertPending() {
         if (!isInputViewShown || isPasswordField()) return
-        app.dictation.pending.deliver(currentInputEditorInfo?.packageName, System.currentTimeMillis(), ::insert)
+        app.dictation.pending.deliver(field, System.currentTimeMillis(), ::insert)
     }
 
     private fun insert(text: String): Boolean {
@@ -93,12 +108,25 @@ class LoquaraImeService :
         return field.commitText(app.settings.settings.value.style.insertion(text, previous), 1)
     }
 
-    private fun dictate() {
+    internal fun dictate() {
         when {
-            app.dictation.state.value.phase == Phase.Recording -> DictationService.finish(this)
-            DictationService.canStart(this) -> DictationService.start(this, currentInputEditorInfo?.packageName)
+            app.dictation.state.value.phase == Phase.Recording -> {
+                // The user looks at this field now.
+                if (!isPasswordField()) app.dictation.pending.expect(field)
+                DictationService.finish(this)
+            }
+
+            DictationService.canStart(this) -> DictationService.start(this, field)
+
             else -> startActivity(MainActivity.dictate(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
+    }
+
+    private fun restore() = DictationService.restore(this, field.takeUnless { isPasswordField() })
+
+    internal fun paste(text: String) {
+        // Otherwise text that waits for its field would come once more.
+        if (insert(text)) app.dictation.pending.clear()
     }
 
     private fun enter() {
