@@ -1,0 +1,105 @@
+# Tests the speech engine with bench/engine.patch on whatever x86-64 processors GitHub hands out, compares its results
+# with the unpatched engine on public recordings and times both in turns.
+name: Engine on x86-64
+
+on:
+  push:
+    branches: [engine-x86-bench]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-x86-bench
+  cancel-in-progress: true
+
+env:
+  AUDIO: https://raw.githubusercontent.com/NikodemNowak/loquara-mobile/19a535126b3e9d687dd856090f054bb7e511d95c/crates/loquara-core/tests/audio
+  # Google, CC BY 4.0
+  FLEURS: https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        set: [pl_pl, cs_cz, en_us, de_de]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: bench
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: dkaraush/tinyasr
+          ref: c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+          path: old
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/models/
+            /models/pl-cs-sk.tzf.gz
+            /models/en-es-it-pt.tzf.gz
+            /models/fr-de.tzf.gz
+            /models/silero_vad.onnx.gz
+            /models/tinylid.bin.gz
+      - name: Processor
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          rustc -O -o cpu.exe bench/bench/cpu.rs
+          node -p "require('os').cpus()[0].model"
+          ./cpu.exe
+      - name: Models and recordings
+        run: |
+          mkdir data
+          for m in pl-cs-sk.tzf en-es-it-pt.tzf fr-de.tzf silero_vad.onnx tinylid.bin; do
+            gunzip -c "old/models/$m.gz" > "data/$m"
+          done
+          curl -fsSL --retry 5 "$AUDIO/pl.wav" -o data/pl.wav
+          echo "02e1bb36f8d9ff757b55cf98b8872bf0e9b13251f2fed0586461729770d8eabf *data/pl.wav" | sha256sum -c
+          # the first 45 MB of the archive are about a hundred recordings
+          curl -fsSL --retry 5 -r 0-45000000 "$FLEURS/${{ matrix.set }}/audio/test.tar.gz" -o part.tar.gz
+          mkdir part
+          tar -xzf part.tar.gz -C part || echo "(cut off, as expected)"
+          node bench/bench/wavs.mjs part fleurs
+      - name: Build both
+        run: |
+          rm -r old/models
+          cp -R old new
+          (cd new && git apply ../bench/bench/engine.patch)
+          mkdir -p old/examples
+          sed 's/unsafe { Models::load_file_mapped(asr, vad) }/Models::load_file(asr, vad)/' new/examples/stages.rs > old/examples/stages.rs
+          (cd old && cargo build --release --example stages)
+          (cd new && cargo build --release --example stages)
+      - name: Tests at every level this processor has
+        working-directory: new
+        run: |
+          cargo test --release
+          for l in avx2 avx sse2; do
+            echo "== TINYASR_X86=$l"
+            TINYASR_X86=$l cargo test --release --lib
+          done
+          echo "== TINYASR_INT_X86=avx2"
+          TINYASR_INT_X86=avx2 cargo test --release --lib
+      - name: Compare
+        run: |
+          x=""; if [ "$RUNNER_OS" = Windows ]; then x=.exe; fi
+          s=${{ matrix.set }}
+          node bench/bench/x86.mjs "old/target/release/examples/stages$x" "new/target/release/examples/stages$x" ./cpu.exe data fleurs "${s%_*}" "bench/bench/i7-13700kf.$s.tsv"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: x86-${{ matrix.os }}-${{ matrix.set }}
+          path: |
+            x86.md
+            x86.json

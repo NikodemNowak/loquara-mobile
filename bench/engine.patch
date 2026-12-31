@@ -1,0 +1,3907 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 23592e8..e52fb06 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -15,6 +15,8 @@ crate-type = ["rlib", "staticlib"]
+ [features]
+ default = ["std"]
+ std = []
++# times per stage, for examples/stages.rs
++prof = ["std"]
+ c-api = []
+ 
+ [dependencies]
+diff --git a/examples/stages.rs b/examples/stages.rs
+new file mode 100644
+index 0000000..0c80983
+--- /dev/null
++++ b/examples/stages.rs
+@@ -0,0 +1,279 @@
++//! Speed of the engine on one recording: loading, a finished recording (`Transcription`), live audio (`Session`) and
++//! language detection, each in processor cycles (Windows: of the whole process, all threads) and time.
++//!
++//! ```text
++//! cargo run --release --features prof --example stages -- <model.tzf> <silero_vad.onnx> <tinylid.bin> <lang> <16 kHz mono 16-bit .wav> [option=value ...]
++//! ```
++//!
++//! Options: `runs=5` rounds, `threads=1`, `cpus=<mask>` (Windows: pin the process, hex),
++//! `core=<n>` (Windows, one thread: physical core n with two logical processors to itself), `only=file|live|lid|products`,
++//! `map=1` (int4 weights stay in the mapped file), `text=1` (print what was recognized). With `--features prof` the time of every stage follows (it costs a little
++//! itself). `same` is a hash of every word, time and probability that came out: equal for two builds means equal results
++//! to the last bit. A folder in place of the recording: these hashes and the text for every .wav in it.
++
++use std::hash::{DefaultHasher, Hash, Hasher};
++use std::time::Instant;
++use tinyasr::{Event, Models, Options, Session, Transcription, Word, lid};
++
++#[cfg(windows)]
++mod sys {
++    use core::ffi::c_void;
++
++    #[repr(C)]
++    #[derive(Default)]
++    struct Memory {
++        cb: u32,
++        faults: u32,
++        peak_working_set: usize,
++        working_set: usize,
++        quotas: [usize; 4],
++        pagefile: usize,
++        peak_pagefile: usize,
++    }
++
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn GetCurrentProcess() -> *mut c_void;
++        fn QueryProcessCycleTime(process: *mut c_void, cycles: *mut u64) -> i32;
++        fn SetProcessAffinityMask(process: *mut c_void, mask: usize) -> i32;
++        fn GetCurrentThread() -> *mut c_void;
++        fn QueryThreadCycleTime(thread: *mut c_void, cycles: *mut u64) -> i32;
++        fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize;
++        fn SetPriorityClass(process: *mut c_void, class: u32) -> i32;
++        fn K32GetProcessMemoryInfo(process: *mut c_void, memory: *mut Memory, cb: u32) -> i32;
++    }
++
++    pub fn cycles() -> u64 {
++        let mut c = 0;
++        // SAFETY: the pseudo handles of this process and thread, and a u64 to write to.
++        unsafe {
++            if ONE_THREAD.load(std::sync::atomic::Ordering::Relaxed) {
++                QueryThreadCycleTime(GetCurrentThread(), &mut c)
++            } else {
++                QueryProcessCycleTime(GetCurrentProcess(), &mut c)
++            }
++        };
++        c
++    }
++
++    /// This thread alone on physical core n: pinned to one of its two logical processors, the other one kept busy with
++    /// `pause` (which leaves the core to its neighbour), so that nobody else computes there. `cycles` are then this
++    /// thread's.
++    pub fn own_core(n: usize) {
++        ONE_THREAD.store(true, std::sync::atomic::Ordering::Relaxed);
++        // SAFETY: pseudo handles of this process and thread; HIGH_PRIORITY_CLASS.
++        unsafe {
++            SetPriorityClass(GetCurrentProcess(), 0x80);
++            assert!(SetThreadAffinityMask(GetCurrentThread(), 1 << (2 * n)) != 0, "cannot pin to core {n}");
++        }
++        std::thread::spawn(move || {
++            // SAFETY: as above.
++            unsafe { SetThreadAffinityMask(GetCurrentThread(), 1 << (2 * n + 1)) };
++            loop {
++                core::hint::spin_loop();
++            }
++        });
++    }
++    static ONE_THREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++    pub fn pin(mask: usize) {
++        // SAFETY: the pseudo handle of this process.
++        assert!(unsafe { SetProcessAffinityMask(GetCurrentProcess(), mask) } != 0, "cannot pin to {mask:x}");
++    }
++
++    /// (private bytes now, at most so far)
++    pub fn memory() -> (usize, usize) {
++        let mut m = Memory { cb: size_of::<Memory>() as u32, ..Memory::default() };
++        // SAFETY: m is a PROCESS_MEMORY_COUNTERS of the size given.
++        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, m.cb) };
++        (m.pagefile, m.peak_pagefile)
++    }
++}
++
++#[cfg(not(windows))]
++mod sys {
++    pub fn cycles() -> u64 {
++        0
++    }
++    pub fn own_core(_: usize) {}
++    pub fn pin(_: usize) {}
++    pub fn memory() -> (usize, usize) {
++        (0, 0)
++    }
++}
++
++fn wav(path: &str) -> Vec<f32> {
++    let b = std::fs::read(path).expect("wav");
++    let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
++    let mut at = 12;
++    while &b[at..at + 4] != b"data" {
++        if &b[at..at + 4] == b"fmt " {
++            assert!(b[at + 10] == 1 && u32_at(at + 12) == 16_000 && b[at + 22] == 16, "16 kHz mono 16-bit PCM only");
++        }
++        at += 8 + u32_at(at + 4).next_multiple_of(2);
++    }
++    let end = (at + 8 + u32_at(at + 4)).min(b.len());
++    b[at + 8..end].chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0).collect()
++}
++
++fn hash_words(h: &mut DefaultHasher, words: &[Word]) {
++    for w in words {
++        (&w.text, w.start.to_bits(), w.end.to_bits(), w.join).hash(h);
++    }
++}
++
++fn text(words: &[Word]) -> String {
++    words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
++}
++
++fn file(models: &Models, lang: &str, audio: &[f32]) -> (u64, String) {
++    let mut t = Transcription::new(models, lang, tinyasr::DEFAULT_BEAM).expect("language");
++    t.push(audio);
++    t.finish();
++    let words: Vec<Word> = t.flatten().collect();
++    let mut h = DefaultHasher::new();
++    hash_words(&mut h, &words);
++    (h.finish(), text(&words))
++}
++
++fn live(models: &Models, lang: &str, audio: &[f32]) -> (u64, String) {
++    // a clock that does not depend on this computer's speed: the same work every time
++    let now = std::cell::Cell::new(0.0);
++    let clock = move || now.replace(now.get() + 0.02);
++    let mut s = Session::new(models, lang, Options { clock: Some(Box::new(clock)), ..Options::default() }).expect("language");
++    let mut events: Vec<Event> = audio.chunks(1600).flat_map(|c| s.push(c)).collect();
++    events.extend(s.finish());
++    let mut h = DefaultHasher::new();
++    let mut done = Vec::new();
++    for e in events {
++        match e {
++            Event::Commit(w) => {
++                hash_words(&mut h, &w);
++                done.extend(w);
++            }
++            Event::Replace(w) => {
++                hash_words(&mut h, &w);
++                done = w;
++            }
++            Event::Partial { open, tail } => {
++                hash_words(&mut h, &open);
++                hash_words(&mut h, &tail);
++            }
++            Event::Eou { at, p } => (at.to_bits(), p.to_bits()).hash(&mut h),
++        }
++    }
++    (h.finish(), text(&done))
++}
++
++fn detect(model: &lid::Model, audio: &[f32]) -> (u64, String) {
++    let mut h = DefaultHasher::new();
++    model.predict_parallel(audio, lid::Mode::Fast).iter().for_each(|p| p.to_bits().hash(&mut h));
++    (h.finish(), model.detect(audio, &[]).map_or(String::new(), |(l, p)| format!("{l} {p:.3}")))
++}
++
++/// `map`: the int4 weights stay in the file.
++fn models_from(asr: &str, vad: &str, map: bool) -> Models {
++    if map {
++        // SAFETY: nobody changes the model files of a benchmark.
++        unsafe { Models::load_file_mapped(asr, vad) }.expect("models")
++    } else {
++        Models::load_file(asr, vad).expect("models")
++    }
++}
++
++/// Every .wav of a folder: the hashes of its results (file, live, lid), and the text of the file pass.
++fn folder(args: &[String], threads: usize, only: Option<&str>) {
++    let mut models = models_from(&args[0], &args[1], args.iter().any(|a| a == "map=1"));
++    models.set_threads(threads);
++    let mut detector = lid::Model::from_file(&args[2]).expect("tinylid");
++    detector.set_threads(threads);
++    let mut names: Vec<_> = std::fs::read_dir(&args[4]).expect("folder").map(|e| e.expect("entry").path()).collect();
++    names.retain(|p| p.extension().is_some_and(|e| e == "wav"));
++    names.sort();
++    for p in names {
++        let audio = wav(p.to_str().expect("a UTF-8 name"));
++        let run = |name: &str, f: &dyn Fn() -> (u64, String)| if only.is_some_and(|o| o != name) { (0, String::new()) } else { f() };
++        let whole = run("file", &|| file(&models, &args[3], &audio));
++        let (live, lid) = (run("live", &|| live(&models, &args[3], &audio)), run("lid", &|| detect(&detector, &audio)));
++        println!("{}\t{:016x}\t{:016x}\t{:016x}\t{}\t{}", p.file_name().unwrap().to_string_lossy(), whole.0, live.0, lid.0, whole.1, live.1);
++    }
++}
++
++fn main() {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let [asr, vad, tinylid, lang, recording, rest @ ..] = &args[..] else {
++        eprintln!("stages <model.tzf> <silero_vad.onnx> <tinylid.bin> <lang> <recording.wav> [option=value ...]");
++        std::process::exit(2);
++    };
++    let opt = |k: &str| rest.iter().find_map(|a| a.strip_prefix(k)?.strip_prefix('='));
++    let num = |k: &str, d: usize| opt(k).map_or(d, |v| v.parse().expect("a number"));
++    if let Some(mask) = opt("cpus") {
++        sys::pin(usize::from_str_radix(mask, 16).expect("a hex mask"));
++    }
++    if let Some(n) = opt("core") {
++        sys::own_core(n.parse().expect("a core number"));
++    }
++    let (runs, threads) = (num("runs", 5), num("threads", 1));
++    if std::path::Path::new(recording).is_dir() {
++        return folder(&args, threads, opt("only"));
++    }
++    let audio = wav(recording);
++    let secs = audio.len() as f64 / 16_000.0;
++
++    let measure = |name: &str, runs: usize, f: &mut dyn FnMut() -> (u64, String)| {
++        if opt("only").is_some_and(|o| o != name && name != "load") {
++            return;
++        }
++        f(); // caches, threads and lazily chosen kernels
++        #[cfg(feature = "prof")]
++        tinyasr::prof::take();
++        let mut all: Vec<(u64, f64)> = Vec::new();
++        let mut last = (0, String::new());
++        for _ in 0..runs {
++            let (c, t) = (sys::cycles(), Instant::now());
++            last = f();
++            all.push((sys::cycles() - c, t.elapsed().as_secs_f64() * 1e3));
++        }
++        let mid = |mut v: Vec<f64>| {
++            v.sort_by(f64::total_cmp);
++            v[v.len() / 2]
++        };
++        let (mc, ms) = (mid(all.iter().map(|a| a.0 as f64 / 1e6).collect()), mid(all.iter().map(|a| a.1).collect()));
++        println!("{name}\t{mc:.1} Mcycles\t{ms:.2} ms\tsame {:016x}", last.0);
++        if num("text", 0) == 1 {
++            println!("  {}", last.1);
++        }
++        #[cfg(feature = "prof")]
++        for (stage, total, own, n) in tinyasr::prof::take() {
++            let per = |ns: u64| ns as f64 / 1e6 / runs as f64;
++            println!("  {stage:<34} own {:8.3} ms  total {:8.3} ms  x{}", per(own), per(total), n / runs as u64);
++        }
++    };
++
++    #[cfg(feature = "prof")]
++    if opt("only") == Some("products") {
++        for (what, speed) in tinyasr::prof::products(40 * runs) {
++            println!("{what:<36} {speed:7.1} multiply-adds per ns");
++        }
++        return;
++    }
++    let load = || {
++        let mut m = models_from(asr, vad, num("map", 0) == 1);
++        m.set_threads(threads);
++        m
++    };
++    measure("load", runs.min(5), &mut || {
++        load();
++        (0, String::new())
++    });
++    let before = sys::memory().0;
++    let models = load();
++    let held = sys::memory().0.saturating_sub(before);
++    println!("sound\t{secs:.2} s, {threads} thread(s), model in memory {:.1} MiB", held as f64 / (1 << 20) as f64);
++    measure("file", runs, &mut || file(&models, lang, &audio));
++    measure("live", runs, &mut || live(&models, lang, &audio));
++    let mut detector = lid::Model::from_file(tinylid).expect("tinylid");
++    detector.set_threads(threads);
++    measure("lid", runs, &mut || detect(&detector, &audio));
++    println!("peak\t{:.1} MiB private", sys::memory().1 as f64 / (1 << 20) as f64);
++}
+diff --git a/src/fbank.rs b/src/fbank.rs
+index febdeb0..22f6121 100644
+--- a/src/fbank.rs
++++ b/src/fbank.rs
+@@ -137,6 +137,7 @@ impl Fbank {
+ 
+     /// Frames lo..hi of the audio whose samples from `off` on are `x` (see `frame`).
+     pub fn frames_at(&self, x: &[f32], off: usize, lo: usize, hi: usize) -> Vec<f32> {
++        crate::prof::prof!("fbank");
+         let mut out = vec![0.0; (hi - lo) * BINS];
+         // frames are independent: blocks of 64, one task each (~10k operations a frame)
+         crate::par::chunks_mut(&mut out, 64 * BINS, (hi - lo) * 10_000, |b, o| {
+diff --git a/src/file.rs b/src/file.rs
+index d761668..5850b45 100644
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -286,6 +286,8 @@ impl Transcription<'_> {
+             let (mut b, mut quiet, mut eou) = (first, 0, false);
+             let mut pre = None; // the frame map and encoder output the head read
+             let mut heard = None; // and where its audio stops (s)
++            // what the passes over this piece leave for each other
++            let (mut front, mut steps) = (crate::model::FrontCache::default(), crate::model::Steps::default());
+             while b < n && b < cap_end && quiet < LONG {
+                 quiet = if self.vf_at(b) { 0 } else { quiet + 1 };
+                 b += 1;
+@@ -301,8 +303,8 @@ impl Transcription<'_> {
+                             // the turn as a decoding hears it (long silences cut), up to this point of the pause
+                             let (mut x, map) = compress(self.audio_slice(self.open0, b), self.vf_slice(self.open0, b), self.open0 as i64);
+                             x.truncate(map.len() * FR as usize);
+-                            let e = self.m.asr.encode_audio(&x, self.lang);
+-                            let p = e.as_ref().and_then(|(enc, te)| self.m.asr.head_on(enc, *te, self.lang).1);
++                            let e = self.m.asr.encode_audio(&x, self.lang, Some(&mut front));
++                            let p = e.as_ref().and_then(|(enc, te)| self.m.asr.head_on(enc, *te, self.lang, &mut steps).1);
+                             if p.is_some_and(|p| p > 0.5) {
+                                 pre = e.map(|e| (map, e));
+                                 heard = Some((b as i64 * FR) as f64 / SR as f64);
+@@ -310,7 +312,7 @@ impl Transcription<'_> {
+                             p
+                         } else {
+                             let from = self.open0.max(b.saturating_sub(750));
+-                            self.m.eou(self.audio_slice(from, b), self.lang)
++                            self.m.eou(self.audio_slice(from, b), self.lang, None, &mut steps)
+                         };
+                         if p.is_some_and(|p| p > 0.5) {
+                             b = (b + 6).min(n);
+@@ -333,10 +335,10 @@ impl Transcription<'_> {
+             let a = self.open0.saturating_sub(self.ctx).max(self.base_frame);
+             let cg = self.ctx_graph.as_ref();
+             let (tk, map) = match pre {
+-                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false, cg), map),
++                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false, cg, &mut steps), map),
+                 None => {
+                     let (x, map) = compress(self.audio_slice(a, b), self.vf_slice(a, b), a as i64);
+-                    (self.m.asr.full(&x, self.lang, self.beam, false, cg), map)
++                    (self.m.asr.full(&x, self.lang, self.beam, false, cg, Some(&mut front), &mut steps), map)
+                 }
+             };
+             let tk: Vec<Token> = if map.is_empty() {
+@@ -365,7 +367,7 @@ impl Transcription<'_> {
+                     let from = self.open0.max(b.saturating_sub(750));
+                     let mut turn = self.audio_slice(from, b).to_vec();
+                     turn.resize(turn.len() + (PAD as usize - quiet.min(PAD as usize)) * FR as usize, 0.0);
+-                    if let (Some(p), Some(w)) = (self.m.eou(&turn, self.lang), ws.last_mut()) {
++                    if let (Some(p), Some(w)) = (self.m.eou(&turn, self.lang, None, &mut steps), ws.last_mut()) {
+                         w.w = close(&w.w, p > 0.5, &self.m.asr.langs[self.lang]);
+                     }
+                 }
+diff --git a/src/kernels.rs b/src/kernels.rs
+index 3d3684f..8159fd5 100644
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -102,6 +102,7 @@ pub fn gemm_into(a: &[f32], m: usize, b: &Packed, bias: Option<&[f32]>, out: &mu
+ }
+ 
+ fn gemm_rows(a: &[f32], b: &Packed, bias: Option<&[f32]>, out: &mut [f32]) {
++    crate::prof::prof!("mul: f32");
+     blocked(a, b, bias, out);
+ }
+ 
+@@ -836,6 +837,7 @@ pub fn dec_conv_g4(w: &[f32], rows: &[f32], d: usize, k1: usize, out: &mut [f32]
+ 
+ /// In-place softmax over `x`, vectorized on aarch64 (4 vectors in lockstep).
+ pub fn softmax_inplace(x: &mut [f32]) {
++    crate::prof::prof!("softmax");
+     if x.is_empty() {
+         return;
+     }
+@@ -948,24 +950,24 @@ pub fn softmax_inplace(x: &mut [f32]) {
+         return;
+     }
+     #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))))]
+-    {
+-        let mut m = [f32::MIN; 8];
+-        for c in x.chunks(8) {
+-            for (m, v) in m.iter_mut().zip(c) {
+-                *m = m.max(*v);
+-            }
+-        }
+-        let max = m.iter().copied().fold(f32::MIN, f32::max);
+-        x.iter_mut().for_each(|v| *v = exp(*v - max));
++    vector(#[inline(always)] || {
++        let max = max_of(x);
++        // exp and the sum of 8 lanes in one pass (each lane in order)
+         let mut s = [0f32; 8];
+-        for c in x.chunks(8) {
+-            for (s, v) in s.iter_mut().zip(c) {
+-                *s += v;
++        let (xs, rest) = x.as_chunks_mut::<8>();
++        for c in xs {
++            for l in 0..8 {
++                c[l] = exp(c[l] - max);
++                s[l] += c[l];
+             }
+         }
++        for (v, s) in rest.iter_mut().zip(&mut s) {
++            *v = exp(*v - max);
++            *s += *v;
++        }
+         let inv = 1.0 / s.iter().sum::<f32>();
+         x.iter_mut().for_each(|v| *v *= inv);
+-    }
++    });
+ }
+ 
+ /// Exact GELU in place, vectorized on aarch64 (4 vectors in lockstep): 0.5 x (1 + erf(x / sqrt 2)).
+@@ -1084,13 +1086,13 @@ pub fn gelu_inplace(x: &mut [f32]) {
+         return;
+     }
+     #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))))]
+-    for v in x.iter_mut() {
+-        let z = *v * core::f32::consts::FRAC_1_SQRT_2;
++    map(x, |v| {
++        let z = v * core::f32::consts::FRAC_1_SQRT_2;
+         let t = 1.0 / (1.0 + 0.327_591_1 * z.abs());
+         let poly = t * (0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
+         let erf = 1.0 - poly * exp(-z * z);
+-        *v = 0.5 * *v * (1.0 + if z < 0.0 { -erf } else { erf });
+-    }
++        0.5 * v * (1.0 + if z < 0.0 { -erf } else { erf })
++    });
+ }
+ 
+ /// Sum of `x[i] * x[i]`, vectorized (4 NEON accumulators on aarch64, 8-lane array elsewhere).
+@@ -1278,14 +1280,44 @@ pub fn layer_norm_inplace(x: &mut [f32], d: usize, w: &[f32], b: &[f32]) {
+         return;
+     }
+     #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))))]
+-    for r in x.chunks_exact_mut(d) {
+-        let mean = r.iter().sum::<f32>() * inv_d;
+-        let var = r.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() * inv_d;
+-        let inv = 1.0 / (var + 1e-5).sqrt();
+-        for ((v, w), b) in r.iter_mut().zip(w).zip(b) {
+-            *v = (*v - mean) * inv * w + b;
++    vector(#[inline(always)] || {
++        // the sums of a row run in order (one dependent chain): 8 rows side by side, so 8 chains at once
++        #[inline(always)]
++        fn scale(r: &mut [f32], mean: f32, var: f32, w: &[f32], b: &[f32]) {
++            let inv = 1.0 / (var + 1e-5).sqrt();
++            for ((v, w), b) in r.iter_mut().zip(w).zip(b) {
++                *v = (*v - mean) * inv * w + b;
++            }
+         }
+-    }
++        let mut blocks = x.chunks_exact_mut(8 * d);
++        for x in &mut blocks {
++            // -0: what `Iterator::sum` starts from
++            let (mut mean, mut var) = ([-0f32; 8], [-0f32; 8]);
++            {
++                let rows: [&[f32]; 8] = core::array::from_fn(|r| &x[r * d..(r + 1) * d]);
++                for i in 0..d {
++                    for r in 0..8 {
++                        mean[r] += rows[r][i];
++                    }
++                }
++                mean.iter_mut().for_each(|m| *m *= inv_d);
++                for i in 0..d {
++                    for r in 0..8 {
++                        let t = rows[r][i] - mean[r];
++                        var[r] += t * t;
++                    }
++                }
++            }
++            for (r, row) in x.chunks_exact_mut(d).enumerate() {
++                scale(row, mean[r], var[r] * inv_d, w, b);
++            }
++        }
++        for r in blocks.into_remainder().chunks_exact_mut(d) {
++            let mean = r.iter().sum::<f32>() * inv_d;
++            let var = r.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() * inv_d;
++            scale(r, mean, var, w, b);
++        }
++    });
+ }
+ 
+ /// Runs `f` (inlined) with this CPU's vector extensions on, so the loops in it that LLVM vectorizes use them (x86-64:
+@@ -1332,6 +1364,48 @@ pub fn log_sum_exp(v: &[f32], m: f32) -> f32 {
+     m + e.iter().sum::<f32>().ln()
+ }
+ 
++/// `log_sum_exp` of every row of n values. The sums run in order, one dependent chain a row: 4 rows side by side.
++pub fn log_sum_exps(rows: &[f32], n: usize) -> Vec<f32> {
++    let mut e = crate::pool::copy(rows);
++    let mut out = Vec::with_capacity(rows.len() / n);
++    vector(#[inline(always)] || {
++        for (x, e) in rows.chunks(4 * n).zip(e.chunks_mut(4 * n)) {
++            let mut max = [f32::MIN; 4];
++            for ((x, e), max) in x.chunks_exact(n).zip(e.chunks_exact_mut(n)).zip(&mut max) {
++                *max = max_of(x);
++                e.iter_mut().zip(x).for_each(|(e, x)| *e = exp(x - *max));
++            }
++            let mut s = [-0f32; 4];
++            if e.len() == 4 * n {
++                let r: [&[f32]; 4] = core::array::from_fn(|r| &e[r * n..(r + 1) * n]);
++                for i in 0..n {
++                    for l in 0..4 {
++                        s[l] += r[l][i];
++                    }
++                }
++            } else {
++                e.chunks_exact(n).zip(&mut s).for_each(|(e, s)| *s = e.iter().sum());
++            }
++            out.extend(s.iter().zip(&max).take(x.len() / n).map(|(s, m)| m + s.ln()));
++        }
++    });
++    crate::pool::give(e);
++    out
++}
++
++/// The largest value (32 lanes: the same in any order).
++#[inline(always)]
++fn max_of(x: &[f32]) -> f32 {
++    let mut m = [f32::MIN; 32];
++    let (xs, rest) = x.as_chunks::<32>();
++    for c in xs {
++        for l in 0..32 {
++            m[l] = if c[l] > m[l] { c[l] } else { m[l] };
++        }
++    }
++    m.iter().chain(rest).copied().fold(f32::MIN, f32::max)
++}
++
+ #[inline(always)]
+ pub fn sigmoid(x: f32) -> f32 {
+     1.0 / (1.0 + exp(-x))
+@@ -1543,6 +1617,8 @@ pub struct Quant {
+     int4: bool,
+     lay: Lay,
+     w: Vec<u8>,   // ceil(n / 8) panels of k * 8 (int8) or k * 4 (int4) bytes
++    #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++    file: Option<crate::map::Part>, // int4: the rows as in the model file, instead of `w` (`x86_int::unpack`)
+     s: Vec<f32>, // ceil(n / 8) panels x k / group groups x 8 scales
+ }
+ 
+@@ -1551,7 +1627,7 @@ pub struct Quant {
+ enum Lay {
+     /// Panels of 8 outputs in pairs (`smmla`, plain NEON, wasm, portable).
+     Pair,
+-    /// Panels of 8 outputs, 4 outputs x 4 k per vector (`sdot` by element).
++    /// Panels of 8 outputs, 4 outputs x 4 k per vector (`sdot` by element; x86-64: 8 outputs x 4 k per ymm).
+     Dot4,
+ }
+ 
+@@ -1583,12 +1659,22 @@ impl Quant {
+     /// From codes (int8 values, or int4 in -8..=7) and the scale of each (row, group); `group` divides k and is a
+     /// multiple of 16.
+     pub fn new(n: usize, k: usize, group: usize, int4: bool, code: impl Fn(usize, usize) -> i8, scale: impl Fn(usize, usize) -> f32) -> Quant {
+-        let lay = if path() == Path::Dot { Lay::Dot4 } else { Lay::Pair };
+-        Quant::with_layout(n, k, group, int4, lay, code, scale)
++        Quant::from_rows(n, k, group, int4, |j, r| r.iter_mut().enumerate().for_each(|(p, v)| *v = code(j, p)), scale)
++    }
++
++    /// `new`, the codes a row at a time: `row` writes the k codes of row j.
++    pub fn from_rows(n: usize, k: usize, group: usize, int4: bool, row: impl Fn(usize, &mut [i8]), scale: impl Fn(usize, usize) -> f32) -> Quant {
++        let lay = if matches!(path(), Path::Dot | Path::X86) { Lay::Dot4 } else { Lay::Pair };
++        Quant::rows_with_layout(n, k, group, int4, lay, row, scale)
+     }
+ 
+     /// `lay`: the layout of the path that will multiply it.
++    #[cfg(test)]
+     fn with_layout(n: usize, k: usize, group: usize, int4: bool, lay: Lay, code: impl Fn(usize, usize) -> i8, scale: impl Fn(usize, usize) -> f32) -> Quant {
++        Quant::rows_with_layout(n, k, group, int4, lay, |j, r| r.iter_mut().enumerate().for_each(|(p, v)| *v = code(j, p)), scale)
++    }
++
++    fn rows_with_layout(n: usize, k: usize, group: usize, int4: bool, lay: Lay, row: impl Fn(usize, &mut [i8]), scale: impl Fn(usize, usize) -> f32) -> Quant {
+         assert!(n > 0 && group > 0 && group % 16 == 0 && k % group == 0);
+         let wd = lay.width();
+         let pb = k * wd / if int4 { 2 } else { 1 };
+@@ -1596,24 +1682,64 @@ impl Quant {
+         let np = n.div_ceil(wd);
+         let mut w = vec![0u8; np * pb];
+         let mut s = crate::pool::zeros(np * ng * wd);
+-        for j in 0..n {
+-            let (jp, o) = (j / wd, j % wd);
+-            for kk in 0..k {
+-                let v = code(j, kk);
+-                let (b, hi) = place(lay, int4, o, kk);
++        let mut codes = vec![0i8; k];
++        // consecutive codes of a row that stay together, one a byte (`place`)
++        fn runs<const N: usize>(lay: Lay, int4: bool, o: usize, codes: &[i8], panel: &mut [u8]) {
++            for (i, c) in codes.as_chunks::<N>().0.iter().enumerate() {
++                let (b, hi) = place(lay, int4, o, i * N);
++                let to: &mut [u8; N] = (&mut panel[b..b + N]).try_into().unwrap();
+                 if int4 {
+-                    debug_assert!((-8..=7).contains(&v));
+-                    let nib = v as u8 & 15;
+-                    w[jp * pb + b] |= if hi { nib << 4 } else { nib };
++                    debug_assert!(c.iter().all(|v| (-8..=7).contains(v)));
++                    let sh = if hi { 4 } else { 0 };
++                    (0..N).for_each(|l| to[l] |= (c[l] as u8 & 15) << sh);
+                 } else {
+-                    w[jp * pb + b] = v as u8;
++                    *to = c.map(|v| v as u8);
+                 }
+             }
++        }
++        for j in 0..n {
++            let (jp, o) = (j / wd, j % wd);
++            row(j, &mut codes);
++            let panel = &mut w[jp * pb..(jp + 1) * pb];
++            match lay {
++                Lay::Pair => runs::<8>(lay, int4, o, &codes, panel),
++                Lay::Dot4 => runs::<4>(lay, int4, o, &codes, panel),
++            }
+             for c in 0..ng {
+                 s[(jp * ng + c) * wd + o] = scale(j, c) / if int4 { 16.0 } else { 1.0 };
+             }
+         }
+-        Quant { n, k, group, int4, lay, w, s }
++        Quant {
++            n,
++            k,
++            group,
++            int4,
++            lay,
++            w,
++            #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++            file: None,
++            s,
++        }
++    }
++
++    /// Whether int4 weights of n outputs can stay in the file (`mapped`): the kernels are the integer ones with AVX2.
++    #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++    pub fn maps(n: usize) -> bool {
++        n >= 8 && path() == Path::X86 && x86() >= X86::Avx2
++    }
++
++    /// `from_rows` for int4 rows left where they are, in the model file (offset by 8, two per byte, low nibble first).
++    #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++    pub fn mapped(n: usize, k: usize, group: usize, file: crate::map::Part, scale: impl Fn(usize, usize) -> f32) -> Quant {
++        assert!(group > 0 && group % 16 == 0 && k % group == 0 && file.bytes().len() >= n * k / 2 && Quant::maps(n));
++        let ng = k / group;
++        let mut s = vec![0f32; n.div_ceil(8) * ng * 8];
++        for j in 0..n {
++            for c in 0..ng {
++                s[(j / 8 * ng + c) * 8 + j % 8] = scale(j, c) / 16.0;
++            }
++        }
++        Quant { n, k, group, int4: true, lay: Lay::Dot4, w: Vec::new(), file: Some(file), s }
+     }
+ 
+     fn panel_bytes(&self) -> usize {
+@@ -1779,6 +1905,7 @@ impl Quant {
+     /// output panels, one task each. The results of `tile_scalar` (exact integer sums, then the same float steps).
+     #[cfg(target_arch = "x86_64")]
+     fn gemm_x86(&self, a: &[f32], m: usize, bias: Option<&[f32]>, out: &mut [f32]) {
++        crate::prof::prof!("mul: int");
+         let (n, k, g) = (self.n, self.k, self.group);
+         let np = n.div_ceil(8);
+         let mut init = vec![0f32; np * 8];
+@@ -1787,11 +1914,19 @@ impl Quant {
+         }
+         let work = m * n * k;
+         let kern = int_x86();
+-        const MBX: usize = 32; // rows per cache block
+-        let mb = crate::par::block_rows(m, MBX);
++        // rows per cache block, evened out so that the last one is not a few rows
++        const MBX: usize = 36;
++        #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++        const MBX_FILE: usize = 108; // every block unpacks the panels again
++        #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++        let mbx = if self.file.is_some() { MBX_FILE } else { MBX };
++        #[cfg(not(all(feature = "std", target_arch = "x86_64", any(windows, unix))))]
++        let mbx = MBX;
++        let mb = crate::par::block_rows(m, mbx);
++        let mb = m.div_ceil(m.div_ceil(mb).max(1)).max(1);
+         let threads = crate::par::threads();
+         if threads > 1 && m.div_ceil(mb) < 2 * threads && np >= 2 * threads && work >= crate::par::MIN_WORK {
+-            let act = ActX::new(a, m, k, g);
++            let act = x86_int::Act::new(kern, self.int4, a, m, k, g);
+             let pg = np.div_ceil(4 * threads);
+             assert!(out.len() >= m * n);
+             // every task writes its own columns of out
+@@ -1805,14 +1940,16 @@ impl Quant {
+                 let o = &o;
+                 // SAFETY: columns jp0 * 8.. (up to n) of the m rows of out (asserted), this task's alone.
+                 #[allow(unsafe_code)]
+-                unsafe { x86::int_raw(kern, self, &act, &init, jp0, jp1, ((jp1 - jp0) * 8).min(n - jp0 * 8), o.0.add(jp0 * 8), n) }
++                unsafe { x86_int::int_raw(kern, self, &act, &init, jp0, jp1, ((jp1 - jp0) * 8).min(n - jp0 * 8), o.0.add(jp0 * 8), n) }
+             });
++            act.give();
+             return;
+         }
+         crate::par::chunks_mut(out, mb * n, work, |blk, out| {
+             let (r0, rows) = (blk * mb, out.len() / n);
+-            let act = ActX::new(&a[r0 * k..(r0 + rows) * k], rows, k, g);
+-            x86::int(kern, self, &act, &init, 0, np, n, out, n);
++            let act = x86_int::Act::new(kern, self.int4, &a[r0 * k..(r0 + rows) * k], rows, k, g);
++            x86_int::int(kern, self, &act, &init, 0, np, n, out, n);
++            act.give();
+         });
+     }
+ 
+@@ -3983,8 +4120,8 @@ impl QuantF {
+         let mut s = vec![0f32; n.div_ceil(NR) * NR];
+         for j in 0..n {
+             let (panel, l) = (j / NR, j % NR);
+-            for p in 0..k {
+-                q[(panel * k + p) * NR + l] = code(j, p);
++            for (p, to) in q[panel * k * NR..(panel + 1) * k * NR].as_chunks_mut::<NR>().0.iter_mut().enumerate() {
++                to[l] = code(j, p);
+             }
+             s[j] = scale(j);
+         }
+@@ -3992,6 +4129,7 @@ impl QuantF {
+     }
+ 
+     fn gemm(&self, a: &[f32], m: usize, bias: Option<&[f32]>) -> Vec<f32> {
++        crate::prof::prof!("mul: int8 x f32");
+         assert!(a.len() >= m * self.k);
+         if let Some(w) = &self.wide {
+             return w.gemm_wide(a, m, bias);
+@@ -4253,7 +4391,17 @@ pub fn gemm_attn_qk(q: &[f32], rows: usize, k: &[f32], tk: usize, dh: usize, k_s
+                 }
+             }
+         }
+-        let qk = Quant { n: tk, k: dh, group, int4: false, lay, w, s };
++        let qk = Quant {
++            n: tk,
++            k: dh,
++            group,
++            int4: false,
++            lay,
++            w,
++            #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++            file: None,
++            s,
++        };
+         let out = qk.gemm(q, rows, None);
+         crate::pool::give(qk.s);
+         return out;
+@@ -4327,7 +4475,17 @@ pub fn gemm_attn_wv(att: &[f32], rows: usize, tk: usize, v: &[f32], dh: usize, v
+                 }
+             }
+         }
+-        let vm = Quant { n: dh, k: k_pad, group: G, int4: false, lay, w, s };
++        let vm = Quant {
++            n: dh,
++            k: k_pad,
++            group: G,
++            int4: false,
++            lay,
++            w,
++            #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++            file: None,
++            s,
++        };
+         let out = if k_pad == tk {
+             vm.gemm(att, rows, None)
+         } else {
+@@ -4428,110 +4586,19 @@ pub fn x86() -> X86 {
+     l
+ }
+ 
+-/// Activations for the x86-64 integer kernels: rows of int8 codes (quantized as `pack_act`), per row and group the
+-/// scale (max / 127) and the sum of the codes.
+-#[cfg(target_arch = "x86_64")]
+-struct ActX {
+-    q: Vec<i8>,
+-    s: Vec<f32>,
+-    sum: Vec<i32>,
+-    k: usize,
+-    ng: usize,
+-}
+-
++// integer weights x int8 activations: its own file
+ #[cfg(target_arch = "x86_64")]
+-impl ActX {
+-    fn new(a: &[f32], m: usize, k: usize, g: usize) -> ActX {
+-        let ng = k / g;
+-        let (mut q, mut s, mut sum) = (vec![0i8; m * k], vec![0f32; m * ng], vec![0i32; m * ng]);
+-        if g % 16 == 0 && x86() >= X86::Avx {
+-            assert!(a.len() >= m * k);
+-            #[allow(unsafe_code)]
+-            // SAFETY: a holds m rows of k, q m x k, s and sum m x ng (just made); the level was detected on this CPU.
+-            unsafe {
+-                if x86() >= X86::Avx512 { x86::act_avx512(a, m, k, g, &mut q, &mut s, &mut sum) } else { x86::act_avx(a, m, k, g, &mut q, &mut s, &mut sum) }
+-            }
+-            return ActX { q, s, sum, k, ng };
+-        }
+-        vector(#[inline(always)] || {
+-            for r in 0..m {
+-                for c in 0..ng {
+-                    let x = &a[r * k + c * g..r * k + (c + 1) * g];
+-                    let max = absmax(x);
+-                    let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+-                    let qr = &mut q[r * k + c * g..r * k + (c + 1) * g];
+-                    // `quant8`, vectorizable: half away from zero, truncated, to int through the float's bits (exact
+-                    // for |v| < 2^22; finite activations give |v| <= 127.5)
+-                    let mut sm = 0i32;
+-                    for (o, v) in qr.iter_mut().zip(x) {
+-                        let r = v * inv;
+-                        let y = r + 0.5f32.copysign(r);
+-                        // y truncated: rounded to nearest by adding and taking away 1.5 * 2^23, then one step back
+-                        // toward zero if that went past y
+-                        let n = (y + 12_582_912.0) - 12_582_912.0;
+-                        let t = if y >= 0.0 { if n > y { n - 1.0 } else { n } } else if n < y { n + 1.0 } else { n };
+-                        let i = (t + 12_582_912.0).to_bits() as i32 - 0x4b40_0000;
+-                        *o = i as i8;
+-                        sm += i;
+-                    }
+-                    s[r * ng + c] = max / 127.0;
+-                    sum[r * ng + c] = sm;
+-                }
+-            }
+-        });
+-        ActX { q, s, sum, k, ng }
+-    }
+-
+-    fn rows(&self) -> usize {
+-        self.q.len() / self.k
+-    }
+-}
+-
+-/// The x86-64 integer kernel of this CPU (`Path::X86`).
++#[path = "x86_int.rs"]
++#[allow(unsafe_code, clippy::needless_range_loop)]
++mod x86_int;
+ #[cfg(target_arch = "x86_64")]
+-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+-pub enum IntX86 {
+-    /// AVX without AVX2 (Sandy Bridge, Ivy Bridge, Bulldozer): `vpmaddubsw` + `vpmaddwd` on xmm.
+-    Avx,
+-    /// AVX2: `vpmaddubsw` (unsigned weight x signed activation pairs into int16) + `vpmaddwd`.
+-    Avx2,
+-    /// AVX-VNNI (Alder Lake, Zen 5 on): `vpdpbusd` on ymm.
+-    AvxVnni,
+-    /// AVX-512 VNNI (Ice Lake, Zen 4 on): `vpdpbusd` on zmm.
+-    Avx512Vnni,
+-}
++use x86_int::int_x86;
+ 
++// activations
+ #[cfg(target_arch = "x86_64")]
+-pub fn int_x86() -> IntX86 {
+-    #[cfg(feature = "std")]
+-    {
+-        static K: std::sync::OnceLock<IntX86> = std::sync::OnceLock::new();
+-        *K.get_or_init(|| {
+-            use std::arch::is_x86_feature_detected as has;
+-            let lvl = x86();
+-            let forced = std::env::var("TINYASR_INT_X86");
+-            if lvl >= X86::Avx512 && has!("avx512vnni") && forced.as_deref().is_err() {
+-                IntX86::Avx512Vnni
+-            } else if lvl >= X86::Avx2 && has!("avxvnni") && forced.as_deref() != Ok("avx2") {
+-                IntX86::AvxVnni
+-            } else if lvl >= X86::Avx2 {
+-                IntX86::Avx2
+-            } else {
+-                IntX86::Avx
+-            }
+-        })
+-    }
+-    #[cfg(not(feature = "std"))]
+-    if cfg!(all(target_feature = "avx512f", target_feature = "avx512bw", target_feature = "avx512dq", target_feature = "avx512vl", target_feature = "avx512vnni")) {
+-        IntX86::Avx512Vnni
+-    } else if cfg!(all(target_feature = "avxvnni", target_feature = "avx2", target_feature = "fma")) {
+-        IntX86::AvxVnni
+-    } else if cfg!(all(target_feature = "avx2", target_feature = "fma")) {
+-        IntX86::Avx2
+-    } else {
+-        IntX86::Avx
+-    }
+-}
++#[path = "x86_math.rs"]
++#[allow(unsafe_code)]
++pub mod x86_math;
+ 
+ #[cfg(target_arch = "x86_64")]
+ #[allow(unsafe_code, clippy::needless_range_loop)]
+@@ -4760,141 +4827,6 @@ mod x86 {
+         }
+     }
+ 
+-    // ------------------------------------------------------------------ integer weights x int8 activations
+-    //
+-    // A 64-byte block of an integer panel is 8 outputs x 8 bytes (output o at byte 8o): its 32-bit lanes 2o, 2o + 1
+-    // hold k-steps 0..4, 4..8 of output o, so a row's 8 activation bytes broadcast to every 64-bit lane line up with
+-    // them. Weights become the unsigned operand: int4 nibble + 8 (0..=15), int8 code + 128; offset x (sum of the
+-    // row's codes in the group) comes off at the group end. Integer sums are exact in any order: the same int32 as
+-    // `tile_scalar`, then the same float steps (int4: x 16, times sa * sw, added group by group).
+-
+-    /// R rows x one panel (8 outputs) on AVX-512 VNNI: per row one zmm of lane pairs.
+-    #[inline(always)]
+-    #[allow(clippy::too_many_arguments)]
+-    unsafe fn int512<const R: usize, const INT4: bool, const _V: bool>(act: &super::ActX, r0: usize, w: *const u8, sw: *const f32, g: usize, o: *mut f32, stride: usize, init: *const f32, c: usize) {
+-        let (k, ng) = (act.k, act.ng);
+-        let ks = if INT4 { 16 } else { 8 };
+-        // SAFETY: rows r0..r0 + R of act (the caller checks), one panel of w and its ng x 8 scales.
+-        unsafe {
+-            let aq = act.q.as_ptr().add(r0 * k);
+-            let (m0f, m88, m80) = (_mm512_set1_epi8(0x0f), _mm512_set1_epi8(0x88u8 as i8), _mm512_set1_epi8(0x80u8 as i8));
+-            let mut f = [_mm256_setzero_ps(); R];
+-            for c in 0..ng {
+-                let mut acc = [_mm512_setzero_si512(); R];
+-                for b in c * g / ks..(c + 1) * g / ks {
+-                    let v = _mm512_loadu_si512(w.add(b * 64) as *const _);
+-                    let k0 = b * ks;
+-                    let a8 = |r: usize, kk: usize| _mm512_set1_epi64((aq.add(r * k + kk) as *const i64).read_unaligned());
+-                    if INT4 {
+-                        let lo = _mm512_and_si512(_mm512_xor_si512(v, m88), m0f);
+-                        let hi = _mm512_and_si512(_mm512_srli_epi16::<4>(_mm512_xor_si512(v, m88)), m0f);
+-                        for r in 0..R {
+-                            acc[r] = _mm512_dpbusd_epi32(acc[r], lo, a8(r, k0));
+-                            acc[r] = _mm512_dpbusd_epi32(acc[r], hi, a8(r, k0 + 8));
+-                        }
+-                    } else {
+-                        let u = _mm512_xor_si512(v, m80);
+-                        for r in 0..R {
+-                            acc[r] = _mm512_dpbusd_epi32(acc[r], u, a8(r, k0));
+-                        }
+-                    }
+-                }
+-                let sw8 = _mm256_loadu_ps(sw.add(c * 8));
+-                for r in 0..R {
+-                    // lane pairs added: output o in the low half of 64-bit lane o
+-                    let d = _mm512_cvtepi64_epi32(_mm512_add_epi32(acc[r], _mm512_srli_epi64::<32>(acc[r])));
+-                    let i = (r0 + r) * ng + c;
+-                    f[r] = step::<INT4>(f[r], d, *act.sum.as_ptr().add(i), *act.s.as_ptr().add(i), sw8);
+-                }
+-            }
+-            // + bias, the first c columns of rows r0.. (o at row r0)
+-            let mask = ((1u32 << c) - 1) as __mmask8;
+-            let b = _mm256_maskz_loadu_ps(mask, init);
+-            for r in 0..R {
+-                _mm256_mask_storeu_ps(o.add(r * stride), mask, _mm256_add_ps(f[r], b));
+-            }
+-        }
+-    }
+-
+-    /// `ActX::new` on AVX-512 (g a multiple of 16): per group absmax (NaN skipped, as `max`), codes rounded half away
+-    /// from zero and truncated (`vcvttps2dq`: the same integers as `quant8`, |v| <= 127.5), their sum.
+-    #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl,avx2,fma")]
+-    pub unsafe fn act_avx512(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i8], s: &mut [f32], sum: &mut [i32]) {
+-        let ng = k / g;
+-        assert!(g % 16 == 0 && a.len() >= m * k && q.len() >= m * k && s.len() >= m * ng && sum.len() >= m * ng);
+-        // SAFETY: every access is inside the m x k (q, a) and m x ng (s, sum) asserted above.
+-        unsafe {
+-            let (ap, qp) = (a.as_ptr(), q.as_mut_ptr());
+-            let (half, sign) = (_mm512_set1_ps(0.5), _mm512_set1_ps(-0.0));
+-            for i in 0..m * ng {
+-                let x = ap.add(i * g);
+-                let mut mx = _mm512_setzero_ps();
+-                for j in (0..g).step_by(16) {
+-                    // max(v, mx) is mx when v is NaN
+-                    mx = _mm512_max_ps(_mm512_andnot_ps(sign, _mm512_loadu_ps(x.add(j))), mx);
+-                }
+-                let max = _mm512_reduce_max_ps(mx);
+-                let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+-                let vi = _mm512_set1_ps(inv);
+-                let mut sm = _mm512_setzero_si512();
+-                for j in (0..g).step_by(16) {
+-                    let r = _mm512_mul_ps(_mm512_loadu_ps(x.add(j)), vi);
+-                    let y = _mm512_add_ps(r, _mm512_or_ps(half, _mm512_and_ps(r, sign)));
+-                    let t = _mm512_cvttps_epi32(y);
+-                    sm = _mm512_add_epi32(sm, t);
+-                    _mm_storeu_si128(qp.add(i * g + j) as *mut _, _mm512_cvtepi32_epi8(t));
+-                }
+-                *s.get_unchecked_mut(i) = max / 127.0;
+-                *sum.get_unchecked_mut(i) = _mm512_reduce_add_epi32(sm);
+-            }
+-        }
+-    }
+-
+-    /// `act_avx512` on AVX (integer steps on xmm halves).
+-    #[target_feature(enable = "avx")]
+-    pub unsafe fn act_avx(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i8], s: &mut [f32], sum: &mut [i32]) {
+-        let ng = k / g;
+-        assert!(g % 16 == 0 && a.len() >= m * k && q.len() >= m * k && s.len() >= m * ng && sum.len() >= m * ng);
+-        // SAFETY: as `act_avx512`.
+-        unsafe {
+-            let (ap, qp) = (a.as_ptr(), q.as_mut_ptr());
+-            let (half, sign) = (_mm256_set1_ps(0.5), _mm256_set1_ps(-0.0));
+-            for i in 0..m * ng {
+-                let x = ap.add(i * g);
+-                let mut mx = [_mm256_setzero_ps(); 2];
+-                for j in (0..g).step_by(16) {
+-                    for h in 0..2 {
+-                        mx[h] = _mm256_max_ps(_mm256_andnot_ps(sign, _mm256_loadu_ps(x.add(j + 8 * h))), mx[h]);
+-                    }
+-                }
+-                // every lane is a non-NaN value >= 0: the maximum in any order
+-                let m8 = _mm256_max_ps(mx[0], mx[1]);
+-                let m4 = _mm_max_ps(_mm256_castps256_ps128(m8), _mm256_extractf128_ps::<1>(m8));
+-                let m2 = _mm_max_ps(m4, _mm_movehl_ps(m4, m4));
+-                let max = _mm_cvtss_f32(_mm_max_ss(m2, _mm_shuffle_ps::<1>(m2, m2)));
+-                let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+-                let vi = _mm256_set1_ps(inv);
+-                let mut s4 = _mm_setzero_si128();
+-                for j in (0..g).step_by(16) {
+-                    // codes 0..4, 4..8, 8..12, 12..16
+-                    let mut t = [_mm_setzero_si128(); 4];
+-                    for h in 0..2 {
+-                        let r = _mm256_mul_ps(_mm256_loadu_ps(x.add(j + 8 * h)), vi);
+-                        let c = _mm256_cvttps_epi32(_mm256_add_ps(r, _mm256_or_ps(half, _mm256_and_ps(r, sign))));
+-                        (t[2 * h], t[2 * h + 1]) = (_mm256_castsi256_si128(c), _mm256_extractf128_si256::<1>(c));
+-                    }
+-                    s4 = _mm_add_epi32(s4, _mm_add_epi32(_mm_add_epi32(t[0], t[1]), _mm_add_epi32(t[2], t[3])));
+-                    // int32 -> int16 -> int8; |t| <= 127
+-                    let p8 = _mm_packs_epi16(_mm_packs_epi32(t[0], t[1]), _mm_packs_epi32(t[2], t[3]));
+-                    _mm_storeu_si128(qp.add(i * g + j) as *mut _, p8);
+-                }
+-                *s.get_unchecked_mut(i) = max / 127.0;
+-                let s2 = _mm_add_epi32(s4, _mm_unpackhi_epi64(s4, s4));
+-                *sum.get_unchecked_mut(i) = _mm_cvtsi128_si32(_mm_add_epi32(s2, _mm_shuffle_epi32::<1>(s2)));
+-            }
+-        }
+-    }
+-
+     /// `kernel_q8` (non-aarch64) for R rows x P consecutive panels (q: P x k x NR codes, sc, init: P x NR) on
+     /// AVX-512, the PR sums independent; per output the same operations in the same order: the same bits.
+     #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl,avx2,fma")]
+@@ -4964,423 +4896,6 @@ mod x86 {
+         }
+     }
+ 
+-    /// `int512` for two panels (w, w + pb) at once: 16 outputs per zmm, the activation broadcasts and the group ends
+-    /// shared. The same integer sums and float steps per output: the same bits.
+-    #[inline(always)]
+-    #[allow(clippy::too_many_arguments)]
+-    unsafe fn int512x2<const R: usize, const INT4: bool, const _V: bool>(act: &super::ActX, r0: usize, w: *const u8, pb: usize, sw: *const f32, swb: *const f32, g: usize, o: *mut f32, stride: usize, init: *const f32, c: usize) {
+-        let (k, ng) = (act.k, act.ng);
+-        let ks = if INT4 { 16 } else { 8 };
+-        // SAFETY: rows r0..r0 + R of act (the caller checks), two panels of w and their ng x 8 scales each.
+-        unsafe {
+-            let aq = act.q.as_ptr().add(r0 * k);
+-            let (m0f, m88, m80) = (_mm512_set1_epi8(0x0f), _mm512_set1_epi8(0x88u8 as i8), _mm512_set1_epi8(0x80u8 as i8));
+-            // the low and high 32-bit lane of every 64-bit lane, panel a then panel b
+-            let ev = _mm512_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
+-            let od = _mm512_setr_epi32(1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31);
+-            let mut f = [_mm512_setzero_ps(); R];
+-            for c in 0..ng {
+-                let mut acc = [[_mm512_setzero_si512(); 2]; R];
+-                // one or two rows: the blocks alternate between two sets of sums, so the vpdpbusd are not one chain
+-                // (integer sums: exact in any order)
+-                let mut acc2 = [[_mm512_setzero_si512(); 2]; R];
+-                macro_rules! blk {
+-                    ($b:expr, $acc:ident) => {{
+-                        let (b, acc) = ($b, &mut $acc);
+-                        let k0 = b * ks;
+-                        let a8 = |r: usize, kk: usize| _mm512_set1_epi64((aq.add(r * k + kk) as *const i64).read_unaligned());
+-                        let v = [_mm512_loadu_si512(w.add(b * 64) as *const _), _mm512_loadu_si512(w.add(pb + b * 64) as *const _)];
+-                        if INT4 {
+-                            let v = v.map(|v| _mm512_xor_si512(v, m88));
+-                            let lo = v.map(|v| _mm512_and_si512(v, m0f));
+-                            let hi = v.map(|v| _mm512_and_si512(_mm512_srli_epi16::<4>(v), m0f));
+-                            for r in 0..R {
+-                                let (x, y) = (a8(r, k0), a8(r, k0 + 8));
+-                                for p in 0..2 {
+-                                    acc[r][p] = _mm512_dpbusd_epi32(acc[r][p], lo[p], x);
+-                                    acc[r][p] = _mm512_dpbusd_epi32(acc[r][p], hi[p], y);
+-                                }
+-                            }
+-                        } else {
+-                            let u = v.map(|v| _mm512_xor_si512(v, m80));
+-                            for r in 0..R {
+-                                let x = a8(r, k0);
+-                                for p in 0..2 {
+-                                    acc[r][p] = _mm512_dpbusd_epi32(acc[r][p], u[p], x);
+-                                }
+-                            }
+-                        }
+-                    }};
+-                }
+-                let (b0, b1) = (c * g / ks, (c + 1) * g / ks);
+-                if R <= 2 {
+-                    let mut b = b0;
+-                    while b + 2 <= b1 {
+-                        blk!(b, acc);
+-                        blk!(b + 1, acc2);
+-                        b += 2;
+-                    }
+-                    if b < b1 {
+-                        blk!(b, acc);
+-                    }
+-                    for r in 0..R {
+-                        for p in 0..2 {
+-                            acc[r][p] = _mm512_add_epi32(acc[r][p], acc2[r][p]);
+-                        }
+-                    }
+-                } else {
+-                    for b in b0..b1 {
+-                        blk!(b, acc);
+-                    }
+-                }
+-                let sw16 = _mm512_insertf32x8::<1>(_mm512_castps256_ps512(_mm256_loadu_ps(sw.add(c * 8))), _mm256_loadu_ps(swb.add(c * 8)));
+-                for r in 0..R {
+-                    let (x, y) = (acc[r][0], acc[r][1]);
+-                    let d = _mm512_add_epi32(_mm512_permutex2var_epi32(x, ev, y), _mm512_permutex2var_epi32(x, od, y));
+-                    let i = (r0 + r) * ng + c;
+-                    let (sum, sa) = (*act.sum.as_ptr().add(i), *act.s.as_ptr().add(i));
+-                    let d = _mm512_sub_epi32(d, _mm512_set1_epi32(if INT4 { 8 } else { 128 } * sum));
+-                    let d = if INT4 { _mm512_slli_epi32::<4>(d) } else { d };
+-                    f[r] = _mm512_add_ps(f[r], _mm512_mul_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(_mm512_set1_ps(sa), sw16)));
+-                }
+-            }
+-            let mask = ((1u32 << c) - 1) as __mmask16;
+-            let b = _mm512_maskz_loadu_ps(mask, init);
+-            for r in 0..R {
+-                _mm512_mask_storeu_ps(o.add(r * stride), mask, _mm512_add_ps(f[r], b));
+-            }
+-        }
+-    }
+-
+-    /// Group end: f + (d - offset x sum) (x 16 for int4) as f32 x (sa x sw).
+-    #[inline(always)]
+-    unsafe fn step<const INT4: bool>(f: __m256, d: __m256i, sum: i32, sa: f32, sw8: __m256) -> __m256 {
+-        // SAFETY: register-only AVX2.
+-        unsafe {
+-            let d = _mm256_sub_epi32(d, _mm256_set1_epi32(if INT4 { 8 } else { 128 } * sum));
+-            let d = if INT4 { _mm256_slli_epi32::<4>(d) } else { d };
+-            _mm256_add_ps(f, _mm256_mul_ps(_mm256_cvtepi32_ps(d), _mm256_mul_ps(_mm256_set1_ps(sa), sw8)))
+-        }
+-    }
+-
+-    /// acc + the 4-byte dot products of unsigned w and signed a per 32-bit lane: AVX-VNNI `vpdpbusd`, or AVX2
+-    /// `vpmaddubsw` + `vpmaddwd` (exact while w x a pairs fit int16: w <= 15, |a| <= 127 for int4).
+-    #[inline(always)]
+-    unsafe fn dp<const VNNI: bool>(acc: __m256i, w: __m256i, a: __m256i) -> __m256i {
+-        // SAFETY: register-only; the caller enables avxvnni when VNNI.
+-        unsafe {
+-            if VNNI {
+-                _mm256_dpbusd_avx_epi32(acc, w, a)
+-            } else {
+-                _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_maddubs_epi16(w, a), _mm256_set1_epi16(1)))
+-            }
+-        }
+-    }
+-
+-    /// int8 weights on plain AVX2: w + 128 x a overflows `vpmaddubsw`'s int16, so |w| x (a with w's sign) instead
+-    /// (pairs <= 2 x 128 x 127 < 2^15: exact); `wa` = |w|.
+-    #[inline(always)]
+-    unsafe fn dp8(acc: __m256i, wa: __m256i, w: __m256i, a: __m256i) -> __m256i {
+-        // SAFETY: register-only AVX2.
+-        unsafe { _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_maddubs_epi16(wa, _mm256_sign_epi8(a, w)), _mm256_set1_epi16(1))) }
+-    }
+-
+-    /// R rows x one panel on AVX2 / AVX-VNNI: per row two ymm (outputs 0..4, 4..8) of lane pairs.
+-    #[inline(always)]
+-    #[allow(clippy::too_many_arguments)]
+-    unsafe fn int256<const R: usize, const INT4: bool, const VNNI: bool>(act: &super::ActX, r0: usize, w: *const u8, sw: *const f32, g: usize, o: *mut f32, stride: usize, init: *const f32, c: usize) {
+-        let (k, ng) = (act.k, act.ng);
+-        let ks = if INT4 { 16 } else { 8 };
+-        // SAFETY: as `int512`.
+-        unsafe {
+-            let aq = act.q.as_ptr().add(r0 * k);
+-            let (m0f, m88, m80) = (_mm256_set1_epi8(0x0f), _mm256_set1_epi8(0x88u8 as i8), _mm256_set1_epi8(0x80u8 as i8));
+-            let mut f = [_mm256_setzero_ps(); R];
+-            let ones = _mm256_set1_epi16(1);
+-            let nb = g / ks;
+-            for c in 0..ng {
+-                let mut acc = [[_mm256_setzero_si256(); 2]; R];
+-                if INT4 && !VNNI && nb <= 4 {
+-                    // the whole group in int16 sums: no int32 accumulator alive across blocks (16 ymm registers)
+-                    let mut s16 = [[_mm256_setzero_si256(); 2]; R];
+-                    for b in c * nb..(c + 1) * nb {
+-                        let k0 = b * ks;
+-                        for h in 0..2 {
+-                            let v = _mm256_loadu_si256(w.add(b * 64 + 32 * h) as *const _);
+-                            let lo = _mm256_and_si256(_mm256_xor_si256(v, m88), m0f);
+-                            let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(_mm256_xor_si256(v, m88)), m0f);
+-                            for r in 0..R {
+-                                let x = _mm256_set1_epi64x((aq.add(r * k + k0) as *const i64).read_unaligned());
+-                                let y = _mm256_set1_epi64x((aq.add(r * k + k0 + 8) as *const i64).read_unaligned());
+-                                s16[r][h] = _mm256_add_epi16(s16[r][h], _mm256_add_epi16(_mm256_maddubs_epi16(lo, x), _mm256_maddubs_epi16(hi, y)));
+-                            }
+-                        }
+-                    }
+-                    for r in 0..R {
+-                        for h in 0..2 {
+-                            acc[r][h] = _mm256_madd_epi16(s16[r][h], ones);
+-                        }
+-                    }
+-                }
+-                let mut b = if INT4 && !VNNI && nb <= 4 { (c + 1) * nb } else { c * nb };
+-                while b < (c + 1) * nb {
+-                    // plain AVX2, int4: `vpmaddubsw` sums kept in int16 over up to 4 blocks (8 x 2 x 15 x 127 < 2^15)
+-                    let be = if INT4 && !VNNI { (b + 4).min((c + 1) * nb) } else { (c + 1) * nb };
+-                    let mut s16 = [[_mm256_setzero_si256(); 2]; R];
+-                    for b in b..be {
+-                        let k0 = b * ks;
+-                        let a8 = |r: usize, kk: usize| _mm256_set1_epi64x((aq.add(r * k + kk) as *const i64).read_unaligned());
+-                        for h in 0..2 {
+-                            let v = _mm256_loadu_si256(w.add(b * 64 + 32 * h) as *const _);
+-                            if INT4 {
+-                                let lo = _mm256_and_si256(_mm256_xor_si256(v, m88), m0f);
+-                                let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(_mm256_xor_si256(v, m88)), m0f);
+-                                for r in 0..R {
+-                                    if VNNI {
+-                                        acc[r][h] = dp::<true>(acc[r][h], lo, a8(r, k0));
+-                                        acc[r][h] = dp::<true>(acc[r][h], hi, a8(r, k0 + 8));
+-                                    } else {
+-                                        let p = _mm256_add_epi16(_mm256_maddubs_epi16(lo, a8(r, k0)), _mm256_maddubs_epi16(hi, a8(r, k0 + 8)));
+-                                        s16[r][h] = _mm256_add_epi16(s16[r][h], p);
+-                                    }
+-                                }
+-                            } else if VNNI {
+-                                let u = _mm256_xor_si256(v, m80);
+-                                for r in 0..R {
+-                                    acc[r][h] = dp::<true>(acc[r][h], u, a8(r, k0));
+-                                }
+-                            } else {
+-                                let va = _mm256_abs_epi8(v);
+-                                for r in 0..R {
+-                                    acc[r][h] = dp8(acc[r][h], va, v, a8(r, k0));
+-                                }
+-                            }
+-                        }
+-                    }
+-                    if INT4 && !VNNI {
+-                        for r in 0..R {
+-                            for h in 0..2 {
+-                                acc[r][h] = _mm256_add_epi32(acc[r][h], _mm256_madd_epi16(s16[r][h], ones));
+-                            }
+-                        }
+-                    }
+-                    b = be;
+-                }
+-                let sw8 = _mm256_loadu_ps(sw.add(c * 8));
+-                for r in 0..R {
+-                    // lane pairs added: [o0 o1 o4 o5 | o2 o3 o6 o7], then the 64-bit lanes in order
+-                    let d = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_hadd_epi32(acc[r][0], acc[r][1]));
+-                    let i = (r0 + r) * ng + c;
+-                    // plain AVX2 int8 (`dp8`) works on the codes themselves: no offset
+-                    let sum = if !INT4 && !VNNI { 0 } else { *act.sum.as_ptr().add(i) };
+-                    f[r] = step::<INT4>(f[r], d, sum, *act.s.as_ptr().add(i), sw8);
+-                }
+-            }
+-            // + bias, the first c columns of rows r0.. (o at row r0)
+-            if c == 8 {
+-                let b = _mm256_loadu_ps(init);
+-                for r in 0..R {
+-                    _mm256_storeu_ps(o.add(r * stride), _mm256_add_ps(f[r], b));
+-                }
+-            } else {
+-                let mut t = [0f32; 8];
+-                for r in 0..R {
+-                    _mm256_storeu_ps(t.as_mut_ptr(), f[r]);
+-                    for j in 0..c {
+-                        *o.add(r * stride + j) = t[j] + *init.add(j);
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    /// The int32 lane pairs of one output pair (the 16-byte quarter of each block at `wq`) over blocks b0..b1, for R
+-    /// rows of codes at `aq` (k apart): `int256`'s integer steps on xmm.
+-    #[inline(always)]
+-    unsafe fn pair128<const R: usize, const INT4: bool>(aq: *const i8, k: usize, wq: *const u8, b0: usize, b1: usize) -> [__m128i; R] {
+-        let ks = if INT4 { 16 } else { 8 };
+-        // SAFETY: the caller's aq holds R rows of k codes and wq the blocks b0..b1 (64 bytes apart).
+-        unsafe {
+-            let (m0f, m88, ones) = (_mm_set1_epi8(0x0f), _mm_set1_epi8(0x88u8 as i8), _mm_set1_epi16(1));
+-            // a row's 8 codes at kk in both 64-bit lanes
+-            let a8 = |r: usize, kk: usize| _mm_set1_epi64x((aq.add(r * k + kk) as *const i64).read_unaligned());
+-            let mut acc = [_mm_setzero_si128(); R];
+-            let mut b = b0;
+-            while b < b1 {
+-                if INT4 {
+-                    // `vpmaddubsw` sums kept in int16 over up to 4 blocks, as `int256`
+-                    let be = (b + 4).min(b1);
+-                    let mut s16 = [_mm_setzero_si128(); R];
+-                    for b in b..be {
+-                        let v = _mm_xor_si128(_mm_loadu_si128(wq.add(b * 64) as *const _), m88);
+-                        let (lo, hi) = (_mm_and_si128(v, m0f), _mm_and_si128(_mm_srli_epi16::<4>(v), m0f));
+-                        for r in 0..R {
+-                            let p = _mm_add_epi16(_mm_maddubs_epi16(lo, a8(r, b * ks)), _mm_maddubs_epi16(hi, a8(r, b * ks + 8)));
+-                            s16[r] = _mm_add_epi16(s16[r], p);
+-                        }
+-                    }
+-                    for r in 0..R {
+-                        acc[r] = _mm_add_epi32(acc[r], _mm_madd_epi16(s16[r], ones));
+-                    }
+-                    b = be;
+-                } else {
+-                    // `dp8`: |w| x (a with w's sign)
+-                    let v = _mm_loadu_si128(wq.add(b * 64) as *const _);
+-                    let va = _mm_abs_epi8(v);
+-                    for r in 0..R {
+-                        acc[r] = _mm_add_epi32(acc[r], _mm_madd_epi16(_mm_maddubs_epi16(va, _mm_sign_epi8(a8(r, b * ks), v)), ones));
+-                    }
+-                    b += 1;
+-                }
+-            }
+-            acc
+-        }
+-    }
+-
+-    /// `int256` (plain AVX2) on xmm, for AVX without AVX2: a 16-byte quarter of a block is one output pair, so per row
+-    /// and half of the panel (outputs 0..4, 4..8) the integer sums of its two pairs, then one float step.
+-    #[inline(always)]
+-    #[allow(clippy::too_many_arguments)]
+-    unsafe fn int128<const R: usize, const INT4: bool, const _V: bool>(act: &super::ActX, r0: usize, w: *const u8, sw: *const f32, g: usize, o: *mut f32, stride: usize, init: *const f32, c: usize) {
+-        let (k, ng) = (act.k, act.ng);
+-        let nb = g / if INT4 { 16 } else { 8 };
+-        // SAFETY: as `int512`.
+-        unsafe {
+-            let aq = act.q.as_ptr().add(r0 * k);
+-            let mut f = [[_mm_setzero_ps(); 2]; R];
+-            for c in 0..ng {
+-                for half in 0..2 {
+-                    let acc: [[__m128i; R]; 2] = core::array::from_fn(|pair| pair128::<R, INT4>(aq, k, w.add(16 * (2 * half + pair)), c * nb, (c + 1) * nb));
+-                    let sw4 = _mm_loadu_ps(sw.add(c * 8 + 4 * half));
+-                    for r in 0..R {
+-                        // lane pairs added: outputs 4 half .. 4 half + 4 in order
+-                        let d = _mm_hadd_epi32(acc[0][r], acc[1][r]);
+-                        let i = (r0 + r) * ng + c;
+-                        // `step`; int8 (`dp8`) works on the codes themselves: no offset
+-                        let d = if INT4 { _mm_slli_epi32::<4>(_mm_sub_epi32(d, _mm_set1_epi32(8 * *act.sum.as_ptr().add(i)))) } else { d };
+-                        let s = _mm_mul_ps(_mm_set1_ps(*act.s.as_ptr().add(i)), sw4);
+-                        f[r][half] = _mm_add_ps(f[r][half], _mm_mul_ps(_mm_cvtepi32_ps(d), s));
+-                    }
+-                }
+-            }
+-            // + bias, the first c columns of rows r0.. (o at row r0)
+-            let mut t = [0f32; 8];
+-            for r in 0..R {
+-                _mm_storeu_ps(t.as_mut_ptr(), f[r][0]);
+-                _mm_storeu_ps(t.as_mut_ptr().add(4), f[r][1]);
+-                for j in 0..c {
+-                    *o.add(r * stride + j) = t[j] + *init.add(j);
+-                }
+-            }
+-        }
+-    }
+-
+-    /// `kern::<rows, int4, extra...>(args)` for rows 1..=8.
+-    macro_rules! int_rows {
+-        ($rows:expr, $int4:expr, $kern:ident, $v:tt, $args:tt) => {
+-            int_rows!(@ $rows, $int4, $kern, $v, $args, 1 2 3 4 5 6 7 8)
+-        };
+-        (@ $rows:expr, $int4:expr, $kern:ident, $v:tt, $args:tt, $($r:literal)*) => {
+-            match ($rows, $int4) {
+-                $(($r, true) => $kern::<$r, true, $v> $args,
+-                ($r, false) => $kern::<$r, false, $v> $args,)*
+-                _ => unreachable!(),
+-            }
+-        };
+-    }
+-
+-    /// Panels jp0..jp1 of q times all rows of `act` into o (row r at r * stride, panel jp at (jp - jp0) * 8, the first
+-    /// `cols` columns), + init (bias per output).
+-    #[allow(clippy::too_many_arguments)]
+-    pub fn int(kern: super::IntX86, q: &super::Quant, act: &super::ActX, init: &[f32], jp0: usize, jp1: usize, cols: usize, o: &mut [f32], stride: usize) {
+-        let m = act.rows();
+-        assert!(m == 0 || o.len() >= (m - 1) * stride + cols);
+-        // SAFETY: o holds the m rows of cols values (asserted).
+-        unsafe { int_raw(kern, q, act, init, jp0, jp1, cols, o.as_mut_ptr(), stride) }
+-    }
+-
+-    /// `int` into a raw o: tasks writing disjoint columns of the same rows.
+-    ///
+-    /// # Safety
+-    /// o must be valid for writes of the m rows of `cols` values (row r at r * stride), not read or written by anyone
+-    /// else meanwhile.
+-    #[allow(clippy::too_many_arguments)]
+-    pub unsafe fn int_raw(kern: super::IntX86, q: &super::Quant, act: &super::ActX, init: &[f32], jp0: usize, jp1: usize, cols: usize, o: *mut f32, stride: usize) {
+-        let m = act.rows();
+-        let (ng, pb) = (q.k / q.group, q.panel_bytes());
+-        assert!(act.k == q.k && act.ng == ng && jp1 <= q.n.div_ceil(8) && init.len() >= jp1 * 8 && cols <= (jp1 - jp0) * 8);
+-        macro_rules! drive {
+-            ($name:ident, $feat:literal, $kern:ident, $v:tt, $mr:literal) => {{
+-                #[target_feature(enable = $feat)]
+-                #[allow(clippy::too_many_arguments)]
+-                fn $name(q: &super::Quant, act: &super::ActX, init: &[f32], jp0: usize, jp1: usize, cols: usize, o: *mut f32, stride: usize, m: usize, ng: usize, pb: usize) {
+-                    for jp in jp0..jp1 {
+-                        let c0 = (jp - jp0) * 8;
+-                        if c0 >= cols {
+-                            break;
+-                        }
+-                        let c = (cols - c0).min(8);
+-                        let mut i = 0;
+-                        while i < m {
+-                            let rows = (m - i).min($mr);
+-                            // SAFETY: rows i..i + rows of act, panel jp, c columns of `rows` rows of o from (i, c0)
+-                            // (asserted by `int`), init's 8 values from jp * 8.
+-                            unsafe {
+-                                let (w, sw) = (q.w.as_ptr().add(jp * pb), q.s.as_ptr().add(jp * ng * 8));
+-                                let (op, ip) = (o.add(i * stride + c0), init.as_ptr().add(jp * 8));
+-                                int_rows!(rows, q.int4, $kern, $v, (act, i, w, sw, q.group, op, stride, ip, c));
+-                            }
+-                            i += rows;
+-                        }
+-                    }
+-                }
+-                // SAFETY: `kern` was picked for this CPU (`int_x86`).
+-                unsafe { $name(q, act, init, jp0, jp1, cols, o, stride, m, ng, pb) }
+-            }};
+-        }
+-        match kern {
+-            super::IntX86::Avx512Vnni => {
+-                #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512vnni,avx2,fma")]
+-                #[allow(clippy::too_many_arguments)]
+-                fn d512(q: &super::Quant, act: &super::ActX, init: &[f32], jp0: usize, jp1: usize, cols: usize, o: *mut f32, stride: usize, m: usize, ng: usize, pb: usize) {
+-                    const MR: usize = 6;
+-                    let mut jp = jp0;
+-                    while jp < jp1 {
+-                        let c0 = (jp - jp0) * 8;
+-                        if c0 >= cols {
+-                            break;
+-                        }
+-                        // two panels when both are in range
+-                        let two = jp + 1 < jp1 && c0 + 8 < cols;
+-                        let c = (cols - c0).min(if two { 16 } else { 8 });
+-                        let mut i = 0;
+-                        while i < m {
+-                            let rows = (m - i).min(if two { MR } else { 8 });
+-                            // SAFETY: rows i..i + rows of act, panels jp (and jp + 1), c columns of `rows` rows of o
+-                            // from (i, c0) (asserted by `int`), the c values of init from jp * 8.
+-                            unsafe {
+-                                let (w, sw) = (q.w.as_ptr().add(jp * pb), q.s.as_ptr().add(jp * ng * 8));
+-                                let (op, ip) = (o.add(i * stride + c0), init.as_ptr().add(jp * 8));
+-                                if two {
+-                                    int_rows!(rows, q.int4, int512x2, true, (act, i, w, pb, sw, sw.add(ng * 8), q.group, op, stride, ip, c));
+-                                } else {
+-                                    int_rows!(rows, q.int4, int512, true, (act, i, w, sw, q.group, op, stride, ip, c));
+-                                }
+-                            }
+-                            i += rows;
+-                        }
+-                        jp += if two { 2 } else { 1 };
+-                    }
+-                }
+-                // SAFETY: `kern` was picked for this CPU (`int_x86`).
+-                unsafe { d512(q, act, init, jp0, jp1, cols, o, stride, m, ng, pb) }
+-            }
+-            super::IntX86::AvxVnni => drive!(dvnni, "avxvnni,avx2,fma", int256, true, 4),
+-            super::IntX86::Avx2 => drive!(d256, "avx2,fma", int256, false, 4),
+-            super::IntX86::Avx => drive!(d128, "avx", int128, false, 4),
+-        }
+-    }
+-
+     /// `super::widen8` on AVX2: every 64-byte block (8 outputs x 8 bytes, in pairs) transposed in registers to 8
+     /// vectors of one byte of each output, widened to f32 and scaled (the same product: the same bits).
+     #[target_feature(enable = "avx2,fma")]
+@@ -5414,6 +4929,26 @@ mod x86 {
+ mod tests {
+     use super::*;
+ 
++    #[cfg(target_arch = "x86_64")]
++    #[test]
++    fn x86_swoosh_same_bits() {
++        let plain = |v: f32, shift: f32, c: f32| {
++            let y = v - shift;
++            y.max(0.0) + ln(1.0 + exp(-y.abs())) - 0.08 * v - c
++        };
++        // every 97th f32 of both signs up to 256, and the largest ones
++        let mut x: Vec<f32> = (0..=256f32.to_bits()).step_by(97).flat_map(|b| [f32::from_bits(b), -f32::from_bits(b)]).collect();
++        x.extend([1.0, 4.0, 1e30, -1e30, f32::MAX, f32::MIN, f32::INFINITY, f32::MIN_POSITIVE]);
++        for (shift, c) in [(4.0, 0.035), (1.0, 0.313_261_7)] {
++            let mut y = x.clone();
++            let n = x86_math::swoosh(&mut y, shift, c);
++            for (x, y) in x[..n].iter().zip(&y) {
++                let p = plain(*x, shift, c);
++                assert!(p.to_bits() == y.to_bits() || p.is_nan() && y.is_nan(), "{x}: {p} {y}");
++            }
++        }
++    }
++
+     fn rnd(seed: &mut u64) -> f32 {
+         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+         ((*seed >> 33) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0
+@@ -5531,6 +5066,7 @@ mod tests {
+     #[cfg(all(target_arch = "x86_64", feature = "std"))]
+     #[test]
+     fn x86_int_same_bits() {
++        use x86_int::IntX86;
+         if x86() < X86::Avx {
+             return;
+         }
+@@ -5545,10 +5081,11 @@ mod tests {
+             kerns.push(IntX86::Avx512Vnni);
+         }
+         let mut seed = 13;
+-        for &(m, n, k, g, int4) in &[(1, 8, 64, 64, true), (5, 19, 128, 64, true), (33, 40, 512, 64, true), (3, 13, 512, 512, false), (36, 24, 96, 32, false), (2, 7, 32, 16, true), (17, 70, 1152, 1152, true), (9, 16, 64, 32, false), (1, 32, 512, 512, false), (2, 24, 1024, 64, true), (1, 40, 96, 32, false), (2, 16, 48, 48, true), (3, 9, 160, 80, true), (7, 21, 192, 96, true), (2, 11, 64, 32, false)] {
++        for &(m, n, k, g, int4) in &[(1, 8, 64, 64, true), (5, 19, 128, 64, true), (33, 40, 512, 64, true), (3, 13, 512, 512, false), (36, 24, 96, 32, false), (2, 7, 32, 16, true), (17, 70, 1152, 1152, true), (9, 16, 64, 32, false), (1, 32, 512, 512, false), (2, 24, 1024, 64, true), (1, 40, 96, 32, false), (2, 16, 48, 48, true), (3, 9, 160, 80, true), (7, 21, 192, 96, true), (2, 11, 64, 32, false), (4, 88, 512, 512, false), (12, 50, 256, 64, true), (13, 9, 64, 32, true), (25, 17, 128, 128, false), (1, 130, 128, 64, true), (6, 24, 64, 64, true), (4, 100, 192, 64, true)] {
+             let codes: Vec<i8> = (0..n * k).map(|_| (rnd(&mut seed) * if int4 { 8.0 } else { 128.0 }).floor().clamp(if int4 { -8.0 } else { -128.0 }, if int4 { 7.0 } else { 127.0 }) as i8).collect();
+             let scales: Vec<f32> = (0..n * k / g).map(|_| 0.01 + rnd(&mut seed).abs() * 0.05).collect();
+-            let q = Quant::new(n, k, g, int4, |j, p| codes[j * k + p], |j, c| scales[j * (k / g) + c]);
++            // both layouts: the portable product reads one, the x86-64 kernels the other
++            let [q, qx] = [Lay::Pair, Lay::Dot4].map(|lay| Quant::with_layout(n, k, g, int4, lay, |j, p| codes[j * k + p], |j, c| scales[j * (k / g) + c]));
+             let a: Vec<f32> = (0..m * k).map(|i| if i % 97 == 3 { 0.0 } else { rnd(&mut seed) * 3.0 }).collect();
+             let bias: Vec<f32> = (0..n).map(|_| rnd(&mut seed)).collect();
+             // the portable product, kernel call by kernel call
+@@ -5569,13 +5106,13 @@ mod tests {
+                     }
+                 }
+             }
+-            let ax = ActX::new(&a, m, k, g);
+             let np = n.div_ceil(8);
+             let mut init = vec![0f32; np * 8];
+             init[..n].copy_from_slice(&bias);
+             for &kern in &kerns {
+                 let mut got = vec![0f32; m * n];
+-                x86::int(kern, &q, &ax, &init, 0, np, n, &mut got, n);
++                let ax = x86_int::Act::new(kern, int4, &a, m, k, g);
++                x86_int::int(kern, &qx, &ax, &init, 0, np, n, &mut got, n);
+                 for i in 0..m * n {
+                     assert_eq!(got[i].to_bits(), want[i].to_bits(), "{kern:?} m{m} n{n} k{k} g{g} int4 {int4} [{i}]: {} vs {}", got[i], want[i]);
+                 }
+@@ -5592,7 +5129,7 @@ mod tests {
+         // max 127: inv 1, so v * inv is v exactly
+         let mut a: Vec<f32> = vec![127.0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 126.5, -126.5, 0.49999997, -0.49999997, 3.0, -127.0, 0.0, 64.5];
+         a.extend((0..48).map(|_| rnd(&mut seed) * 127.0));
+-        let ax = ActX::new(&a, 1, 64, 16);
++        let ax = x86_int::Act::new(x86_int::IntX86::AvxVnni, true, &a, 1, 64, 16);
+         for c in 0..4 {
+             let x = &a[c * 16..(c + 1) * 16];
+             let max = absmax(x);
+@@ -5601,7 +5138,7 @@ mod tests {
+             quant8(&x[..8], inv, &mut want[..8]);
+             quant8(&x[8..], inv, &mut want[8..]);
+             assert_eq!(&ax.q[c * 16..(c + 1) * 16], &want, "group {c}");
+-            assert_eq!(ax.sum[c], want.iter().map(|&v| v as i32).sum::<i32>());
++            assert_eq!(ax.off[c], -8 * want.iter().map(|&v| v as i32).sum::<i32>());
+         }
+         // both x86 routines against `quant8` per group: codes, sums, scales
+         for &(m, k, g) in &[(1, 64, 16), (3, 384, 64), (5, 512, 512), (2, 96, 32), (4, 1152, 1152)] {
+@@ -5613,7 +5150,7 @@ mod tests {
+                 }
+                 let (mut q, mut s, mut sum) = (vec![0i8; m * k], vec![0f32; m * ng], vec![0i32; m * ng]);
+                 unsafe {
+-                    if lvl == X86::Avx512 { x86::act_avx512(&a, m, k, g, &mut q, &mut s, &mut sum) } else { x86::act_avx(&a, m, k, g, &mut q, &mut s, &mut sum) }
++                    if lvl == X86::Avx512 { x86_int::act_avx512(&a, m, k, g, &mut q, &mut s, &mut sum) } else { x86_int::act_avx(&a, m, k, g, &mut q, &mut s, &mut sum) }
+                 }
+                 for i in 0..m * ng {
+                     let x = &a[i * g..(i + 1) * g];
+@@ -5679,7 +5216,7 @@ mod tests {
+         for &(m, n, k, g, int4) in &[(1, 2080, 512, 512, false), (4, 2048, 512, 512, false), (16, 1536, 512, 64, true), (300, 768, 256, 64, true), (77, 384, 128, 128, false)] {
+             let codes: Vec<i8> = (0..n * k).map(|_| (rnd(&mut seed) * 7.9).floor() as i8).collect();
+             let sc: Vec<f32> = (0..n * k / g).map(|_| 0.01 + rnd(&mut seed).abs() * 0.05).collect();
+-            let q = Quant::with_layout(n, k, g, int4, Lay::Pair, |j, p| codes[j * k + p], |j, c| sc[j * (k / g) + c]);
++            let q = Quant::with_layout(n, k, g, int4, if path() == Path::X86 { Lay::Dot4 } else { Lay::Pair }, |j, p| codes[j * k + p], |j, c| sc[j * (k / g) + c]);
+             let qf = QuantF::new_as(n, k, false, |j, p| codes[j * k + p], |j| sc[j * (k / g)]);
+             if cfg!(target_arch = "aarch64") && path() != Path::F32 {
+                 let qw = QuantF::new_as(n, k, true, |j, p| codes[j * k + p], |j| sc[j * (k / g)]);
+@@ -5811,7 +5348,7 @@ mod tests {
+         for &(m, n, k, g, int4) in &[(1, 8, 64, 64, true), (5, 19, 128, 64, true), (16, 40, 512, 64, true), (3, 13, 512, 512, false), (8, 24, 96, 32, false), (2, 7, 32, 16, true), (11, 1536, 256, 128, true)] {
+             let codes: Vec<i8> = (0..n * k).map(|_| (rnd(&mut seed) * if int4 { 8.0 } else { 127.0 }).floor().clamp(if int4 { -8.0 } else { -127.0 }, if int4 { 7.0 } else { 127.0 }) as i8).collect();
+             let scales: Vec<f32> = (0..n * k / g).map(|_| 0.01 + rnd(&mut seed).abs() * 0.05).collect();
+-            let q = Quant::new(n, k, g, int4, |j, p| codes[j * k + p], |j, c| scales[j * (k / g) + c]);
++            let q = Quant::with_layout(n, k, g, int4, Lay::Pair, |j, p| codes[j * k + p], |j, c| scales[j * (k / g) + c]);
+             let a: Vec<f32> = (0..m * k).map(|_| rnd(&mut seed)).collect();
+             let bias: Vec<f32> = (0..n).map(|_| rnd(&mut seed)).collect();
+             let mut want = vec![0f32; m * n];
+diff --git a/src/lib.rs b/src/lib.rs
+index 1928d30..142dc6a 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -42,10 +42,19 @@
+ #[macro_use] // vec! in every module, also without std
+ extern crate alloc;
+ 
++// (first: its macro is used in the others)
++#[cfg(feature = "prof")]
++#[doc(hidden)]
++pub mod prof;
++#[cfg(not(feature = "prof"))]
++mod prof;
++
+ mod compat;
+ mod context;
+ mod fbank;
+ mod kernels;
++#[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++mod map;
+ pub mod lid;
+ mod model;
+ #[cfg(feature = "c-api")]
+@@ -177,6 +186,26 @@ impl Models {
+         })
+     }
+ 
++    /// `load_file`, but the int4 weights stay in the file, mapped into memory, and are unpacked panel by panel as they
++    /// are used (x86-64 with AVX2; elsewhere the same as `load_file`). About half the private memory and a faster start,
++    /// the same results.
++    ///
++    /// # Safety
++    /// Nobody may change or cut short the recognizer's file while these models live (replacing it by renaming another
++    /// file over it is fine on Unix; Windows refuses all of these).
++    #[cfg(feature = "std")]
++    #[allow(unsafe_code)]
++    pub unsafe fn load_file_mapped(asr: impl AsRef<std::path::Path>, vad: impl AsRef<std::path::Path>) -> Result<Models, &'static str> {
++        let vad_bytes = std::fs::read(vad).map_err(|_| "vad file: cannot read")?;
++        Ok(Models {
++            // SAFETY: the caller's.
++            asr: unsafe { crate::model::Model::from_file_mapped(asr.as_ref())? },
++            vad: Vad::from_onnx(&vad_bytes)?,
++            para: None,
++            exec: None,
++        })
++    }
++
+     /// Bind an optional `tinypar` paragraph / line-break model (`.tpar`, uncompressed). `None` disables paragraphing.
+     pub fn set_para(&mut self, para: Option<&[u8]>) -> Result<(), &'static str> {
+         self.para = match para {
+@@ -248,8 +277,9 @@ impl Models {
+ 
+     /// P(the speaker has finished) at the end of `turn` (the audio since the last sentence end, with the pause); None
+     /// without the head or for a turn too short to decode.
+-    fn eou(&self, turn: &[f32], lang: usize) -> Option<f32> {
+-        self.asr.full_head(turn, lang).1
++    /// `front`: see [`model::Model::full`].
++    fn eou(&self, turn: &[f32], lang: usize, front: Option<&mut model::FrontCache>, steps: &mut model::Steps) -> Option<f32> {
++        self.asr.full_head(turn, lang, front, steps).1
+     }
+ }
+ 
+diff --git a/src/lid/mod.rs b/src/lid/mod.rs
+index 9b950bf..06be440 100644
+--- a/src/lid/mod.rs
++++ b/src/lid/mod.rs
+@@ -170,16 +170,13 @@ impl<'a> Reader<'a> {
+                 let packed = self.take(n / 2)?;
+                 if cols % group == 0 && group % 16 == 0 {
+                     let gpr = cols / group;
+-                    let q = Quant::new(
++                    let q = Quant::from_rows(
+                         rows,
+                         cols,
+                         group,
+                         true,
+-                        |j, kk| {
+-                            let i = j * cols + kk;
+-                            let b = packed[i / 2];
+-                            (if i % 2 == 0 { b & 15 } else { b >> 4 }) as i8 - 8
+-                        },
++                        // (cols is even: a multiple of the group)
++                        |j, r| crate::model::nibbles(&packed[j * cols / 2..], r),
+                         |j, c| scales[j * gpr + c],
+                     );
+                     Ok(Weight::Int(q))
+@@ -241,12 +238,12 @@ impl<'a> Reader<'a> {
+         bias[2 * d..].copy_from_slice(&v_b);
+         let w = if k0 == 1 && k1 == 1 && k2 == 1 && g0 == g1 && g0 == g2 && d % g0 == 0 && g0 % 16 == 0 {
+             let gpr = d / g0;
+-            let q = Quant::new(
++            let q = Quant::from_rows(
+                 3 * d,
+                 d,
+                 g0,
+                 true,
+-                |j, kk| {
++                |j, r| {
+                     let (pk, jj) = if j < d {
+                         (p0, j)
+                     } else if j < 2 * d {
+@@ -254,9 +251,7 @@ impl<'a> Reader<'a> {
+                     } else {
+                         (p2, j - 2 * d)
+                     };
+-                    let i = jj * d + kk;
+-                    let b = pk[i / 2];
+-                    (if i % 2 == 0 { b & 15 } else { b >> 4 }) as i8 - 8
++                    crate::model::nibbles(&pk[jj * d / 2..], r)
+                 },
+                 |j, c| {
+                     if j < d {
+diff --git a/src/map.rs b/src/map.rs
+new file mode 100644
+index 0000000..f4e687c
+--- /dev/null
++++ b/src/map.rs
+@@ -0,0 +1,126 @@
++//! A file mapped read-only (x86-64 Windows and Unix), for weights the kernels read where they are: the pages belong to
++//! the system's file cache, which every process with the same file shares and which it can drop without writing.
++
++use alloc::sync::Arc;
++use std::fs::File;
++
++pub struct Map {
++    p: *const u8,
++    len: usize,
++}
++
++// SAFETY: read-only memory, valid until the drop.
++#[allow(unsafe_code)]
++unsafe impl Send for Map {}
++#[allow(unsafe_code)]
++unsafe impl Sync for Map {}
++
++impl Map {
++    /// The whole of `file`, which nobody may change or cut short while it is mapped (Windows refuses to).
++    ///
++    /// # Safety
++    /// That.
++    #[allow(unsafe_code)]
++    pub unsafe fn new(file: &File) -> Option<Map> {
++        let len = usize::try_from(file.metadata().ok()?.len()).ok().filter(|&n| n > 0 && n <= isize::MAX as usize)?;
++        // SAFETY: an open file and its length.
++        let p = unsafe { sys::map(file, len) }?;
++        Some(Map { p, len })
++    }
++}
++
++impl core::ops::Deref for Map {
++    type Target = [u8];
++    #[allow(unsafe_code)]
++    fn deref(&self) -> &[u8] {
++        // SAFETY: `len` mapped bytes (`new`).
++        unsafe { core::slice::from_raw_parts(self.p, self.len) }
++    }
++}
++
++impl Drop for Map {
++    #[allow(unsafe_code)]
++    fn drop(&mut self) {
++        // SAFETY: mapped in `new`, unmapped once.
++        unsafe { sys::unmap(self.p, self.len) }
++    }
++}
++
++/// Some bytes of a mapped file, which stays mapped as long as they are held.
++pub struct Part {
++    map: Arc<Map>,
++    at: usize,
++    len: usize,
++}
++
++impl Part {
++    /// `bytes`, if they are inside the map.
++    pub fn of(map: &Arc<Map>, bytes: &[u8]) -> Option<Part> {
++        let at = (bytes.as_ptr() as usize).checked_sub(map.p as usize)?;
++        (at.checked_add(bytes.len())? <= map.len).then(|| Part { map: map.clone(), at, len: bytes.len() })
++    }
++
++    pub fn bytes(&self) -> &[u8] {
++        &self.map[self.at..self.at + self.len]
++    }
++}
++
++#[cfg(windows)]
++#[allow(unsafe_code)]
++mod sys {
++    use core::ffi::c_void;
++    use std::os::windows::io::AsRawHandle;
++
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn CreateFileMappingW(file: *mut c_void, attributes: *const c_void, protect: u32, high: u32, low: u32, name: *const u16) -> *mut c_void;
++        fn MapViewOfFile(mapping: *mut c_void, access: u32, high: u32, low: u32, bytes: usize) -> *mut c_void;
++        fn UnmapViewOfFile(at: *const c_void) -> i32;
++        fn CloseHandle(h: *mut c_void) -> i32;
++    }
++
++    pub unsafe fn map(file: &std::fs::File, _: usize) -> Option<*const u8> {
++        const PAGE_READONLY: u32 = 2;
++        const FILE_MAP_READ: u32 = 4;
++        // SAFETY: an open file; the view keeps the mapping alive after its handle is closed.
++        unsafe {
++            let m = CreateFileMappingW(file.as_raw_handle() as _, core::ptr::null(), PAGE_READONLY, 0, 0, core::ptr::null());
++            if m.is_null() {
++                return None;
++            }
++            let p = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
++            CloseHandle(m);
++            (!p.is_null()).then_some(p as *const u8)
++        }
++    }
++
++    pub unsafe fn unmap(p: *const u8, _: usize) {
++        // SAFETY: the caller's: a view from `map`.
++        unsafe { UnmapViewOfFile(p as _) };
++    }
++}
++
++#[cfg(unix)]
++#[allow(unsafe_code)]
++mod sys {
++    use core::ffi::{c_int, c_void};
++    use std::os::fd::AsRawFd;
++
++    unsafe extern "C" {
++        fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
++        fn munmap(at: *mut c_void, len: usize) -> c_int;
++    }
++
++    pub unsafe fn map(file: &std::fs::File, len: usize) -> Option<*const u8> {
++        const PROT_READ: c_int = 1;
++        const MAP_PRIVATE: c_int = 2;
++        // SAFETY: an open file of len bytes; anywhere in memory.
++        let p = unsafe { mmap(core::ptr::null_mut(), len, PROT_READ, MAP_PRIVATE, file.as_raw_fd(), 0) };
++        (p as isize != -1).then_some(p as *const u8)
++    }
++
++    pub unsafe fn unmap(p: *const u8, len: usize) {
++        // SAFETY: the caller's: from `map`.
++        unsafe { munmap(p as _, len) };
++    }
++}
+diff --git a/src/model.rs b/src/model.rs
+index d9b2588..791ea88 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -10,13 +10,14 @@
+ use alloc::borrow::Cow;
+ use alloc::collections::{BTreeMap, BTreeSet};
+ use alloc::string::String;
++use alloc::sync::Arc;
+ use alloc::vec;
+ use alloc::vec::Vec;
+ 
+ #[cfg(not(feature = "std"))]
+ use crate::compat::F32Ext;
+ use crate::fbank::{BINS, Fbank};
+-use crate::pool::{copy, give, zeros};
++use crate::pool::{any, copy, give, zeros};
+ use crate::kernels::{Linear, Packed, Quant, QuantF, Weight, exp, gemm_attn_qk, gemm_attn_wv, ln, sigmoid, tanh};
+ 
+ // ---------------------------------------------------------------------------------------------- weights
+@@ -69,6 +70,8 @@ pub struct Tensors<'a> {
+     pub(crate) text: BTreeMap<String, String>, // TZF3: text settings (language codes and rules)
+     t: BTreeMap<String, (Vec<usize>, TensorMeta)>,
+     src: Source<'a>,
++    #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++    map: Option<Arc<crate::map::Map>>, // what `src` is a view of
+     pub pieces: Vec<String>,
+ }
+ 
+@@ -100,6 +103,19 @@ impl Ints<'_> {
+         }
+     }
+ 
++    /// The first codes of row r.
++    pub(crate) fn codes(&self, r: usize, out: &mut [i8]) {
++        let i = r * self.row;
++        if self.bits == 8 {
++            let raw = &self.raw[i..i + out.len()];
++            out.iter_mut().zip(raw).for_each(|(o, b)| *o = *b as i8);
++        } else if i % 2 == 0 {
++            nibbles(&self.raw[i / 2..], out);
++        } else {
++            out.iter_mut().enumerate().for_each(|(c, o)| *o = self.code(r, c));
++        }
++    }
++
+     /// Scale of (r, c).
+     #[inline(always)]
+     pub(crate) fn scale(&self, r: usize, c: usize) -> f32 {
+@@ -118,6 +134,18 @@ impl Ints<'_> {
+     }
+ }
+ 
++/// int4 codes (offset by 8, two per byte, low nibble first) as int8.
++pub(crate) fn nibbles(raw: &[u8], out: &mut [i8]) {
++    let raw = &raw[..out.len().div_ceil(2)];
++    let (pairs, last) = out.as_chunks_mut::<2>();
++    for (o, b) in pairs.iter_mut().zip(raw) {
++        *o = [(b & 15) as i8 - 8, (b >> 4) as i8 - 8];
++    }
++    if let [o] = last {
++        *o = (raw[raw.len() - 1] & 15) as i8 - 8;
++    }
++}
++
+ impl Data<'_> {
+     /// f32 values (rows x k, padding dropped).
+     pub(crate) fn f32(self, dims: &[usize]) -> Vec<f32> {
+@@ -348,7 +376,15 @@ impl<'a> Tensors<'a> {
+             t.insert(k, (dims, TensorMeta::Int { bits, group, row, raw_off, raw_len, scale_off, scale_len, st }));
+         }
+         let pieces = (0..r.u32()?).map(|_| r.str()).collect::<R<Vec<_>>>()?;
+-        Ok(Tensors { cfg, text, t, src: r.into_source(), pieces })
++        Ok(Tensors {
++            cfg,
++            text,
++            t,
++            src: r.into_source(),
++            #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++            map: None,
++            pieces,
++        })
+     }
+ 
+     /// A setting, which must lie in lo..=hi.
+@@ -453,7 +489,11 @@ impl<'a> Tensors<'a> {
+         let w = match data {
+             // integer weights stay integer (int4 packed two per byte) when the groups tile the row in steps of 16
+             Data::Int(q) if q.row == kk && q.group % 16 == 0 => {
+-                Weight::Int(Quant::new(rows, kk, q.group, q.bits == 4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group)))
++                #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++                if let Some(raw) = self.map.as_ref().filter(|_| q.bits == 4 && Quant::maps(rows)).and_then(|m| crate::map::Part::of(m, &q.raw)) {
++                    return Ok(Linear { w: Weight::Int(Quant::mapped(rows, kk, q.group, raw, |j, c| q.scale(j, c * q.group))), b });
++                }
++                Weight::Int(Quant::from_rows(rows, kk, q.group, q.bits == 4, |j, r| q.codes(j, r), |j, c| q.scale(j, c * q.group)))
+             }
+             data => Weight::F32(Packed::from_rows(&data.f32(&d), rows, kk)),
+         };
+@@ -479,12 +519,18 @@ fn swoosh_r(x: &mut [f32]) {
+ 
+ /// softplus(v - shift) - 0.08 v - c, in place.
+ fn swoosh(x: &mut [f32], shift: f32, c: f32) {
++    crate::prof::prof!("swoosh");
+     #[cfg(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128")))]
+     let x = {
+         let n = x.len() / 4 * 4;
+         crate::kernels::swoosh4(&mut x[..n], shift, c);
+         &mut x[n..]
+     };
++    #[cfg(target_arch = "x86_64")]
++    let x = {
++        let n = crate::kernels::x86_math::swoosh(x, shift, c);
++        &mut x[n..]
++    };
+     crate::kernels::map(x, |v| softplus(v - shift) - 0.08 * v - c);
+ }
+ 
+@@ -501,22 +547,26 @@ impl BiasNorm {
+     fn apply(&self, x: &mut [f32]) {
+         let d = self.bias.len();
+         let inv_d = 1.0 / d as f32;
+-        for r in x.chunks_exact_mut(d) {
+-            let ms = crate::kernels::sum_diff_sq(r, &self.bias) * inv_d;
+-            let s = self.scale / ms.sqrt();
+-            r.iter_mut().for_each(|v| *v *= s);
+-        }
++        crate::kernels::vector(#[inline(always)] || {
++            for r in x.chunks_exact_mut(d) {
++                let ms = crate::kernels::sum_diff_sq(r, &self.bias) * inv_d;
++                let s = self.scale / ms.sqrt();
++                r.iter_mut().for_each(|v| *v *= s);
++            }
++        });
+     }
+ }
+ 
+ /// orig + (x - orig) * scale, per channel, into x.
+ fn bypass(orig: &[f32], x: &mut [f32], scale: &[f32]) {
+     let d = scale.len();
+-    for (xr, or) in x.chunks_exact_mut(d).zip(orig.chunks_exact(d)) {
+-        for ((v, o), s) in xr.iter_mut().zip(or).zip(scale) {
+-            *v = o + (*v - o) * s;
++    crate::kernels::vector(#[inline(always)] || {
++        for (xr, or) in x.chunks_exact_mut(d).zip(orig.chunks_exact(d)) {
++            for ((v, o), s) in xr.iter_mut().zip(or).zip(scale) {
++                *v = o + (*v - o) * s;
++            }
+         }
+-    }
++    });
+ }
+ 
+ /// x (t rows) += f(x rows, first row, rows) for blocks of rows, one task each: a module's output added to the residual
+@@ -532,7 +582,7 @@ fn add_rows(x: &mut [f32], t: usize, work: usize, f: impl Fn(&[f32], usize, usiz
+ }
+ 
+ fn add(x: &mut [f32], y: &[f32]) {
+-    x.iter_mut().zip(y).for_each(|(a, b)| *a += b);
++    crate::kernels::vector(#[inline(always)] || x.iter_mut().zip(y).for_each(|(a, b)| *a += b));
+ }
+ 
+ /// Compact relative positional encoding (CompactRelPositionalEncoding) of relative position v.
+@@ -549,6 +599,34 @@ fn rel_pe(v: f32, dim: usize, out: &mut [f32]) {
+     out[dim - 1] = 1.0;
+ }
+ 
++/// The encodings of the relative positions -before ..= after: one table for all the stacks of a pass (an encoding
++/// depends on the position alone; the longest stack has all the others').
++struct RelPe {
++    rows: Vec<f32>,
++    before: usize,
++    dim: usize,
++}
++
++impl RelPe {
++    fn new(before: usize, after: usize, dim: usize) -> RelPe {
++        crate::prof::prof!("encoder: position encodings");
++        let np = before + after + 1;
++        let mut rows = vec![0.0; np * dim];
++        crate::par::chunks_mut(&mut rows, 64 * dim, np * dim * 16, |b, o| {
++            for (i, row) in o.chunks_exact_mut(dim).enumerate() {
++                rel_pe((b * 64 + i) as f32 - before as f32, dim, row);
++            }
++        });
++        RelPe { rows, before, dim }
++    }
++
++    /// -(left + t - 1) ..= t - 1: what t queries over left + t keys need.
++    fn of(&self, left: usize, t: usize) -> &[f32] {
++        let first = self.before + 1 - (left + t);
++        &self.rows[first * self.dim..(first + left + 2 * t - 1) * self.dim]
++    }
++}
++
+ struct FeedForward {
+     inp: Linear,
+     out: Linear,
+@@ -557,6 +635,7 @@ struct FeedForward {
+ impl FeedForward {
+     /// x += FF(x).
+     fn add_to(&self, x: &mut [f32], t: usize) {
++        crate::prof::prof!("encoder: feed-forward");
+         let k = x.len() / t;
+         add_rows(x, t, 2 * t * k * self.inp.n(), |xb, _, r| {
+             let mut h = self.inp.apply(xb, r);
+@@ -593,8 +672,9 @@ struct AttnWeights {
+ impl AttnWeights {
+     /// Attention weights heads x t x (left + t). `keys`: cached keys (left x heads*qd), updated.
+     /// `masked`: key slots to ignore (len left + t).
+-    /// `pe`: encodings of the relative positions -(left + t - 1) ..= t - 1 (`rel_pes`, the same for every layer).
++    /// `pe`: encodings of the relative positions -(left + t - 1) ..= t - 1 (`RelPe`).
+     fn apply(&self, x: &[f32], t: usize, keys: Option<&mut Vec<f32>>, left: usize, masked: &[bool], pe: &[f32]) -> Vec<f32> {
++        crate::prof::prof!("encoder: attention weights");
+         let (h, qd, pd) = (self.heads, self.qd, self.pd);
+         let y = self.in_proj.apply(x, t);
+         let w = y.len() / t;
+@@ -629,10 +709,20 @@ impl AttnWeights {
+             for i in 0..t {
+                 let row = &mut out[i * tk..(i + 1) * tk];
+                 let n0 = t - 1 - i;
+-                for c in 0..pd {
+-                    let pq = y[i * w + 2 * qdim + hh * pd + c];
+-                    row.iter_mut().zip(&pt[c * np + n0..c * np + n0 + tk]).for_each(|(r, v)| *r += pq * v);
+-                }
++                let pq = &y[i * w + 2 * qdim + hh * pd..][..pd];
++                let run = |c: usize| &pt[c * np + n0..c * np + n0 + tk];
++                crate::kernels::vector(#[inline(always)] || {
++                    // 4 runs in one pass, added in the same order
++                    for c in (0..pd / 4 * 4).step_by(4) {
++                        let (q, r0, r1, r2, r3) = (&pq[c..c + 4], run(c), run(c + 1), run(c + 2), run(c + 3));
++                        for ((((r, a), b), c), d) in row.iter_mut().zip(r0).zip(r1).zip(r2).zip(r3) {
++                            *r = *r + q[0] * a + q[1] * b + q[2] * c + q[3] * d;
++                        }
++                    }
++                    for c in pd / 4 * 4..pd {
++                        row.iter_mut().zip(run(c)).for_each(|(r, v)| *r += pq[c] * v);
++                    }
++                });
+                 for (r, &m) in row.iter_mut().zip(masked) {
+                     if m {
+                         *r = -1000.0;
+@@ -732,6 +822,7 @@ struct SelfAttn {
+ impl SelfAttn {
+     /// x += SelfAttn(x).
+     fn add_to(&self, x: &mut [f32], t: usize, wts: &[f32], tk: usize, cache: Option<&mut Vec<f32>>) {
++        crate::prof::prof!("encoder: self-attention");
+         let v = cat_cache(cache, self.inp.apply(x, t));
+         let d = self.inp.n() / self.heads;
+         let o = weighted(wts, self.heads, t, tk, &v, d);
+@@ -751,6 +842,7 @@ struct NonlinAttn {
+ impl NonlinAttn {
+     /// x += NonlinAttn(x). Uses head 0 of the attention weights.
+     fn add_to(&self, x: &mut [f32], t: usize, wts: &[f32], tk: usize, cache: Option<&mut Vec<f32>>) {
++        crate::prof::prof!("encoder: nonlinear attention");
+         let hid = self.hid;
+         let z = self.inp.apply(x, t);
+         let mut xs = zeros(t * hid);
+@@ -768,10 +860,12 @@ impl NonlinAttn {
+         let o = weighted(&wts[..t * tk], 1, t, tk, &xs, hid);
+         add_rows(x, t, t * hid * self.out.n(), |_, r0, r| {
+             let mut ob = copy(&o[r0 * hid..(r0 + r) * hid]);
+-            for (i, row) in ob.chunks_exact_mut(hid).enumerate() {
+-                let zr = &z[(r0 + i) * 3 * hid + 2 * hid..(r0 + i + 1) * 3 * hid];
+-                row.iter_mut().zip(zr).for_each(|(v, z)| *v *= z);
+-            }
++            crate::kernels::vector(#[inline(always)] || {
++                for (i, row) in ob.chunks_exact_mut(hid).enumerate() {
++                    let zr = &z[(r0 + i) * 3 * hid + 2 * hid..(r0 + i + 1) * 3 * hid];
++                    row.iter_mut().zip(zr).for_each(|(v, z)| *v *= z);
++                }
++            });
+             let y = self.out.apply(&ob, r);
+             give(ob);
+             y
+@@ -796,6 +890,7 @@ struct Conv {
+ impl Conv {
+     /// x += Conv(x). `cache`: the last kernel/2 rows of gated input before this chunk (streaming), updated.
+     fn add_to(&self, x: &mut [f32], t: usize, cache: Option<&mut Vec<f32>>) {
++        crate::prof::prof!("encoder: convolution");
+         let (d, k) = (self.dim, self.kernel);
+         let lp = k / 2;
+         // input projection and gate, row blocks: one task each
+@@ -836,28 +931,14 @@ impl Conv {
+                 let (l, r) = if t < k { (Some(i), Some(k - t + i)) } else { ((i < k).then_some(i), (i >= t - k).then(|| i - (t - k))) };
+                 let row = |j: Option<usize>, half: usize| j.map(|j| &self.scale[(half * k + j) * d..(half * k + j + 1) * d]);
+                 let (le, re) = (row(l, 0), row(r, 1));
+-                match (le, re) {
+-                    (None, None) => {
+-                        for c in 0..d {
+-                            a[c] += b[c];
+-                        }
+-                    }
+-                    (Some(le), None) => {
+-                        for c in 0..d {
+-                            a[c] += b[c] * (1.0 + le[c]);
+-                        }
+-                    }
+-                    (None, Some(re)) => {
+-                        for c in 0..d {
+-                            a[c] += b[c] * (1.0 + re[c]);
+-                        }
+-                    }
++                let b = &b[..d];
++                crate::kernels::vector(#[inline(always)] || match (le, re) {
++                    (None, None) => a.iter_mut().zip(b).for_each(|(a, b)| *a += b),
++                    (Some(e), None) | (None, Some(e)) => a.iter_mut().zip(b).zip(e).for_each(|((a, b), e)| *a += b * (1.0 + e)),
+                     (Some(le), Some(re)) => {
+-                        for c in 0..d {
+-                            a[c] += b[c] * (1.0 + le[c] + re[c]);
+-                        }
++                        a.iter_mut().zip(b).zip(le).zip(re).for_each(|(((a, b), l), r)| *a += b * (1.0 + l + r));
+                     }
+-                }
++                });
+             }
+             swoosh_r(&mut yo);
+             let y = self.out.apply(&yo, rows);
+@@ -949,31 +1030,33 @@ fn downsample(x: &[f32], t: usize, d: usize, w: &[f32]) -> (Vec<f32>, usize) {
+     let ds = w.len();
+     let dt = t.div_ceil(ds);
+     let mut out = zeros(dt * d);
+-    for i in 0..dt {
+-        for (k, wk) in w.iter().enumerate() {
+-            let s = (i * ds + k).min(t - 1);
+-            out[i * d..(i + 1) * d].iter_mut().zip(&x[s * d..(s + 1) * d]).for_each(|(o, v)| *o += wk * v);
++    crate::kernels::vector(#[inline(always)] || {
++        for (i, o) in out.chunks_exact_mut(d).enumerate() {
++            for (k, wk) in w.iter().enumerate() {
++                let s = (i * ds + k).min(t - 1);
++                o.iter_mut().zip(&x[s * d..(s + 1) * d]).for_each(|(o, v)| *o += wk * v);
++            }
+         }
+-    }
++    });
+     (out, dt)
+ }
+ 
+ impl Stack {
+     /// x: t x dim. `masked`: left-context slots at 50 Hz (len left_full) that hold no audio yet.
+-    fn forward(&self, x: &mut Vec<f32>, t: usize, st: Option<&mut [LayerState]>, left_full: usize, masked_full: &[bool], pos_dim: usize) {
++    fn forward(&self, x: &mut Vec<f32>, t: usize, st: Option<&mut [LayerState]>, left_full: usize, masked_full: &[bool], pe: &RelPe) {
+         let d = self.dim;
+         let left = left_full / self.ds;
+         let mut masked: Vec<bool> = (0..left).map(|j| masked_full.get(j * self.ds).copied().unwrap_or(false)).collect();
+         if self.ds == 1 {
+             masked.resize(left + t, false);
+-            run(&self.layers, x, t, st, left, &masked, pos_dim);
++            run(&self.layers, x, t, st, left, &masked, pe);
+             return;
+         }
+         let orig = copy(x);
+         let (mut y, dt) = downsample(x, t, d, &self.down);
+         masked.resize(left + dt, false);
+-        run(&self.layers, &mut y, dt, st, left, &masked, pos_dim);
+-        let mut up = zeros(t * d);
++        run(&self.layers, &mut y, dt, st, left, &masked, pe);
++        let mut up = any(t * d);
+         for i in 0..t {
+             up[i * d..(i + 1) * d].copy_from_slice(&y[(i / self.ds) * d..(i / self.ds + 1) * d]);
+         }
+@@ -984,18 +1067,12 @@ impl Stack {
+     }
+ }
+ 
+-fn run(layers: &[Layer], x: &mut Vec<f32>, t: usize, st: Option<&mut [LayerState]>, left: usize, masked: &[bool], pos_dim: usize) {
+-    // the relative-position encodings depend on (left, t) alone: once for all the layers of the stack
+-    let np = left + 2 * t - 1;
+-    let mut pe = vec![0.0; np * pos_dim];
+-    crate::par::chunks_mut(&mut pe, 64 * pos_dim, np * pos_dim * 16, |b, o| {
+-        for (i, row) in o.chunks_exact_mut(pos_dim).enumerate() {
+-            rel_pe((b * 64 + i) as f32 - (left + t - 1) as f32, pos_dim, row);
+-        }
+-    });
++fn run(layers: &[Layer], x: &mut Vec<f32>, t: usize, st: Option<&mut [LayerState]>, left: usize, masked: &[bool], pe: &RelPe) {
++    crate::prof::prof!("encoder: layers, rest");
++    let pe = pe.of(left, t);
+     match st {
+-        Some(s) => layers.iter().zip(s.iter_mut()).for_each(|(l, s)| l.forward(x, t, Some(s), left, masked, &pe)),
+-        None => layers.iter().for_each(|l| l.forward(x, t, None, left, masked, &pe)),
++        Some(s) => layers.iter().zip(s.iter_mut()).for_each(|(l, s)| l.forward(x, t, Some(s), left, masked, pe)),
++        None => layers.iter().for_each(|l| l.forward(x, t, None, left, masked, pe)),
+     }
+ }
+ 
+@@ -1074,6 +1151,7 @@ impl Embed {
+     /// Convolutions up to (not including) ConvNeXt: features (t x 80) -> (t' x 19 x 128), t' = (t - 7) / 2 + 1.
+     /// `pad` rows of zeros before and after the output.
+     fn convs(&self, feats: &[f32], t: usize, pad: usize) -> (Vec<f32>, usize) {
++        crate::prof::prof!("front end: convolutions");
+         // each output goes once the next convolution has read it
+         let (x0, t, f) = conv3(feats, t, 80, 1, &self.c0, 1, 1, 1, 0);
+         let (x1, t, f) = conv3(&x0, t, f, 8, &self.c1, 2, 2, 0, 0);
+@@ -1086,6 +1164,7 @@ impl Embed {
+     /// ConvNeXt over `rows` (t_in x 19 x 128) giving rows `[3, t_in - 3)` of the time-padded result: the caller
+     /// supplies 3 rows of context (zeros or cache) on each side.
+     fn convnext(&self, rows: &[f32], t_in: usize) -> Vec<f32> {
++        crate::prof::prof!("front end: ConvNeXt");
+         let t = t_in - 6;
+         let row = FW * C3;
+         let tb = (RB / FW).max(1); // time rows per block (x 19 frequency rows each): one task each
+@@ -1115,7 +1194,20 @@ impl Embed {
+         z
+     }
+ 
++    /// The whole front end on features (t x 80): rows at 50 Hz, their count. `later`: other audio came before; the
++    /// first 3 rows are only context for the ones after them and are not returned.
++    fn rows(&self, feats: &[f32], t: usize, later: bool) -> (Vec<f32>, usize) {
++        // the buffers (each t x 19 x 128) go as soon as they are used, before the encoder runs
++        // ConvNeXt's 3 rows of context on each side: zeros at the ends of the audio
++        let (rows, tc) = self.convs(feats, t, 3);
++        let (from, tc) = if later { (3 * FW * C3, tc - 3) } else { (0, tc) };
++        let x = self.convnext(&rows[from..], tc + 6);
++        drop(rows);
++        (self.finish(&x, tc), tc)
++    }
++
+     fn finish(&self, x: &[f32], t: usize) -> Vec<f32> {
++        crate::prof::prof!("front end: projection");
+         let mut y = self.out.apply(x, t);
+         self.norm.apply(&mut y);
+         y
+@@ -1124,6 +1216,15 @@ impl Embed {
+ 
+ // ---------------------------------------------------------------------------------------------- model
+ 
++/// The front end's output for the audio of the last full-context pass. A live re-decode hears the same audio again and
++/// a little more; a row of the front end depends on 0.17 s of audio around it, so the rows inside the part both have in
++/// common are taken from here: the same values, not computed again.
++#[derive(Default)]
++pub struct FrontCache {
++    audio: Vec<f32>,
++    rows: Vec<f32>,
++}
++
+ /// A recognized token: vocabulary id, output frame (40 ms) and log-probability.
+ #[derive(Clone, Copy, Debug)]
+ pub struct Token {
+@@ -1300,6 +1401,55 @@ impl IhCache {
+     }
+ }
+ 
++/// The decoder after a text: LSTM state (empty without the LSTM) and the output for the joiner.
++struct DecState {
++    out: Vec<f32>,
++    h: Vec<f32>,
++    c: Vec<f32>,
++}
++
++/// Decoder steps already made. The decoder reads only the text, and a beam search comes back to the same text all the
++/// time: the token it adds at one frame is the one it adds a frame later, and a live re-decode writes the words of the
++/// last one again. A step is found by the state it was made from (the same object, not equal values) and its token.
++#[derive(Default)]
++pub struct Steps {
++    pass: u32,
++    start: Option<(usize, Arc<DecState>)>, // the language's state before any text
++    made: BTreeMap<(usize, u32), Step>,    // by address of `from` and token
++    ihc: IhCache,
++}
++
++struct Step {
++    _from: Arc<DecState>, // keeps the address in the key its own
++    to: Arc<DecState>,
++    pass: u32, // that last used it
++}
++
++impl Steps {
++    /// Most steps kept (6 KiB each with an LSTM of 512).
++    const MAX: usize = 1024;
++
++    /// A pass over an encoder output starts: steps that neither of the last two passes used go.
++    fn begin(&mut self) {
++        self.pass += 1;
++        let pass = self.pass;
++        self.made.retain(|_, s| s.pass + 2 >= pass);
++        self.ihc = IhCache::default();
++    }
++
++    fn get(&mut self, from: &Arc<DecState>, id: u32) -> Option<Arc<DecState>> {
++        let s = self.made.get_mut(&(Arc::as_ptr(from) as usize, id))?;
++        s.pass = self.pass;
++        Some(s.to.clone())
++    }
++
++    fn put(&mut self, from: Arc<DecState>, id: u32, to: &Arc<DecState>) {
++        if self.made.len() < Self::MAX {
++            self.made.insert((Arc::as_ptr(&from) as usize, id), Step { _from: from, to: to.clone(), pass: self.pass });
++        }
++    }
++}
++
+ /// Most zero-duration tokens on one frame in TDT greedy before it is forced on (the server scorer's max_sym).
+ const TDT_MAX_SYM: usize = 5;
+ 
+@@ -1483,6 +1633,28 @@ impl Model {
+         Self::from_tensors(Tensors::parse_file(file)?)
+     }
+ 
++    /// `from_file` with the int4 weights left in the mapped file (`Models::load_file_mapped`).
++    ///
++    /// # Safety
++    /// The file stays as it is while the model lives.
++    #[cfg(feature = "std")]
++    #[cold]
++    #[allow(unsafe_code)]
++    pub unsafe fn from_file_mapped(path: &std::path::Path) -> Result<Model, &'static str> {
++        #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++        if crate::kernels::Quant::maps(8) {
++            let file = std::fs::File::open(path).map_err(|_| "model file: cannot open")?;
++            // SAFETY: the caller's.
++            if let Some(map) = unsafe { crate::map::Map::new(&file) } {
++                let map = Arc::new(map);
++                let mut t = Tensors::parse(&map)?;
++                t.map = Some(map.clone());
++                return Self::from_tensors(t);
++            }
++        }
++        Self::from_file(path)
++    }
++
+     #[cold]
+     fn from_tensors(mut w: Tensors<'_>) -> Result<Model, &'static str> {
+         let left = w.c("left_context", 0, 1024)?;
+@@ -1793,10 +1965,25 @@ impl Model {
+ 
+     /// Stacks + output combination: x (t x dim0) at 50 Hz -> (ceil(t / 2) x 512) at 25 Hz.
+     fn encode(&self, x: Vec<f32>, t: usize, mut states: Option<&mut [Vec<LayerState>]>, masked: &[bool]) -> (Vec<f32>, usize) {
++        crate::prof::prof!("encoder: rest");
++        // full-dim output: the last stack, then the extra channels of earlier, wider stacks
++        let last = self.stacks.len() - 1;
++        let mut pieces = vec![(last, 0, self.stacks[last].dim)];
++        let mut od = self.stacks[last].dim;
++        for i in (0..last).rev() {
++            let d = self.stacks[i].dim;
++            if d > od {
++                pieces.push((i, od, d));
++                od = d;
++            }
++        }
++        // the outputs it reads (the others stay empty)
+         let mut outs: Vec<Vec<f32>> = Vec::new();
+         let mut cur = x;
+         let mut cd = self.stacks[0].dim;
+         let left = if states.is_some() { self.left } else { 0 };
++        let ds = self.stacks.iter().map(|s| s.ds).min().unwrap_or(1);
++        let pe = RelPe::new(left / ds + t.div_ceil(ds) - 1, t.div_ceil(ds) - 1, self.pos_dim);
+         for (s, st) in self.stacks.iter().enumerate() {
+             if st.dim != cd {
+                 // convert_num_channels: truncate or zero-pad to this stack's width
+@@ -1809,21 +1996,11 @@ impl Model {
+                 cd = st.dim;
+             }
+             let ls = states.as_deref_mut().map(|all| &mut all[s][..]);
+-            st.forward(&mut cur, t, ls, left, masked, self.pos_dim);
+-            outs.push(copy(&cur));
++            st.forward(&mut cur, t, ls, left, masked, &pe);
++            outs.push(if s < last && pieces.iter().any(|p| p.0 == s) { copy(&cur) } else { Vec::new() });
+         }
+-        // full-dim output: the last stack, then the extra channels of earlier, wider stacks
+-        let last = self.stacks.len() - 1;
+-        let mut pieces = vec![(last, 0, self.stacks[last].dim)];
+-        let mut od = self.stacks[last].dim;
+-        for i in (0..last).rev() {
+-            let d = self.stacks[i].dim;
+-            if d > od {
+-                pieces.push((i, od, d));
+-                od = d;
+-            }
+-        }
+-        let mut full = zeros(t * od);
++        outs[last] = cur;
++        let mut full = any(t * od);
+         for i in 0..t {
+             let mut o = 0;
+             for &(s, a, b) in &pieces {
+@@ -1834,7 +2011,6 @@ impl Model {
+         }
+         let r = downsample(&full, t, od, &self.out_down);
+         give(full);
+-        give(cur);
+         outs.into_iter().for_each(give);
+         r
+     }
+@@ -1847,14 +2023,12 @@ impl Model {
+         let Some(emb) = &self.embed else {
+             return (Vec::new(), 0);
+         };
+-        // the front end's buffers (each t x 19 x 128) go as soon as they are used, before the encoder runs
+-        let (mut e, tc) = {
+-            // with ConvNeXt's 3 rows of zero context on each side
+-            let (rows, tc) = emb.convs(feats, t, 3);
+-            let x = emb.convnext(&rows, tc + 6);
+-            drop(rows);
+-            (emb.finish(&x, tc), tc)
+-        };
++        let (e, tc) = emb.rows(feats, t, false);
++        self.encode_rows(e, tc, lang)
++    }
++
++    /// The stacks on the front end's output (tc rows).
++    fn encode_rows(&self, mut e: Vec<f32>, tc: usize, lang: usize) -> (Vec<f32>, usize) {
+         let lv = &self.lang_vec[lang];
+         e.chunks_exact_mut(lv.len()).for_each(|r| add(r, lv));
+         self.encode(e, tc, None, &[])
+@@ -1873,8 +2047,24 @@ impl Model {
+     }
+ 
+     /// `advance` for several hypotheses at once: the LSTM, its projection and the joiner's decoder projection run as
+-    /// one batch.
+-    fn advance_batch(&self, decs: &mut [&mut Decoding], ids: &[u32], ihc: &mut IhCache) {
++    /// one batch (the ones not in `steps`).
++    fn advance_batch(&self, decs: Vec<&mut Decoding>, ids: &[u32], steps: &mut Steps) {
++        crate::prof::prof!("decoder step");
++        let mut new_ids = Vec::with_capacity(ids.len());
++        let mut decs: Vec<&mut Decoding> = decs
++            .into_iter()
++            .zip(ids)
++            .filter_map(|(dec, &id)| {
++                if let Some(st) = steps.get(&dec.st, id) {
++                    dec.ctx.push(id);
++                    dec.st = st;
++                    return None;
++                }
++                new_ids.push(id);
++                Some(dec)
++            })
++            .collect();
++        let (ids, ihc) = (&new_ids[..], &mut steps.ihc);
+         let n = decs.len();
+         if n == 0 {
+             return;
+@@ -1913,11 +2103,12 @@ impl Model {
+             }
+             ys
+         };
++        let mut hc = vec![(Vec::new(), Vec::new()); n];
+         if let Some(l) = &self.lstm {
+             let hn = l.hidden;
+             let mut hp = Vec::with_capacity(n * hn);
+             for dec in decs.iter() {
+-                hp.extend_from_slice(&dec.h);
++                hp.extend_from_slice(&dec.st.h);
+             }
+             // the input part depends on the token alone: computed once per token in this pass (row-wise, so the
+             // same values as in a batch)
+@@ -1946,9 +2137,10 @@ impl Model {
+             }
+             let r = l.hh.apply(&hp, n);
+             g.iter_mut().zip(&r).for_each(|(a, b)| *a += b);
+-            for (b, dec) in decs.iter_mut().enumerate() {
++            for (b, (dec, (h, c))) in decs.iter().zip(&mut hc).enumerate() {
+                 let g = &g[b * 4 * hn..(b + 1) * 4 * hn];
+-                let (c, h) = (&mut dec.c, &mut dec.h);
++                (*h, *c) = (vec![0.0; hn], dec.st.c.clone());
++                let (h, c) = (&mut h[..hn], &mut c[..hn]);
+                 crate::kernels::vector(#[inline(always)] || {
+                     for j in 0..hn {
+                         let (i, f, gg, o) = (sigmoid(g[j]), sigmoid(g[hn + j]), tanh(g[2 * hn + j]), sigmoid(g[3 * hn + j]));
+@@ -1958,7 +2150,7 @@ impl Model {
+                 });
+             }
+             let mut hs = Vec::with_capacity(n * hn);
+-            decs.iter().for_each(|dec| hs.extend_from_slice(&dec.h));
++            hc.iter().for_each(|(h, _)| hs.extend_from_slice(h));
+             let p = l.proj.apply(&hs, n);
+             ys.iter_mut().zip(&p).for_each(|(a, b)| *a += l.gate * b);
+         }
+@@ -1971,8 +2163,9 @@ impl Model {
+         }
+         let o = self.joiner.dec.apply(&ys, n);
+         let jd = o.len() / n;
+-        for (b, dec) in decs.iter_mut().enumerate() {
+-            dec.out = o[b * jd..(b + 1) * jd].to_vec();
++        for (b, ((dec, (h, c)), &id)) in decs.iter_mut().zip(hc).zip(ids).enumerate() {
++            let st = Arc::new(DecState { out: o[b * jd..(b + 1) * jd].to_vec(), h, c });
++            steps.put(core::mem::replace(&mut dec.st, st.clone()), id, &st);
+         }
+     }
+ 
+@@ -1984,25 +2177,36 @@ impl Model {
+             let at = h.len();
+             h.resize(at + jd, 0.0);
+             let (hr, e) = (&mut h[at..], &ep[i * jd..(i + 1) * jd]);
+-            crate::kernels::vector(#[inline(always)] || hr.iter_mut().zip(e).zip(&dec.out).for_each(|((v, e), o)| *v = tanh(e + o)));
++            crate::kernels::vector(#[inline(always)] || hr.iter_mut().zip(e).zip(&dec.st.out).for_each(|((v, e), o)| *v = tanh(e + o)));
+         }
+         h
+     }
+ 
+     /// Emit `id`: extend the history, advance the LSTM, recompute the decoder output.
+-    fn advance(&self, dec: &mut Decoding, id: u32) {
++    fn advance(&self, dec: &mut Decoding, id: u32, steps: Option<&mut Steps>) {
++        crate::prof::prof!("decoder step");
+         dec.ctx.push(id);
++        let mut steps = steps;
++        if let Some(st) = steps.as_mut().and_then(|s| s.get(&dec.st, id)) {
++            dec.st = st;
++            return;
++        }
++        let (mut h, mut c) = (dec.st.h.clone(), dec.st.c.clone());
+         if let Some(l) = &self.lstm {
+-            l.step(&self.dec_emb.row(id), &mut dec.h, &mut dec.c);
++            l.step(&self.dec_emb.row(id), &mut h, &mut c);
++        }
++        let st = Arc::new(DecState { out: self.decoder_out(&dec.ctx, &h, dec.lang), h, c });
++        let from = core::mem::replace(&mut dec.st, st.clone());
++        if let Some(s) = steps {
++            s.put(from, id, &st);
+         }
+-        dec.out = self.decoder_out(&dec.ctx, &dec.h, dec.lang);
+     }
+ 
+     /// Make `dec` decode for `lang` (its decoder output carries the language vector; a stream may switch language).
+     fn ensure_lang(&self, dec: &mut Decoding, lang: usize) {
+         if dec.lang != lang {
+             dec.lang = lang;
+-            dec.out = self.decoder_out(&dec.ctx, &dec.h, lang);
++            dec.st = Arc::new(DecState { out: self.decoder_out(&dec.ctx, &dec.st.h, lang), h: dec.st.h.clone(), c: dec.st.c.clone() });
+         }
+     }
+ 
+@@ -2092,10 +2296,11 @@ impl Model {
+     }
+ 
+     /// Greedy RNN-T over encoder frames, continuing from `dec`.
+-    fn greedy(&self, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32) -> Vec<Token> {
++    fn greedy(&self, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32, mut steps: Option<&mut Steps>) -> Vec<Token> {
++        crate::prof::prof!("greedy search");
+         self.ensure_lang(dec, lang);
+         if let Some(dur) = &self.dur {
+-            return self.greedy_tdt(dur, enc, t, lang, dec, frame0);
++            return self.greedy_tdt(dur, enc, t, lang, dec, frame0, steps);
+         }
+         let ep = self.joiner.enc.apply(enc, t);
+         let jd = self.joiner.enc.n();
+@@ -2106,7 +2311,7 @@ impl Model {
+             // up to max_symbols() tokens per 40 ms frame (fast speech needs more than one)
+             for _ in 0..max_symbols() {
+                 let e = &ep[i * jd..(i + 1) * jd];
+-                crate::kernels::vector(#[inline(always)] || h.iter_mut().zip(e).zip(&dec.out).for_each(|((v, e), o)| *v = tanh(e + o)));
++                crate::kernels::vector(#[inline(always)] || h.iter_mut().zip(e).zip(&dec.st.out).for_each(|((v, e), o)| *v = tanh(e + o)));
+                 let logit = out.apply(&h, 1);
+                 let (best, &m) = logit.iter().enumerate().fold((0, &f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
+                 let id = ids[best];
+@@ -2115,7 +2320,7 @@ impl Model {
+                 }
+                 let lse = crate::kernels::log_sum_exp(&logit, m);
+                 toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse });
+-                self.advance(dec, id);
++                self.advance(dec, id, steps.as_deref_mut());
+             }
+         }
+         toks
+@@ -2145,12 +2350,12 @@ impl Model {
+         frame0: u32,
+         beam: usize,
+         ctx: Option<&crate::context::ContextGraph>,
++        steps: &mut Steps,
+     ) {
+         for h in hyps.iter_mut() {
+             self.ensure_lang(&mut h.dec, lang);
+         }
+         let ep = self.joiner.enc.apply(enc, t);
+-        let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+         let mut cand: Vec<(f32, usize, usize, f32)> = Vec::with_capacity(beam + 1); // (score, hyp, output index, token logp)
+         let mut pend: Vec<u32> = Vec::with_capacity(beam);
+@@ -2160,23 +2365,33 @@ impl Model {
+             let hrows = self.joint_rows(&ep, i, &hyps.iter().map(|h| &h.dec).collect::<Vec<_>>());
+             let lg = out.apply(&hrows, nh);
+             let vn = lg.len() / nh;
++            let lses = crate::kernels::log_sum_exps(&lg, vn);
+             for (hi, hy) in hyps.iter().enumerate() {
+-                let logit = &lg[hi * vn..(hi + 1) * vn];
+-                let m = logit.iter().cloned().fold(f32::MIN, f32::max);
+-                let lse = crate::kernels::log_sum_exp(logit, m);
+-                for (k, &v) in logit.iter().enumerate() {
+-                    let mut score = hy.logp + v - lse;
+-                    if let Some(cg) = ctx {
+-                        let id = ids[k];
+-                        if id != 0 {
+-                            score += cg.delta(hy.ctx, id);
++                let (logit, lse) = (&lg[hi * vn..(hi + 1) * vn], lses[hi]);
++                for (b, vs) in logit.chunks(32).enumerate() {
++                    // hardly any block has a value that gets in: a look at all 32 at once first
++                    if ctx.is_none() && cand.len() == beam {
++                        let worst = cand[beam - 1].0;
++                        let below = crate::kernels::vector(#[inline(always)] || vs.iter().fold(true, |all, v| all & (hy.logp + v - lse < worst)));
++                        if below {
++                            continue;
+                         }
+                     }
+-                    if cand.len() < beam || score.total_cmp(&cand.last().unwrap().0).is_gt() {
+-                        let pos = cand.iter().position(|c| score.total_cmp(&c.0).is_gt()).unwrap_or(cand.len());
+-                        cand.insert(pos, (score, hi, k, v - lse));
+-                        if cand.len() > beam {
+-                            cand.pop();
++                    for (k, &v) in vs.iter().enumerate() {
++                        let k = b * 32 + k;
++                        let mut score = hy.logp + v - lse;
++                        if let Some(cg) = ctx {
++                            let id = ids[k];
++                            if id != 0 {
++                                score += cg.delta(hy.ctx, id);
++                            }
++                        }
++                        if cand.len() < beam || score.total_cmp(&cand.last().unwrap().0).is_gt() {
++                            let pos = cand.iter().position(|c| score.total_cmp(&c.0).is_gt()).unwrap_or(cand.len());
++                            cand.insert(pos, (score, hi, k, v - lse));
++                            if cand.len() > beam {
++                                cand.pop();
++                            }
+                         }
+                     }
+                 }
+@@ -2203,8 +2418,8 @@ impl Model {
+             }
+             pend.clear();
+             pend.extend(next.iter().filter(|h| h.pending).map(|h| h.toks.last().unwrap().id));
+-            let mut decs: Vec<&mut Decoding> = next.iter_mut().filter(|h| h.pending).map(|h| { h.pending = false; &mut h.dec }).collect();
+-            self.advance_batch(&mut decs, &pend, &mut ihc);
++            let decs: Vec<&mut Decoding> = next.iter_mut().filter(|h| h.pending).map(|h| { h.pending = false; &mut h.dec }).collect();
++            self.advance_batch(decs, &pend, steps);
+             *hyps = next;
+         }
+     }
+@@ -2217,16 +2432,10 @@ impl Model {
+         lang: usize,
+         beam: usize,
+         ctx: Option<&crate::context::ContextGraph>,
++        steps: &mut Steps,
+     ) -> Vec<Token> {
+         let ep = self.joiner.enc.apply(enc, t);
+-        let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+-        let lsm_into = |v: &[f32], dst: &mut Vec<f32>| {
+-            let m = v.iter().cloned().fold(f32::MIN, f32::max);
+-            let lse = crate::kernels::log_sum_exp(v, m);
+-            dst.clear();
+-            dst.extend(v.iter().map(|x| x - lse));
+-        };
+         let same = |a: &Hyp, b: &Hyp| a.toks.len() == b.toks.len() && a.toks.iter().zip(&b.toks).all(|(x, y)| x.id == y.id);
+         // merge `hy` into `list` (log-add on equal text)
+         let push = |list: &mut Vec<Hyp>, hy: Hyp| {
+@@ -2242,12 +2451,11 @@ impl Model {
+         if t == 0 {
+             return Vec::new();
+         }
+-        let mut lt: Vec<f32> = Vec::new();
+         let mut ld: Vec<f32> = Vec::new();
+         let mut pend: Vec<u32> = Vec::with_capacity(beam);
+         let mut top: Vec<(f32, usize)> = Vec::with_capacity(beam + 1);
+         let mut cand: Vec<(f32, usize, usize)> = Vec::with_capacity(beam + 1);
+-        buckets[0] = self.start_beam(lang);
++        buckets[0] = self.start_beam(lang, steps);
+         for i in 0..t {
+             let mut cur = core::mem::take(&mut buckets[i]);
+             for _round in 0..=TDT_MAX_SYM {
+@@ -2268,8 +2476,8 @@ impl Model {
+                 {  // decoder step for the survivors only, as one batch
+                     pend.clear();
+                     pend.extend(cur.iter().filter(|h| h.pending).map(|h| h.toks.last().unwrap().id));
+-                    let mut decs: Vec<&mut Decoding> = cur.iter_mut().filter(|h| h.pending).map(|h| { h.pending = false; &mut h.dec }).collect();
+-                    self.advance_batch(&mut decs, &pend, &mut ihc);
++                    let decs: Vec<&mut Decoding> = cur.iter_mut().filter(|h| h.pending).map(|h| { h.pending = false; &mut h.dec }).collect();
++                    self.advance_batch(decs, &pend, steps);
+                 }
+                 let mut stay: Vec<Hyp> = Vec::new(); // zero-duration tokens: same frame, next round
+                 let nh = cur.len();
+@@ -2277,24 +2485,37 @@ impl Model {
+                 let lgall = out.apply(&hrows, nh);
+                 let ldall = dur.apply(&hrows, nh);
+                 let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
++                let (lses, dlses) = (crate::kernels::log_sum_exps(&lgall, vn), crate::kernels::log_sum_exps(&ldall, dn));
+                 for (hi, hy) in cur.iter().enumerate() {
+-                    lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
+-                    lsm_into(&ldall[hi * dn..(hi + 1) * dn], &mut ld);
++                    // log-probabilities: logit - lse
++                    let (logit, lse) = (&lgall[hi * vn..(hi + 1) * vn], lses[hi]);
++                    ld.clear();
++                    ld.extend(ldall[hi * dn..(hi + 1) * dn].iter().map(|x| x - dlses[hi]));
+                     // this hypothesis' best `beam` (token, duration) pairs
+-                    let kk = beam.min(lt.len());
++                    let kk = beam.min(vn);
+                     top.clear();
+-                    for (idx, &val) in lt.iter().enumerate() {
+-                        let biased = if let Some(cg) = ctx {
+-                            let id = ids[idx];
+-                            if id != 0 { val + cg.delta(hy.ctx, id) } else { val }
+-                        } else {
+-                            val
+-                        };
+-                        if top.len() < kk || biased > top.last().unwrap().0 {
+-                            let pos = top.iter().position(|&(v, _)| biased > v).unwrap_or(top.len());
+-                            top.insert(pos, (biased, idx));
+-                            if top.len() > kk {
+-                                top.pop();
++                    for (b, vs) in logit.chunks(32).enumerate() {
++                        // hardly any block has a value that gets in: a look at all 32 at once first
++                        if ctx.is_none() && top.len() == kk {
++                            let worst = top[kk - 1].0;
++                            if crate::kernels::vector(#[inline(always)] || vs.iter().fold(true, |all, v| all & (v - lse <= worst))) {
++                                continue;
++                            }
++                        }
++                        for (idx, &v) in vs.iter().enumerate() {
++                            let (idx, val) = (b * 32 + idx, v - lse);
++                            let biased = if let Some(cg) = ctx {
++                                let id = ids[idx];
++                                if id != 0 { val + cg.delta(hy.ctx, id) } else { val }
++                            } else {
++                                val
++                            };
++                            if top.len() < kk || biased > top.last().unwrap().0 {
++                                let pos = top.iter().position(|&(v, _)| biased > v).unwrap_or(top.len());
++                                top.insert(pos, (biased, idx));
++                                if top.len() > kk {
++                                    top.pop();
++                                }
+                             }
+                         }
+                     }
+@@ -2322,7 +2543,7 @@ impl Model {
+                             if let Some(cg) = ctx {
+                                 nh.ctx = cg.step(nh.ctx, id).0;
+                             }
+-                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
++                            nh.toks.push(Token { id, frame: i as u32, logp: logit[k] - lse });
+                             nh.pending = true;
+                         }
+                         if d == 0 {
+@@ -2339,7 +2560,7 @@ impl Model {
+             for mut hy in cur {  // still on this frame after TDT_MAX_SYM zero-duration rounds: forced on by one frame
+                 if hy.pending {
+                     let id = hy.toks.last().map(|x| x.id).unwrap_or(0);
+-                    self.advance(&mut hy.dec, id);
++                    self.advance(&mut hy.dec, id, Some(steps));
+                     hy.pending = false;
+                 }
+                 if i + 1 >= t { push(&mut done, hy) } else { push(&mut buckets[i + 1], hy) }
+@@ -2353,8 +2574,8 @@ impl Model {
+         Model::best(&done)
+     }
+ 
+-    fn start_beam(&self, lang: usize) -> Vec<Hyp> {
+-        vec![Hyp { dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 }]
++    fn start_beam(&self, lang: usize, steps: &mut Steps) -> Vec<Hyp> {
++        vec![Hyp { dec: Decoding::start(self, lang, steps), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 }]
+     }
+ 
+     fn best(hyps: &[Hyp]) -> Vec<Token> {
+@@ -2364,7 +2585,8 @@ impl Model {
+     /// TDT greedy (tdt_decode.py): after a token or blank the frame pointer moves on by the predicted duration (a blank
+     /// by at least 1; after TDT_MAX_SYM zero-duration tokens in a row by 1). A jump past this chunk's last frame is
+     /// carried into the next chunk (`dec.skip`).
+-    fn greedy_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32) -> Vec<Token> {
++    #[allow(clippy::too_many_arguments)]
++    fn greedy_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32, mut steps: Option<&mut Steps>) -> Vec<Token> {
+         let ep = self.joiner.enc.apply(enc, t);
+         let jd = self.joiner.enc.n();
+         let (out, ids) = &self.joiner.out[lang];
+@@ -2374,7 +2596,7 @@ impl Model {
+         let mut i = dec.skip;
+         while i < t {
+             let e = &ep[i * jd..(i + 1) * jd];
+-            crate::kernels::vector(#[inline(always)] || h.iter_mut().zip(e).zip(&dec.out).for_each(|((v, e), o)| *v = tanh(e + o)));
++            crate::kernels::vector(#[inline(always)] || h.iter_mut().zip(e).zip(&dec.st.out).for_each(|((v, e), o)| *v = tanh(e + o)));
+             let logit = out.apply(&h, 1);
+             let dl = dur.apply(&h, 1);
+             let best = argmax(&logit, 0);
+@@ -2388,7 +2610,7 @@ impl Model {
+                 let m = logit[best];
+                 let lse = crate::kernels::log_sum_exp(&logit, m);
+                 toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse });
+-                self.advance(dec, id);
++                self.advance(dec, id, steps.as_deref_mut());
+                 dec.run = if d == 0 { dec.run + 1 } else { 0 };
+                 if dec.run >= TDT_MAX_SYM {
+                     d = 1;
+@@ -2407,32 +2629,59 @@ impl Model {
+     /// this thread alone (the encoder still on all): its steps are small, and the other threads sleep through it
+     /// instead of spinning between them (live re-decodes on a phone: ~10% fewer cycles, words ~7 ms later). The same
+     /// results either way.
+-    pub fn full(&self, audio: &[f32], lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>) -> Vec<Token> {
+-        match self.encode_audio(audio, lang) {
+-            Some((enc, te)) => self.search(&enc, te, lang, beam, serial_dec, ctx),
++    /// `front`, `steps`: what earlier passes left for this one (over the same audio and a little more: the same
++    /// results sooner), or empty.
++    #[allow(clippy::too_many_arguments)]
++    pub fn full(&self, audio: &[f32], lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>, front: Option<&mut FrontCache>, steps: &mut Steps) -> Vec<Token> {
++        match self.encode_audio(audio, lang, front) {
++            Some((enc, te)) => self.search(&enc, te, lang, beam, serial_dec, ctx, steps),
+             None => Vec::new(),
+         }
+     }
+ 
+     /// The full-context encoder output of `audio` (frames at 25 Hz x 512, their count); None if it is too short.
+-    pub fn encode_audio(&self, audio: &[f32], lang: usize) -> Option<(Vec<f32>, usize)> {
++    pub fn encode_audio(&self, audio: &[f32], lang: usize, front: Option<&mut FrontCache>) -> Option<(Vec<f32>, usize)> {
+         let t = Fbank::num_frames(audio.len());
+         if t < 16 {
+             return None;
+         }
++        if let (Some(c), Some(emb), None) = (front, &self.embed, &self.zap) {
++            let d = self.lang_vec[lang].len();
++            // row j reads the features 2 (j - 3) ..= 2 (j + 3) + 8 (ConvNeXt's 7 rows, each of 9 features): the same as
++            // last time if those features lie in the common samples
++            let same = c.audio.iter().zip(audio).take_while(|(a, b)| a.to_bits() == b.to_bits()).count();
++            let keep = Fbank::num_ready(same).saturating_sub(14).div_ceil(2).min(c.rows.len() / d);
++            // at least 9 new rows: up to 8 rows `QuantF` takes another path, whose last bits differ
++            let keep = keep.min(((t - 7) / 2).saturating_sub(9));
++            let keep = if keep < 3 { 0 } else { keep };
++            c.rows.truncate(keep * d);
++            // from 3 rows of context on, 2 features a row
++            let f0 = 2 * keep.saturating_sub(3);
++            let feats = Fbank::new().frames(audio, f0, t);
++            let (e, tc) = emb.rows(&feats, t - f0, keep > 0);
++            drop(feats);
++            c.rows.extend_from_slice(&e);
++            give(e);
++            c.audio.truncate(same);
++            c.audio.extend_from_slice(&audio[same..]);
++            return Some(self.encode_rows(copy(&c.rows), keep + tc, lang));
++        }
+         let feats = Fbank::new().frames(audio, 0, t);
+         Some(self.encode_full(&feats, t, lang))
+     }
+ 
+     /// The decoding of an encoder output (`te` frames): beam search, or greedy for `beam` 1.
+-    pub fn search(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>) -> Vec<Token> {
+-        let search = || {
++    #[allow(clippy::too_many_arguments)]
++    pub fn search(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>, steps: &mut Steps) -> Vec<Token> {
++        crate::prof::prof!("beam search");
++        steps.begin();
++        let mut search = || {
+             if beam > 1 {
+                 if let Some(dur) = &self.dur {
+-                    return self.beam_tdt(dur, enc, te, lang, beam, ctx);
++                    return self.beam_tdt(dur, enc, te, lang, beam, ctx, steps);
+                 }
+-                let mut hyps = self.start_beam(lang);
+-                self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx);
++                let mut hyps = self.start_beam(lang, steps);
++                self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx, steps);
+                 if let Some(cg) = ctx {
+                     for h in &mut hyps {
+                         h.logp += cg.finalize(h.ctx);
+@@ -2440,24 +2689,24 @@ impl Model {
+                 }
+                 return Model::best(&hyps);
+             }
+-            let mut dec = Decoding::new(self, lang);
+-            self.greedy(enc, te, lang, &mut dec, 0)
++            let mut dec = Decoding::start(self, lang, steps);
++            self.greedy(enc, te, lang, &mut dec, 0, Some(steps))
+         };
+         if serial_dec { crate::par::serial(search) } else { search() }
+     }
+ 
+     /// Second pass + P(the speaker has finished) from the end-of-turn head (None if the file has no head): the last
+     /// HEAD_K encoder frames and the decoder output after the last text tokens (<eou>, id 12, skipped).
+-    pub fn full_head(&self, audio: &[f32], lang: usize) -> (Vec<Token>, Option<f32>) {
+-        match self.encode_audio(audio, lang) {
+-            Some((enc, te)) => self.head_on(&enc, te, lang),
++    pub fn full_head(&self, audio: &[f32], lang: usize, front: Option<&mut FrontCache>, steps: &mut Steps) -> (Vec<Token>, Option<f32>) {
++        match self.encode_audio(audio, lang, front) {
++            Some((enc, te)) => self.head_on(&enc, te, lang, steps),
+             None => (Vec::new(), None),
+         }
+     }
+ 
+     /// `full_head` on an encoder output (`te` frames): greedy tokens, P(the speaker has finished). The output can then
+     /// be decoded with `search` too (`file.rs`).
+-    pub fn head_on(&self, enc: &[f32], te: usize, lang: usize) -> (Vec<Token>, Option<f32>) {
++    pub fn head_on(&self, enc: &[f32], te: usize, lang: usize, steps: &mut Steps) -> (Vec<Token>, Option<f32>) {
+         if te == 0 {
+             return (Vec::new(), None);
+         }
+@@ -2466,8 +2715,9 @@ impl Model {
+             return (Vec::new(), None);
+         }
+         let enc = &enc[..te * d];
+-        let mut dec = Decoding::new(self, lang);
+-        let toks = self.greedy(enc, te, lang, &mut dec, 0);
++        steps.begin();
++        let mut dec = Decoding::start(self, lang, steps);
++        let toks = self.greedy(enc, te, lang, &mut dec, 0, Some(steps));
+         let p = self.head.as_ref().map(|h| {
+             let n = te.min(HEAD_K);
+             let mut last = vec![0.0; HEAD_K * d];
+@@ -2499,13 +2749,11 @@ impl Model {
+ 
+ }
+ 
+-/// Decoder context (last `context` tokens) and its projected output.
++/// Decoder context (last `context` tokens) and the decoder after it.
+ #[derive(Clone)]
+ pub struct Decoding {
+     ctx: Vec<u32>,
+-    out: Vec<f32>,
+-    h: Vec<f32>, // LSTM state (empty without the LSTM)
+-    c: Vec<f32>,
++    st: Arc<DecState>,
+     lang: usize, // tinyasr 4: the language its decoder output is for (lang_dec)
+     skip: usize, // TDT: frames of the next chunk already jumped over
+     run: usize,  // TDT: zero-duration tokens in a row on the current frame
+@@ -2520,7 +2768,19 @@ impl Decoding {
+             l.step(&m.dec_emb.row(0), &mut h, &mut c);
+         }
+         let out = m.decoder_out(&ctx, &h, lang);
+-        Decoding { ctx, out, h, c, lang, skip: 0, run: 0 }
++        Decoding { ctx, st: Arc::new(DecState { out, h, c }), lang, skip: 0, run: 0 }
++    }
++
++    /// `new`, with the state `steps` starts from.
++    fn start(m: &Model, lang: usize, steps: &mut Steps) -> Decoding {
++        match &steps.start {
++            Some((l, st)) if *l == lang => Decoding { ctx: vec![0; m.context], st: st.clone(), lang, skip: 0, run: 0 },
++            _ => {
++                let dec = Decoding::new(m, lang);
++                steps.start = Some((lang, dec.st.clone()));
++                dec
++            }
++        }
+     }
+ }
+ 
+@@ -2665,7 +2925,7 @@ impl<'m> Stream<'m> {
+                 self.enc.extend_from_slice(slice);
+             }
+             let frame0 = (self.chunks * out_step) as u32;
+-            return m.greedy(slice, take, self.lang, &mut self.dec, frame0);
++            return m.greedy(slice, take, self.lang, &mut self.dec, frame0, None);
+         }
+         let Some(emb) = &m.embed else {
+             return Vec::new();
+@@ -2689,7 +2949,7 @@ impl<'m> Stream<'m> {
+             self.enc.extend_from_slice(&enc);
+         }
+         let frame0 = (self.chunks * t / 2) as u32;
+-        m.greedy(&enc, te, self.lang, &mut self.dec, frame0)
++        m.greedy(&enc, te, self.lang, &mut self.dec, frame0, None)
+     }
+ }
+ 
+diff --git a/src/prof.rs b/src/prof.rs
+new file mode 100644
+index 0000000..377a849
+--- /dev/null
++++ b/src/prof.rs
+@@ -0,0 +1,108 @@
++//! Times per stage (cargo feature `prof`, for `examples/stages.rs`; without it `prof!` is nothing at all). A stage is a
++//! scope: its total includes the stages inside it, its own time does not. Every thread adds its own time.
++
++#[cfg(feature = "prof")]
++pub use imp::*;
++
++/// `prof!("stage");` times the rest of the enclosing block.
++macro_rules! prof {
++    ($name:literal) => {
++        #[cfg(feature = "prof")]
++        let _stage = crate::prof::Stage::new($name);
++    };
++}
++pub(crate) use prof;
++
++#[cfg(feature = "prof")]
++mod imp {
++    use std::cell::RefCell;
++    use std::sync::Mutex;
++    use std::time::Instant;
++
++    /// (stage, total ns, own ns, times entered)
++    pub type Row = (&'static str, u64, u64, u64);
++
++    static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
++
++    thread_local! {
++        /// Time of the stages inside each open one.
++        static OPEN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
++    }
++
++    pub struct Stage(&'static str, Instant);
++
++    impl Stage {
++        pub fn new(name: &'static str) -> Stage {
++            OPEN.with(|o| o.borrow_mut().push(0));
++            Stage(name, Instant::now())
++        }
++    }
++
++    impl Drop for Stage {
++        fn drop(&mut self) {
++            let ns = self.1.elapsed().as_nanos() as u64;
++            let inner = OPEN.with(|o| {
++                let mut o = o.borrow_mut();
++                let inner = o.pop().unwrap_or(0);
++                if let Some(outer) = o.last_mut() {
++                    *outer += ns;
++                }
++                inner
++            });
++            let own = ns.saturating_sub(inner);
++            let mut rows = ROWS.lock().unwrap_or_else(|e| e.into_inner());
++            match rows.iter_mut().find(|r| r.0 == self.0) {
++                Some(r) => (r.1, r.2, r.3) = (r.1 + ns, r.2 + own, r.3 + 1),
++                None => rows.push((self.0, ns, own, 1)),
++            }
++        }
++    }
++
++    /// The stages so far, the most own time first; starts over.
++    pub fn take() -> Vec<Row> {
++        let mut rows = core::mem::take(&mut *ROWS.lock().unwrap_or_else(|e| e.into_inner()));
++        rows.sort_by_key(|r| core::cmp::Reverse(r.2));
++        rows
++    }
++}
++
++/// Speed of the matrix products, one thread: (what, multiply-adds per ns at best over `rounds`), for
++/// `examples/stages.rs` with `only=products`.
++#[cfg(feature = "prof")]
++pub fn products(rounds: usize) -> Vec<(String, f64)> {
++    use crate::kernels::{Linear, Packed, Quant, QuantF, Weight};
++    let mut seed = 1u32;
++    let mut code = move || {
++        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++        (seed >> 24) as i8
++    };
++    let mut out = Vec::new();
++    // (rows, outputs, inputs, group; 0: f32, 1: int8 x f32), int4: groups of 32 and 64 as in the models
++    for (m, n, k, g) in [(400, 384, 1024, 64), (200, 512, 512, 64), (32, 1536, 512, 64), (10, 384, 384, 64), (1500, 384, 1536, 32), (4, 2048, 512, 512), (1, 2048, 512, 512), (200, 200, 32, 0), (4, 2000, 512, 1), (1, 2000, 512, 1), (100, 512, 2432, 1)] {
++        let codes: Vec<i8> = (0..n * k).map(|_| code()).collect();
++        let int4 = g == 64 || g == 32;
++        let w = match g {
++            0 => Weight::F32(Packed::from_rows(&codes.iter().map(|&c| c as f32).collect::<Vec<_>>(), n, k)),
++            1 => Weight::I8(QuantF::new(n, k, |j, p| codes[j * k + p], |_| 0.01)),
++            _ => Weight::Int(Quant::new(n, k, g, int4, |j, p| if int4 { codes[j * k + p] >> 4 } else { codes[j * k + p] }, |_, _| 0.01)),
++        };
++        let l = Linear { w, b: None };
++        let a: Vec<f32> = (0..m * k).map(|_| code() as f32 / 100.0).collect();
++        let reps = (4_000_000 / (m * n * k)).max(1);
++        let mut best = f64::MAX;
++        for _ in 0..rounds {
++            let t = std::time::Instant::now();
++            for _ in 0..reps {
++                crate::pool::give(std::hint::black_box(l.apply(&a, m)));
++            }
++            best = best.min(t.elapsed().as_nanos() as f64 / reps as f64);
++        }
++        let kind = match g {
++            0 => "f32".to_string(),
++            1 => "int8 x f32".to_string(),
++            _ => format!("int{} group {g}", if int4 { 4 } else { 8 }),
++        };
++        out.push((format!("{kind}: {m} x {k} by {n}"), (m * n * k) as f64 / best));
++    }
++    out
++}
+diff --git a/src/session.rs b/src/session.rs
+index 21ba657..b8abbc8 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -12,7 +12,7 @@ use alloc::string::String;
+ use alloc::vec;
+ use alloc::vec::Vec;
+ 
+-use crate::model::Token;
++use crate::model::{FrontCache, Steps, Token};
+ 
+ #[cfg(not(feature = "std"))]
+ use crate::compat::F64Ext;
+@@ -88,6 +88,9 @@ pub struct Session<'m> {
+     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
+     committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
+     ctx_graph: Option<crate::context::ContextGraph>, // context biasing for full-context re-decodes
++    front: FrontCache,      // the last re-decode's front end, for the next one over the same open region
++    front_turn: FrontCache, // the same for the end-of-turn head's passes over the turn
++    steps: Steps,           // the decoder steps of the last passes
+ }
+ 
+ impl<'m> Session<'m> {
+@@ -140,6 +143,9 @@ impl<'m> Session<'m> {
+             last_frozen: Vec::new(),
+             committed: Vec::new(),
+             ctx_graph: None,
++            front: FrontCache::default(),
++            front_turn: FrontCache::default(),
++            steps: Steps::default(),
+         })
+     }
+ 
+@@ -363,7 +369,7 @@ impl<'m> Session<'m> {
+         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
+         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
+         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
+-        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
++        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref(), Some(&mut self.front), &mut self.steps);
+         let secs = match (t0, self.now()) {
+             (Some(a), Some(b)) => b - a,
+             _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
+@@ -433,6 +439,7 @@ impl<'m> Session<'m> {
+         self.last_frozen = self.open[start..n].iter().map(|w| (w.te, norm(&w.w))).collect();
+         let b = (cut as f64 / FR as f64).round() as i64 * FR;
+         self.open.drain(..n);
++        (self.front, self.steps) = (FrontCache::default(), Steps::default()); // the next re-decode starts elsewhere
+         self.open0 = b;
+         self.ctx_len = ctx;
+         self.trim();
+@@ -481,6 +488,7 @@ impl<'m> Session<'m> {
+         self.spoke = false;
+         self.unfinished = false;
+         self.turn0 = self.pos;
++        self.front_turn = FrontCache::default();
+         let Some(last) = self.open.last_mut() else {
+             // nothing said (a noise the VAD took for speech): done with this audio, as in file mode; left in the open
+             // region, it would be decoded again with the next sentence, and the model writes words on it
+@@ -508,7 +516,7 @@ impl<'m> Session<'m> {
+         let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
+         let mut turn = self.audio(from, self.pos).to_vec();
+         turn.resize(turn.len() + (PAD - self.quiet.min(PAD)) as usize * FR as usize, 0.0);
+-        let Some(p) = self.m.eou(&turn, self.lang) else { return };
++        let Some(p) = self.m.eou(&turn, self.lang, Some(&mut self.front_turn), &mut self.steps) else { return };
+         self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
+         if let Some(last) = self.open.last_mut() {
+             last.w = close(&last.w, p > 0.5, &self.m.asr.langs[self.lang]);
+@@ -560,7 +568,10 @@ impl<'m> Session<'m> {
+             let eou_win = if self.opt.low_cpu { 10 * SR } else { 30 * SR };
+             if head && !self.opt.low_cpu && q == 6 {
+                 let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
+-                if let Some(p) = self.m.eou(self.audio(from, self.pos), self.lang) {
++                let (mut front, mut steps) = (core::mem::take(&mut self.front_turn), core::mem::take(&mut self.steps));
++                let p = self.m.eou(self.audio(from, self.pos), self.lang, Some(&mut front), &mut steps);
++                (self.front_turn, self.steps) = (front, steps);
++                if let Some(p) = p {
+                     self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
+                     if p > 0.5 {
+                         self.eou = true;
+@@ -575,8 +586,10 @@ impl<'m> Session<'m> {
+                 if !end {
+                     let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
+                     let t0 = if self.opt.low_cpu { self.now() } else { None };
++                    let (mut front, mut steps) = (core::mem::take(&mut self.front_turn), core::mem::take(&mut self.steps));
+                     let x = self.audio(from, self.pos);
+-                    if let Some(p) = self.m.eou(x, self.lang) {
++                    let p = self.m.eou(x, self.lang, Some(&mut front), &mut steps);
++                    if let Some(p) = p {
+                         if self.opt.low_cpu {
+                             let secs = match (t0, self.now()) {
+                                 (Some(a), Some(b)) => b - a,
+@@ -588,6 +601,7 @@ impl<'m> Session<'m> {
+                         end = p > 0.5;
+                         self.unfinished = !end;
+                     }
++                    (self.front_turn, self.steps) = (front, steps);
+                 }
+                 self.eou = false;
+                 if end {
+diff --git a/src/vad.rs b/src/vad.rs
+index 2acc62e..190e4bd 100644
+--- a/src/vad.rs
++++ b/src/vad.rs
+@@ -92,6 +92,7 @@ impl Vad {
+ 
+     /// Speech probability of the next 512 samples.
+     pub fn chunk(&self, st: &mut VadState, x: &[f32]) -> f32 {
++        crate::prof::prof!("VAD");
+         assert_eq!(x.len(), CHUNK);
+         // context + chunk, reflect-padded by 64 on the right
+         let n = CTX + CHUNK;
+diff --git a/src/x86_int.rs b/src/x86_int.rs
+new file mode 100644
+index 0000000..8438b76
+--- /dev/null
++++ b/src/x86_int.rs
+@@ -0,0 +1,657 @@
++//! x86-64 kernels for integer weights x int8 activations (`Path::X86`), a child of `kernels`.
++//!
++//! Weights are in the `Lay::Dot4` layout: 32 bytes hold 8 outputs x 4 k (int4: x 8 k, the first 4 in the low nibbles),
++//! the operand of `vpdpbusd` / `vpmaddubsw` against 4 activation codes of one row broadcast to every 32-bit lane. So a
++//! lane is an output: no horizontal sums, one accumulator per row and 8 outputs, and 12 rows fit 16 registers - enough
++//! sums in flight to hide the latency of the multiply; with few rows, each has several sums that take turns.
++//!
++//! Weights are the unsigned operand: int4 nibble + 8 (0..=15), int8 code + 128 (`vpdpbusd` only). What that adds (offset
++//! x sum of the row's codes in the group) is in `Act::off`, negative, and every group's sum starts from it. Integer sums
++//! are exact in any order, and the float steps are those of the portable kernels (`tile4`): the same bits. (int4: the
++//! portable ones multiply the integer sum by 16 and the scale by 1/16; here 16 x goes into the scale, once per group.
++//! Powers of two are exact.)
++
++use super::{Quant, X86, absmax, vector, x86};
++use alloc::vec::Vec;
++use core::arch::x86_64::*;
++
++/// Rows of int8 codes (quantized as `pack_rows`), per row and group the scale (max / 127) and what the group's integer
++/// sum starts from.
++pub(super) struct Act {
++    pub q: Vec<i8>,
++    pub s: Vec<f32>,
++    pub off: Vec<i32>,
++    k: usize,
++    ng: usize,
++}
++
++impl Act {
++    /// m rows of k values in groups of g, for `kern` and weights of `int4`.
++    pub fn new(kern: IntX86, int4: bool, a: &[f32], m: usize, k: usize, g: usize) -> Act {
++        crate::prof::prof!("mul: int, activations to int8");
++        // plain AVX / AVX2 int8 works on the codes themselves (`sign`)
++        let zero = if int4 { 8 } else if matches!(kern, IntX86::AvxVnni | IntX86::Avx512Vnni) { 128 } else { 0 };
++        let ng = k / g;
++        assert!(g % 16 == 0 && k % g == 0 && a.len() >= m * k);
++        let (mut q, mut s, mut off) = (crate::pool::any_i8(m * k), crate::pool::any(m * ng), vec![0i32; m * ng]);
++        // SAFETY: a and q hold m rows of k, s and off m x ng (just made); the level was detected on this CPU.
++        unsafe {
++            match x86() {
++                X86::Avx512 => act_avx512(a, m, k, g, &mut q, &mut s, &mut off),
++                X86::Avx2 | X86::Avx => act_avx(a, m, k, g, &mut q, &mut s, &mut off),
++                X86::Sse2 => act_plain(a, m, k, g, &mut q, &mut s, &mut off),
++            }
++        }
++        off.iter_mut().for_each(|v| *v *= -zero);
++        Act { q, s, off, k, ng }
++    }
++
++    /// The buffers, for the next product.
++    pub fn give(self) {
++        crate::pool::give_i8(self.q);
++        crate::pool::give(self.s);
++    }
++}
++
++/// `act_avx` without AVX (no kernel here runs on such a CPU: only for tests and to be complete).
++fn act_plain(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i8], s: &mut [f32], sum: &mut [i32]) {
++    let ng = k / g;
++    vector(#[inline(always)] || {
++        for i in 0..m * ng {
++            let x = &a[i * g..(i + 1) * g];
++            let max = absmax(x);
++            let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
++            sum[i] = 0;
++            for (o, v) in q[i * g..(i + 1) * g].iter_mut().zip(x) {
++                let r = v * inv;
++                *o = (r + 0.5f32.copysign(r)) as i8;
++                sum[i] += *o as i32;
++            }
++            s[i] = max / 127.0;
++        }
++    });
++}
++
++/// Per group (g a multiple of 16) absmax (NaN skipped, as `max`), codes rounded half away from zero and truncated
++/// (`vcvttps2dq`: the same integers as `quant8`, |v| <= 127.5), their sum.
++#[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl,avx2,fma")]
++pub(super) unsafe fn act_avx512(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i8], s: &mut [f32], sum: &mut [i32]) {
++    let ng = k / g;
++    assert!(g % 16 == 0 && a.len() >= m * k && q.len() >= m * k && s.len() >= m * ng && sum.len() >= m * ng);
++    // SAFETY: every access is inside the m x k (q, a) and m x ng (s, sum) asserted above.
++    unsafe {
++        let (ap, qp) = (a.as_ptr(), q.as_mut_ptr());
++        let (half, sign) = (_mm512_set1_ps(0.5), _mm512_set1_ps(-0.0));
++        for i in 0..m * ng {
++            let x = ap.add(i * g);
++            let mut mx = _mm512_setzero_ps();
++            for j in (0..g).step_by(16) {
++                // max(v, mx) is mx when v is NaN
++                mx = _mm512_max_ps(_mm512_andnot_ps(sign, _mm512_loadu_ps(x.add(j))), mx);
++            }
++            let max = _mm512_reduce_max_ps(mx);
++            let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
++            let vi = _mm512_set1_ps(inv);
++            let mut sm = _mm512_setzero_si512();
++            for j in (0..g).step_by(16) {
++                let r = _mm512_mul_ps(_mm512_loadu_ps(x.add(j)), vi);
++                let y = _mm512_add_ps(r, _mm512_or_ps(half, _mm512_and_ps(r, sign)));
++                let t = _mm512_cvttps_epi32(y);
++                sm = _mm512_add_epi32(sm, t);
++                _mm_storeu_si128(qp.add(i * g + j) as *mut _, _mm512_cvtepi32_epi8(t));
++            }
++            *s.get_unchecked_mut(i) = max / 127.0;
++            *sum.get_unchecked_mut(i) = _mm512_reduce_add_epi32(sm);
++        }
++    }
++}
++
++/// `act_avx512` on AVX (integer steps on xmm halves).
++#[target_feature(enable = "avx")]
++pub(super) unsafe fn act_avx(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i8], s: &mut [f32], sum: &mut [i32]) {
++    let ng = k / g;
++    assert!(g % 16 == 0 && a.len() >= m * k && q.len() >= m * k && s.len() >= m * ng && sum.len() >= m * ng);
++    // SAFETY: as `act_avx512`.
++    unsafe {
++        let (ap, qp) = (a.as_ptr(), q.as_mut_ptr());
++        let (half, sign) = (_mm256_set1_ps(0.5), _mm256_set1_ps(-0.0));
++        for i in 0..m * ng {
++            let x = ap.add(i * g);
++            let mut mx = [_mm256_setzero_ps(); 2];
++            for j in (0..g).step_by(16) {
++                for h in 0..2 {
++                    mx[h] = _mm256_max_ps(_mm256_andnot_ps(sign, _mm256_loadu_ps(x.add(j + 8 * h))), mx[h]);
++                }
++            }
++            // every lane is a non-NaN value >= 0: the maximum in any order
++            let m8 = _mm256_max_ps(mx[0], mx[1]);
++            let m4 = _mm_max_ps(_mm256_castps256_ps128(m8), _mm256_extractf128_ps::<1>(m8));
++            let m2 = _mm_max_ps(m4, _mm_movehl_ps(m4, m4));
++            let max = _mm_cvtss_f32(_mm_max_ss(m2, _mm_shuffle_ps::<1>(m2, m2)));
++            let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
++            let vi = _mm256_set1_ps(inv);
++            let mut s4 = _mm_setzero_si128();
++            let ones = _mm_set1_epi16(1);
++            for j in (0..g).step_by(16) {
++                // codes 0..4, 4..8, 8..12, 12..16
++                let mut t = [_mm_setzero_si128(); 4];
++                for h in 0..2 {
++                    let r = _mm256_mul_ps(_mm256_loadu_ps(x.add(j + 8 * h)), vi);
++                    let c = _mm256_cvttps_epi32(_mm256_add_ps(r, _mm256_or_ps(half, _mm256_and_ps(r, sign))));
++                    (t[2 * h], t[2 * h + 1]) = (_mm256_castsi256_si128(c), _mm256_extractf128_si256::<1>(c));
++                }
++                // int32 -> int16 -> int8; |t| <= 127
++                let (p0, p1) = (_mm_packs_epi32(t[0], t[1]), _mm_packs_epi32(t[2], t[3]));
++                s4 = _mm_add_epi32(s4, _mm_madd_epi16(_mm_add_epi16(p0, p1), ones));
++                _mm_storeu_si128(qp.add(i * g + j) as *mut _, _mm_packs_epi16(p0, p1));
++            }
++            *s.get_unchecked_mut(i) = max / 127.0;
++            let s2 = _mm_add_epi32(s4, _mm_unpackhi_epi64(s4, s4));
++            *sum.get_unchecked_mut(i) = _mm_cvtsi128_si32(_mm_add_epi32(s2, _mm_shuffle_epi32::<1>(s2)));
++        }
++    }
++}
++
++/// The x86-64 integer kernel of this CPU (`Path::X86`).
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum IntX86 {
++    /// AVX without AVX2 (Sandy Bridge, Ivy Bridge, Bulldozer): `vpmaddubsw` + `vpmaddwd` on xmm.
++    Avx,
++    /// AVX2: `vpmaddubsw` (unsigned weight x signed activation pairs into int16) + `vpmaddwd`.
++    Avx2,
++    /// AVX-VNNI (Alder Lake, Zen 5 on): `vpdpbusd` on ymm.
++    AvxVnni,
++    /// AVX-512 VNNI (Ice Lake, Zen 4 on): `vpdpbusd` on zmm.
++    Avx512Vnni,
++}
++
++pub fn int_x86() -> IntX86 {
++    #[cfg(feature = "std")]
++    {
++        static K: std::sync::OnceLock<IntX86> = std::sync::OnceLock::new();
++        *K.get_or_init(|| {
++            use std::arch::is_x86_feature_detected as has;
++            let lvl = x86();
++            let forced = std::env::var("TINYASR_INT_X86");
++            if lvl >= X86::Avx512 && has!("avx512vnni") && forced.as_deref().is_err() {
++                IntX86::Avx512Vnni
++            } else if lvl >= X86::Avx2 && has!("avxvnni") && forced.as_deref() != Ok("avx2") {
++                IntX86::AvxVnni
++            } else if lvl >= X86::Avx2 {
++                IntX86::Avx2
++            } else {
++                IntX86::Avx
++            }
++        })
++    }
++    #[cfg(not(feature = "std"))]
++    if cfg!(all(target_feature = "avx512f", target_feature = "avx512bw", target_feature = "avx512dq", target_feature = "avx512vl", target_feature = "avx512vnni")) {
++        IntX86::Avx512Vnni
++    } else if cfg!(all(target_feature = "avxvnni", target_feature = "avx2", target_feature = "fma")) {
++        IntX86::AvxVnni
++    } else if cfg!(all(target_feature = "avx2", target_feature = "fma")) {
++        IntX86::Avx2
++    } else {
++        IntX86::Avx
++    }
++}
++
++/// Rows per kernel call at most.
++const MR: usize = 12;
++
++/// What one kernel call multiplies: R rows of codes x one panel (AVX-512: two).
++#[derive(Clone, Copy)]
++struct Tile {
++    q: *const i8,     // R rows of k codes
++    s: *const f32,    // their ng scales
++    off: *const i32,  // and what their sums start from
++    k: usize,
++    ng: usize,
++    g: usize,
++    w: *const u8,     // the panel, pb bytes (AVX-512: and the one after it, if `cols` > 8)
++    pb: usize,
++    sw: *const f32,   // its ng x 8 scales
++    init: *const f32, // 8 per panel, added last
++    o: *mut f32,      // row r at r * stride: `cols` values
++    stride: usize,
++    cols: usize,
++}
++
++type Kern = unsafe fn(Tile);
++
++/// The first `cols` of the 8 sums of every row, + init.
++#[inline(always)]
++unsafe fn store<const R: usize>(t: &Tile, f: &[__m256; R]) {
++    // SAFETY: the caller's tile (`Tile`).
++    unsafe {
++        let init = _mm256_loadu_ps(t.init);
++        for r in 0..R {
++            let v = _mm256_add_ps(f[r], init);
++            let op = t.o.add(r * t.stride);
++            if t.cols >= 8 {
++                _mm256_storeu_ps(op, v);
++            } else {
++                let mut part = [0f32; 8];
++                _mm256_storeu_ps(part.as_mut_ptr(), v);
++                core::ptr::copy_nonoverlapping(part.as_ptr(), op, t.cols);
++            }
++        }
++    }
++}
++
++/// Four codes of row r at kk, in every 32-bit lane.
++#[inline(always)]
++unsafe fn codes(t: &Tile, r: usize, kk: usize) -> __m256i {
++    // SAFETY: kk + 4 <= k, r < R (the callers' loops).
++    unsafe { _mm256_castps_si256(_mm256_broadcast_ss(&*(t.q.add(r * t.k + kk) as *const f32))) }
++}
++
++/// Group c of every row: f + d as f32 x (row scale x output scale).
++#[inline(always)]
++unsafe fn group_end<const R: usize, const INT4: bool>(t: &Tile, c: usize, d: &[__m256i; R], f: &mut [__m256; R]) {
++    // SAFETY: c < ng: the scales of the tile.
++    unsafe {
++        let sw = _mm256_loadu_ps(t.sw.add(c * 8));
++        let sw = if INT4 { _mm256_mul_ps(sw, _mm256_set1_ps(16.0)) } else { sw };
++        for r in 0..R {
++            let sa = _mm256_broadcast_ss(&*t.s.add(r * t.ng + c));
++            f[r] = _mm256_add_ps(f[r], _mm256_mul_ps(_mm256_cvtepi32_ps(d[r]), _mm256_mul_ps(sa, sw)));
++        }
++    }
++}
++
++/// R rows x one panel on AVX-VNNI. Few rows: U sums per row take turns, so that the `vpdpbusd` (5 cycles, 2 a cycle)
++/// are not one chain.
++#[target_feature(enable = "avxvnni,avx2,fma")]
++unsafe fn vnni256<const R: usize, const U: usize, const INT4: bool>(t: Tile) {
++    // k-steps per 32 bytes, products per 32 bytes and row, 32-byte steps before the sums start over
++    let (ks, per) = if INT4 { (8, 2) } else { (4, 1) };
++    let turn = (U / per).max(1);
++    let (turns, rest) = (t.g / ks / turn, t.g / ks % turn);
++    // SAFETY: the caller's tile: ng groups of g / ks steps of 32 bytes in the panel, 4 ks codes in every row.
++    unsafe {
++        let (m0f, m88, m80) = (_mm256_set1_epi8(0x0f), _mm256_set1_epi8(0x88u8 as i8), _mm256_set1_epi8(0x80u8 as i8));
++        let mut f = [_mm256_setzero_ps(); R];
++        let mut w = t.w;
++        // rows 0, 4 and 8: the others are 1, 2 or 3 rows from one of them, which an address can hold
++        let mut q: [*const i8; 3] = core::array::from_fn(|i| t.q.wrapping_add(4 * i * t.k));
++        for c in 0..t.ng {
++            let mut acc = [[_mm256_setzero_si256(); U]; R];
++            for r in 0..R {
++                acc[r][0] = _mm256_set1_epi32(*t.off.add(r * t.ng + c));
++            }
++            // the next 32 bytes into the sums u, u + 1
++            macro_rules! step {
++                ($u:expr) => {{
++                    let u = $u;
++                    let a = |r: usize, at: usize| {
++                        _mm256_castps_si256(_mm256_broadcast_ss(&*(q[r / 4].add(r % 4 * t.k + at) as *const f32)))
++                    };
++                    let v = _mm256_loadu_si256(w as *const _);
++                    if INT4 {
++                        let v = _mm256_xor_si256(v, m88);
++                        let (lo, hi) = (_mm256_and_si256(v, m0f), _mm256_and_si256(_mm256_srli_epi16::<4>(v), m0f));
++                        for r in 0..R {
++                            acc[r][u % U] = _mm256_dpbusd_avx_epi32(acc[r][u % U], lo, a(r, 0));
++                            acc[r][(u + 1) % U] = _mm256_dpbusd_avx_epi32(acc[r][(u + 1) % U], hi, a(r, 4));
++                        }
++                    } else {
++                        let v = _mm256_xor_si256(v, m80);
++                        for r in 0..R {
++                            acc[r][u % U] = _mm256_dpbusd_avx_epi32(acc[r][u % U], v, a(r, 0));
++                        }
++                    }
++                    w = w.add(32);
++                    for q in &mut q {
++                        *q = q.wrapping_add(ks);
++                    }
++                }};
++            }
++            for _ in 0..turns {
++                for i in 0..turn {
++                    step!(i * per);
++                }
++            }
++            if turn > 1 {
++                for _ in 0..rest {
++                    step!(0);
++                }
++            }
++            let d = core::array::from_fn(|r| acc[r][1..].iter().fold(acc[r][0], |a, b| _mm256_add_epi32(a, *b)));
++            group_end::<R, INT4>(&t, c, &d, &mut f);
++        }
++        store(&t, &f);
++    }
++}
++
++/// R rows x one panel on AVX2. int4: `vpmaddubsw` sums kept in int16 over up to 32 k (8 x 2 x 15 x 127 < 2^15). int8:
++/// w + 128 would overflow that int16, so |w| x (a with w's sign) instead (pairs <= 2 x 128 x 127 < 2^15). The sums are
++/// plain adds (1 cycle): one per row is enough.
++#[target_feature(enable = "avx2,fma")]
++unsafe fn avx2<const R: usize, const U: usize, const INT4: bool>(t: Tile) {
++    // SAFETY: as `vnni256`.
++    unsafe {
++        let (m0f, m88, ones) = (_mm256_set1_epi8(0x0f), _mm256_set1_epi8(0x88u8 as i8), _mm256_set1_epi16(1));
++        let mut f = [_mm256_setzero_ps(); R];
++        for c in 0..t.ng {
++            let mut acc: [__m256i; R] = core::array::from_fn(|r| _mm256_set1_epi32(*t.off.add(r * t.ng + c)));
++            if INT4 {
++                let (mut b, end) = (c * t.g / 8, (c + 1) * t.g / 8);
++                while b < end {
++                    let be = (b + 4).min(end);
++                    let mut s16 = [_mm256_setzero_si256(); R];
++                    for b in b..be {
++                        let v = _mm256_xor_si256(_mm256_loadu_si256(t.w.add(b * 32) as *const _), m88);
++                        let (lo, hi) = (_mm256_and_si256(v, m0f), _mm256_and_si256(_mm256_srli_epi16::<4>(v), m0f));
++                        for r in 0..R {
++                            s16[r] = _mm256_add_epi16(s16[r], _mm256_maddubs_epi16(lo, codes(&t, r, b * 8)));
++                            s16[r] = _mm256_add_epi16(s16[r], _mm256_maddubs_epi16(hi, codes(&t, r, b * 8 + 4)));
++                        }
++                    }
++                    for r in 0..R {
++                        acc[r] = _mm256_add_epi32(acc[r], _mm256_madd_epi16(s16[r], ones));
++                    }
++                    b = be;
++                }
++            } else {
++                for b in c * t.g / 4..(c + 1) * t.g / 4 {
++                    let v = _mm256_loadu_si256(t.w.add(b * 32) as *const _);
++                    let va = _mm256_abs_epi8(v);
++                    for r in 0..R {
++                        let d = _mm256_maddubs_epi16(va, _mm256_sign_epi8(codes(&t, r, b * 4), v));
++                        acc[r] = _mm256_add_epi32(acc[r], _mm256_madd_epi16(d, ones));
++                    }
++                }
++            }
++            group_end::<R, INT4>(&t, c, &acc, &mut f);
++        }
++        store(&t, &f);
++    }
++}
++
++/// `avx2` on AVX without AVX2: the integer steps on xmm, half a panel (4 outputs) after the other.
++#[target_feature(enable = "avx")]
++unsafe fn avx<const R: usize, const U: usize, const INT4: bool>(t: Tile) {
++    // SAFETY: as `vnni256`; a k-step's 32 bytes are two halves of 16.
++    unsafe {
++        let (m0f, m88, ones) = (_mm_set1_epi8(0x0f), _mm_set1_epi8(0x88u8 as i8), _mm_set1_epi16(1));
++        let codes = |r: usize, kk: usize| _mm_castps_si128(_mm_broadcast_ss(&*(t.q.add(r * t.k + kk) as *const f32)));
++        let mut f = [_mm256_setzero_ps(); R];
++        for c in 0..t.ng {
++            let mut acc = [[_mm_setzero_si128(); R]; 2];
++            for (h, acc) in acc.iter_mut().enumerate() {
++                let w = t.w.add(16 * h);
++                *acc = core::array::from_fn(|r| _mm_set1_epi32(*t.off.add(r * t.ng + c)));
++                if INT4 {
++                    let (mut b, end) = (c * t.g / 8, (c + 1) * t.g / 8);
++                    while b < end {
++                        let be = (b + 4).min(end);
++                        let mut s16 = [_mm_setzero_si128(); R];
++                        for b in b..be {
++                            let v = _mm_xor_si128(_mm_loadu_si128(w.add(b * 32) as *const _), m88);
++                            let (lo, hi) = (_mm_and_si128(v, m0f), _mm_and_si128(_mm_srli_epi16::<4>(v), m0f));
++                            for r in 0..R {
++                                s16[r] = _mm_add_epi16(s16[r], _mm_maddubs_epi16(lo, codes(r, b * 8)));
++                                s16[r] = _mm_add_epi16(s16[r], _mm_maddubs_epi16(hi, codes(r, b * 8 + 4)));
++                            }
++                        }
++                        for r in 0..R {
++                            acc[r] = _mm_add_epi32(acc[r], _mm_madd_epi16(s16[r], ones));
++                        }
++                        b = be;
++                    }
++                } else {
++                    for b in c * t.g / 4..(c + 1) * t.g / 4 {
++                        let v = _mm_loadu_si128(w.add(b * 32) as *const _);
++                        let va = _mm_abs_epi8(v);
++                        for r in 0..R {
++                            acc[r] = _mm_add_epi32(acc[r], _mm_madd_epi16(_mm_maddubs_epi16(va, _mm_sign_epi8(codes(r, b * 4), v)), ones));
++                        }
++                    }
++                }
++            }
++            let d = core::array::from_fn(|r| _mm256_set_m128i(acc[1][r], acc[0][r]));
++            group_end::<R, INT4>(&t, c, &d, &mut f);
++        }
++        store(&t, &f);
++    }
++}
++
++/// `vnni256` on AVX-512 VNNI: R rows x two panels. A last panel without a second one pairs with itself (`cols` stops
++/// before its copy).
++#[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512vnni,avx2,fma")]
++unsafe fn vnni512<const R: usize, const U: usize, const INT4: bool>(t: Tile) {
++    let (ks, per) = if INT4 { (8, 2) } else { (4, 1) };
++    // SAFETY: as `vnni256`; the second panel only when `cols` reaches it.
++    unsafe {
++        let (m0f, m88, m80) = (_mm512_set1_epi8(0x0f), _mm512_set1_epi8(0x88u8 as i8), _mm512_set1_epi8(0x80u8 as i8));
++        let codes = |r: usize, kk: usize| _mm512_set1_epi32((t.q.add(r * t.k + kk) as *const i32).read_unaligned());
++        let two = (t.cols > 8) as usize;
++        let mut f = [_mm512_setzero_ps(); R];
++        for c in 0..t.ng {
++            let mut acc = [[_mm512_setzero_si512(); U]; R];
++            for r in 0..R {
++                acc[r][0] = _mm512_set1_epi32(*t.off.add(r * t.ng + c));
++            }
++            macro_rules! step {
++                ($b:expr, $u:expr) => {{
++                    let (b, u) = ($b, $u);
++                    let w = |panel: usize| _mm256_loadu_si256(t.w.add(panel * t.pb + b * 32) as *const _);
++                    let v = _mm512_inserti64x4::<1>(_mm512_castsi256_si512(w(0)), w(two));
++                    if INT4 {
++                        let v = _mm512_xor_si512(v, m88);
++                        let (lo, hi) = (_mm512_and_si512(v, m0f), _mm512_and_si512(_mm512_srli_epi16::<4>(v), m0f));
++                        for r in 0..R {
++                            acc[r][u % U] = _mm512_dpbusd_epi32(acc[r][u % U], lo, codes(r, b * 8));
++                            acc[r][(u + 1) % U] = _mm512_dpbusd_epi32(acc[r][(u + 1) % U], hi, codes(r, b * 8 + 4));
++                        }
++                    } else {
++                        let v = _mm512_xor_si512(v, m80);
++                        for r in 0..R {
++                            acc[r][u % U] = _mm512_dpbusd_epi32(acc[r][u % U], v, codes(r, b * 4));
++                        }
++                    }
++                }};
++            }
++            let (mut b, end) = (c * t.g / ks, (c + 1) * t.g / ks);
++            let turn = (U / per).max(1);
++            while b + turn <= end {
++                for i in 0..turn {
++                    step!(b + i, i * per);
++                }
++                b += turn;
++            }
++            while b < end {
++                step!(b, 0);
++                b += 1;
++            }
++            let s = |panel: usize| _mm256_loadu_ps(t.sw.add((panel * t.ng + c) * 8));
++            let sw = _mm512_insertf32x8::<1>(_mm512_castps256_ps512(s(0)), s(two));
++            let sw = if INT4 { _mm512_mul_ps(sw, _mm512_set1_ps(16.0)) } else { sw };
++            for r in 0..R {
++                let d = acc[r][1..].iter().fold(acc[r][0], |a, b| _mm512_add_epi32(a, *b));
++                let sa = _mm512_set1_ps(*t.s.add(r * t.ng + c));
++                f[r] = _mm512_add_ps(f[r], _mm512_mul_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(sa, sw)));
++            }
++        }
++        let mask = ((1u32 << t.cols.min(16)) - 1) as __mmask16;
++        let init = _mm512_maskz_loadu_ps(mask, t.init);
++        for r in 0..R {
++            _mm512_mask_storeu_ps(t.o.add(r * t.stride), mask, _mm512_add_ps(f[r], init));
++        }
++    }
++}
++
++/// [int8 weights, int4 weights] x rows - 1 -> the kernel, with the sums per row (U) that suit so many rows.
++macro_rules! kernels {
++    ($name:ident; $($r:literal: $u:literal,)*) => {
++        [[$($name::<$r, $u, false> as Kern),*], [$($name::<$r, $u, true> as Kern),*]]
++    };
++}
++static VNNI256: [[Kern; MR]; 2] = kernels!(vnni256; 1: 8, 2: 4, 3: 4, 4: 2, 5: 2, 6: 2, 7: 1, 8: 1, 9: 1, 10: 1, 11: 1, 12: 1,);
++static VNNI512: [[Kern; MR]; 2] = kernels!(vnni512; 1: 8, 2: 4, 3: 4, 4: 4, 5: 2, 6: 2, 7: 2, 8: 2, 9: 1, 10: 1, 11: 1, 12: 1,);
++static AVX2: [[Kern; MR]; 2] = kernels!(avx2; 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 11: 1, 12: 1,);
++static AVX: [[Kern; MR]; 2] = kernels!(avx; 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 11: 1, 12: 1,);
++
++/// Panels jp0..jp1 of q times all rows of `act` into o (row r at r * stride, panel jp at (jp - jp0) * 8, the first
++/// `cols` columns), + init (bias per output).
++#[allow(clippy::too_many_arguments)]
++pub(super) fn int(kern: IntX86, q: &Quant, act: &Act, init: &[f32], jp0: usize, jp1: usize, cols: usize, o: &mut [f32], stride: usize) {
++    let m = act.q.len() / act.k;
++    assert!(m == 0 || o.len() >= (m - 1) * stride + cols);
++    // SAFETY: o holds the m rows of cols values (asserted).
++    unsafe { int_raw(kern, q, act, init, jp0, jp1, cols, o.as_mut_ptr(), stride) }
++}
++
++/// One int4 panel from 8 rows as in the model file (codes offset by 8, two per byte, low nibble first): what
++/// `Quant::rows_with_layout` makes of them for `Lay::Dot4`.
++#[target_feature(enable = "avx2")]
++fn unpack(rows: [&[u8]; 8], to: &mut [i8]) {
++    let bytes = rows[0].len();
++    assert!(rows.iter().all(|r| r.len() == bytes) && to.len() == 8 * bytes);
++    let (low, off) = (_mm256_set1_epi8(15), _mm256_set1_epi8(-0x78)); // -0x78: both nibbles ^ 8
++    // codes 0 2 4 6 (or 1 3 5 7) of every 8 to 0 4 2 6, then each pair to one byte
++    let order = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 2, 1, 3, 4, 6, 5, 7, 8, 10, 9, 11, 12, 14, 13, 15));
++    let pair = _mm256_set1_epi16(0x1001);
++    let nibbles = |v: __m256i| {
++        let v = _mm256_xor_si256(v, off);
++        let even = _mm256_maddubs_epi16(_mm256_shuffle_epi8(_mm256_and_si256(v, low), order), pair);
++        let odd = _mm256_maddubs_epi16(_mm256_shuffle_epi8(_mm256_and_si256(_mm256_srli_epi16::<4>(v), low), order), pair);
++        _mm256_or_si256(even, _mm256_slli_epi16::<8>(odd))
++    };
++    let whole = bytes / 32 * 32;
++    for (at, to) in (0..whole).step_by(32).zip(to.chunks_exact_mut(256)) {
++        // SAFETY: at + 32 <= bytes of every row.
++        let v: [__m256i; 8] = core::array::from_fn(|o| nibbles(unsafe { _mm256_loadu_si256(rows[o].as_ptr().add(at) as *const _) }));
++        // 8 x 8 words, transposed
++        let a: [__m256i; 8] = [
++            _mm256_unpacklo_epi32(v[0], v[1]), _mm256_unpackhi_epi32(v[0], v[1]),
++            _mm256_unpacklo_epi32(v[2], v[3]), _mm256_unpackhi_epi32(v[2], v[3]),
++            _mm256_unpacklo_epi32(v[4], v[5]), _mm256_unpackhi_epi32(v[4], v[5]),
++            _mm256_unpacklo_epi32(v[6], v[7]), _mm256_unpackhi_epi32(v[6], v[7]),
++        ];
++        let b: [__m256i; 8] = [
++            _mm256_unpacklo_epi64(a[0], a[2]), _mm256_unpackhi_epi64(a[0], a[2]),
++            _mm256_unpacklo_epi64(a[1], a[3]), _mm256_unpackhi_epi64(a[1], a[3]),
++            _mm256_unpacklo_epi64(a[4], a[6]), _mm256_unpackhi_epi64(a[4], a[6]),
++            _mm256_unpacklo_epi64(a[5], a[7]), _mm256_unpackhi_epi64(a[5], a[7]),
++        ];
++        for i in 0..4 {
++            let (lo, hi) = (_mm256_permute2x128_si256::<0x20>(b[i], b[i + 4]), _mm256_permute2x128_si256::<0x31>(b[i], b[i + 4]));
++            // SAFETY: to is 256 bytes.
++            unsafe {
++                _mm256_storeu_si256(to.as_mut_ptr().add(32 * i) as *mut _, lo);
++                _mm256_storeu_si256(to.as_mut_ptr().add(32 * (i + 4)) as *mut _, hi);
++            }
++        }
++    }
++    // the rest (k not a multiple of 64), 8 codes at a time
++    for at in (whole..bytes).step_by(4) {
++        for (o, r) in rows.iter().enumerate() {
++            let c = |i: usize| (r[at + i / 2] >> (i % 2 * 4) & 15) ^ 8;
++            for i in 0..4 {
++                to[at * 8 + o * 4 + i] = (c(i) | c(i + 4) << 4) as i8;
++            }
++        }
++    }
++}
++
++/// `int` into a raw o: tasks writing disjoint columns of the same rows.
++///
++/// # Safety
++/// o must be valid for writes of the m rows of `cols` values (row r at r * stride), not read or written by anyone
++/// else meanwhile.
++#[allow(clippy::too_many_arguments)]
++pub(super) unsafe fn int_raw(kern: IntX86, q: &Quant, act: &Act, init: &[f32], jp0: usize, jp1: usize, cols: usize, o: *mut f32, stride: usize) {
++    let (k, g) = (q.k, q.group);
++    let (ng, pb) = (k / g, q.panel_bytes());
++    let m = act.q.len() / k;
++    assert!(q.lay == super::Lay::Dot4 && act.k == k && act.ng == ng && act.s.len() >= m * ng && act.off.len() >= m * ng);
++    assert!(jp1 <= q.n.div_ceil(8) && init.len() >= jp1 * 8 && cols <= (jp1 - jp0) * 8 && q.s.len() >= jp1 * ng * 8);
++    // weights left in the model file: a panel at a time (AVX-512: two) into here
++    #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
++    let file = q.file.as_ref().map(|f| f.bytes());
++    #[cfg(not(all(feature = "std", any(windows, unix))))]
++    let file: Option<&[u8]> = None;
++    match file {
++        Some(f) => assert!(q.int4 && x86() >= X86::Avx2 && f.len() >= q.n * k / 2),
++        None => assert!(q.w.len() >= jp1 * pb),
++    }
++    let mut open = crate::pool::any_i8(if file.is_some() { 2 * pb } else { 0 });
++    let (table, per) = match kern {
++        IntX86::Avx512Vnni => (&VNNI512, 2),
++        IntX86::AvxVnni => (&VNNI256, 1),
++        IntX86::Avx2 => (&AVX2, 1),
++        IntX86::Avx => (&AVX, 1),
++    };
++    let table = &table[q.int4 as usize];
++    // the rows in tiles of (nearly) equal height, at most MR
++    let tiles = m.div_ceil(MR);
++    let row = |i: usize| i * m / tiles;
++    for at in (0..cols).step_by(8 * per) {
++        let jp = jp0 + at / 8;
++        let w = match file {
++            Some(f) => {
++                for (i, to) in open.chunks_exact_mut(pb).take((cols - at).div_ceil(8).min(per)).enumerate() {
++                    // the last panel's missing outputs: any row, their sums are not stored
++                    let rows = core::array::from_fn(|o| &f[((jp + i) * 8 + o).min(q.n - 1) * (k / 2)..][..k / 2]);
++                    // SAFETY: AVX2 (asserted).
++                    unsafe { unpack(rows, to) };
++                }
++                open.as_ptr() as *const u8
++            }
++            // SAFETY: panel jp of the jp1 (asserted).
++            None => unsafe { q.w.as_ptr().add(jp * pb) },
++        };
++        for i in 0..tiles {
++            let (r0, r1) = (row(i), row(i + 1));
++            // SAFETY: rows r0..r1 of act, panel jp (and the next when `cols` reaches it) of q, their init values and
++            // columns of o (asserted above); `kern` was picked for this CPU (`int_x86`).
++            unsafe {
++                table[r1 - r0 - 1](Tile {
++                    q: act.q.as_ptr().add(r0 * k),
++                    s: act.s.as_ptr().add(r0 * ng),
++                    off: act.off.as_ptr().add(r0 * ng),
++                    k,
++                    ng,
++                    g,
++                    w,
++                    pb,
++                    sw: q.s.as_ptr().add(jp * ng * 8),
++                    init: init.as_ptr().add(jp * 8),
++                    o: o.add(r0 * stride + at),
++                    stride,
++                    cols: (cols - at).min(per * 8),
++                });
++            }
++        }
++    }
++    crate::pool::give_i8(open);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// `unpack`: the panels `Quant::rows_with_layout` makes of the same rows.
++    #[test]
++    fn unpack_same_panels() {
++        if x86() < X86::Avx2 {
++            return;
++        }
++        let mut seed = 1u32;
++        let mut byte = || {
++            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++            (seed >> 24) as u8
++        };
++        for k in [16, 48, 64, 192, 400, 1536] {
++            let raw: Vec<u8> = (0..8 * k / 2).map(|_| byte()).collect();
++            let code = |j: usize, p: usize| (raw[(j * k + p) / 2] >> (p % 2 * 4) & 15) as i8 - 8;
++            let q = Quant::rows_with_layout(8, k, 16, true, super::super::Lay::Dot4, |j, r| r.iter_mut().enumerate().for_each(|(p, v)| *v = code(j, p)), |_, _| 1.0);
++            let mut got = alloc::vec![0i8; q.w.len()];
++            // SAFETY: AVX2 (above).
++            unsafe { unpack(core::array::from_fn(|o| &raw[o * k / 2..(o + 1) * k / 2]), &mut got) };
++            assert!(got.iter().zip(&q.w).all(|(a, b)| *a as u8 == *b), "k{k}");
++        }
++    }
++}
+diff --git a/src/x86_math.rs b/src/x86_math.rs
+new file mode 100644
+index 0000000..3432915
+--- /dev/null
++++ b/src/x86_math.rs
+@@ -0,0 +1,59 @@
++//! Activations on x86-64 written with AVX2 instructions where LLVM's vectorized loop does needless work. Each does the
++//! operations of the plain code (`kernels::exp`, `kernels::ln`) that matter for its range, in the same order and
++//! without fused multiply-adds: the same bits (`kernels::tests::x86_swoosh_same_bits`).
++
++use super::{X86, x86};
++use core::arch::x86_64::*;
++
++/// softplus(v - shift) - 0.08 v - c for whole vectors at the start of x; how many values it did.
++pub fn swoosh(x: &mut [f32], shift: f32, c: f32) -> usize {
++    // AVX-512: LLVM's loop has twice the width
++    if x86() != X86::Avx2 {
++        return 0;
++    }
++    let (v, _) = x.as_chunks_mut::<8>();
++    let n = v.len() * 8;
++    // SAFETY: AVX2 was detected on this CPU.
++    unsafe { swoosh_avx2(v, shift, c) };
++    n
++}
++
++/// Against `exp` and `ln` for any value: floor is one instruction, exp's argument is never positive (only the lower
++/// clamp), and ln's is in (1, 2], so its exponent is 0 or 1: a compare with sqrt 2.
++#[target_feature(enable = "avx2")]
++#[allow(clippy::approx_constant)] // polynomial coefficients
++fn swoosh_avx2(x: &mut [[f32; 8]], shift: f32, c: f32) {
++    let f = |v: f32| _mm256_set1_ps(v);
++    let (one, sign) = (f(1.0), f(-0.0));
++    macro_rules! horner {
++        ($x:expr, $first:expr $(, $k:expr)*) => {{
++            let p = f($first);
++            $(let p = _mm256_add_ps(f($k), _mm256_mul_ps($x, p));)*
++            p
++        }};
++    }
++    for v in x {
++        // SAFETY: 8 values.
++        let v0 = unsafe { _mm256_loadu_ps(v.as_ptr()) };
++        let y = _mm256_sub_ps(v0, f(shift));
++        // e = exp(-|y|); max keeps a NaN in its second operand
++        let t = _mm256_max_ps(f(-126.0), _mm256_mul_ps(_mm256_or_ps(y, sign), f(core::f32::consts::LOG2_E)));
++        let i = _mm256_floor_ps(t);
++        let p = horner!(_mm256_sub_ps(t, i), 0.001_333_355, 0.009_618_129, 0.055_504_11, 0.240_226_5, 0.693_147_2, 1.0);
++        // 2^i: i + 127 is in the low bits of i + 127 + 2^23, the shift drops the rest
++        let i = _mm256_add_ps(_mm256_add_ps(i, f(127.0)), f(8_388_608.0));
++        let e = _mm256_mul_ps(_mm256_castsi256_ps(_mm256_slli_epi32::<23>(_mm256_castps_si256(i))), p);
++        // ln(1 + e): halved from sqrt 2 on
++        let u = _mm256_add_ps(one, e);
++        let big = _mm256_cmp_ps::<_CMP_GE_OQ>(u, f(f32::from_bits(0x3fb5_04f3)));
++        let half = _mm256_and_si256(_mm256_castps_si256(big), _mm256_set1_epi32(1 << 23));
++        let m = _mm256_castsi256_ps(_mm256_sub_epi32(_mm256_castps_si256(u), half));
++        let s = _mm256_div_ps(_mm256_sub_ps(m, one), _mm256_add_ps(m, one));
++        let p = horner!(_mm256_mul_ps(s, s), 0.181_818_2, 0.222_222_2, 0.285_714_3, 0.4, 0.666_666_7, 2.0);
++        let l = _mm256_add_ps(_mm256_and_ps(big, f(core::f32::consts::LN_2)), _mm256_mul_ps(s, p));
++        let sp = _mm256_add_ps(_mm256_max_ps(y, f(0.0)), l);
++        let o = _mm256_sub_ps(_mm256_sub_ps(sp, _mm256_mul_ps(f(0.08), v0)), f(c));
++        // SAFETY: as above.
++        unsafe { _mm256_storeu_ps(v.as_mut_ptr(), o) };
++    }
++}
