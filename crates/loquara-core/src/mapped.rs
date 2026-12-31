@@ -75,7 +75,8 @@ impl Allocator {
     /// The flag tells whether the block is new, and so zeroed.
     fn take(&self, size: usize) -> Option<(*mut u8, bool)> {
         let size = size.checked_next_multiple_of(PAGE)?;
-        if let Some(block) = blocks().take_free(size) {
+        let free = blocks().take_free(size);
+        if let Some(block) = free {
             return Some((block, false));
         }
         let block = map(size)?;
@@ -144,6 +145,7 @@ unsafe impl GlobalAlloc for Allocator {
 
 /// None when there is no space for a file; the block then goes to ordinary memory.
 fn map(size: usize) -> Option<*mut u8> {
+    let length = libc::off_t::try_from(size).ok()?;
     let template = std::env::temp_dir().join("loquara-XXXXXX");
     let mut path = template.into_os_string().into_encoded_bytes();
     path.push(0);
@@ -159,11 +161,11 @@ fn map(size: usize) -> Option<*mut u8> {
             fst_flags: libc::F_ALLOCATEALL,
             fst_posmode: libc::F_PEOFPOSMODE,
             fst_offset: 0,
-            fst_length: size as libc::off_t,
+            fst_length: length,
             fst_bytesalloc: 0,
         };
         let is_ready = libc::fcntl(file, libc::F_PREALLOCATE, &mut space) == 0
-            && libc::ftruncate(file, size as libc::off_t) == 0;
+            && libc::ftruncate(file, length) == 0;
         let block = if is_ready {
             let access = libc::PROT_READ | libc::PROT_WRITE;
             libc::mmap(ptr::null_mut(), size, access, libc::MAP_SHARED, file, 0)
