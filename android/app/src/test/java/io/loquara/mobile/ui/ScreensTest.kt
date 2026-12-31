@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -232,6 +234,23 @@ class ScreensTest(private val look: String) {
         app.dictation.fail(DictationError.NoSpeech)
         pass(1_000)
         picture("16-error")
+    }
+
+    @Test
+    fun wordsOfADeletedNoteLeaveTheScreen() {
+        useApp()
+        show()
+        val live = startRecording()
+        speak(live, 2_000)
+        app.fakeCore.transcript = Transcript(phrases[0], "en")
+        app.dictation.transcribe(FloatArray(16_000))
+        pass(1_200)
+        compose.onNodeWithText(phrases[0]).performTouchInput { longClick() }
+        pass(500)
+        tap(R.string.common_delete)
+        compose.onNodeWithText(phrases[0]).assertDoesNotExist()
+        tap(R.string.common_undo)
+        compose.onNodeWithText(phrases[0]).assertExists()
     }
 
     @Test

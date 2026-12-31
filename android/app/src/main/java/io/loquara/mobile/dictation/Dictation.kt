@@ -134,6 +134,12 @@ class Dictation(
 
     fun dismissError() = current.update { it.copy(error = null) }
 
+    /** Forgets the outcome if it is this note. */
+    fun forget(noteId: Long) {
+        pending.forget(noteId)
+        current.update { if (it.lastNote?.id == noteId) it.copy(lastNote = null) else it }
+    }
+
     /** Loads the model while the user speaks, so that they do not wait for it later. Blocks. */
     fun prepare() {
         // A failure shows up again, with an explanation, when the recording is transcribed.

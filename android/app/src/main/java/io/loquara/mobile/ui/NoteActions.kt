@@ -24,7 +24,7 @@ class NoteActions(private val app: LoquaraApp, private val context: Context) {
     }
 
     fun delete(note: Note) {
-        app.dictation.pending.forget(note.id)
+        app.dictation.forget(note.id)
         app.notes.delete(note.id)
         deleted = note
     }
