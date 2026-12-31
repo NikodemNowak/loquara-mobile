@@ -1,0 +1,20 @@
+include: [project.yml]
+targets:
+  FirstStartTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [FirstStartTests]
+    dependencies:
+      - target: Loquara
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.loquara.firststarttests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  FirstStart:
+    build:
+      targets:
+        Loquara: all
+        FirstStartTests: [test]
+    test:
+      targets: [FirstStartTests]

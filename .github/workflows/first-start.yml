@@ -1,0 +1,96 @@
+name: First start
+
+# Goes through the introduction of both apps, with real downloads and with everything that can go wrong.
+on:
+  push:
+    branches: [welcome]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-start-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      # The C code of the core otherwise targets the newest iOS.
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ios-core
+        with: { spec: first-start.yml }
+      - name: Build
+        run: |
+          set -o pipefail
+          mkdir -p first-start
+          for SCHEME in Loquara FirstStart; do
+            xcodebuild build-for-testing -project ios/Loquara.xcodeproj -scheme $SCHEME \
+              -destination "generic/platform=iOS Simulator" -derivedDataPath ios/build ARCHS=arm64 \
+              COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 |
+              tee -a first-start/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
+          done
+          UDID=$(xcrun simctl create "First start" "iPhone 17 Pro")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" \
+            -derivedDataPath ios/build -only-testing:LoquaraTests 2>&1 |
+            tee first-start/unit.txt | grep -E "Test Case.*(passed|failed)|error:|Executed|\*\* "
+      - name: Audio loopback
+        if: ${{ !cancelled() && env.UDID != '' }}
+        run: |
+          brew install -q switchaudio-osx
+          brew install --cask blackhole-2ch || true
+          sudo killall coreaudiod || true
+          sleep 4
+          SwitchAudioSource -t input -s "BlackHole 2ch"
+          SwitchAudioSource -t output -s "BlackHole 2ch"
+          # Only now, so that the simulator finds the new microphone.
+          xcrun simctl shutdown "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: First start
+        if: ${{ !cancelled() && env.UDID != '' }}
+        run: bash ios/first-start.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-start-ios
+          path: first-start
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-core
+        with:
+          abi: x86_64
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: ./gradlew assembleDebug assembleDebugAndroidTest -PloquaraAbis=x86_64
+        working-directory: android
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: bash tools/android_first_start.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-start-android
+          path: android/e2e
