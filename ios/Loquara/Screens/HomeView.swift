@@ -6,7 +6,7 @@ struct HomeView: View {
     private static let waveRise: CGFloat = 146
     private static let waveHeight: CGFloat = 268
     /// Three rows.
-    private static let hintHeight: CGFloat = 60
+    private static let hintHeight: CGFloat = 76
     /// Makes room for the light at the bottom edge.
     private static let returnRise: CGFloat = 104
 

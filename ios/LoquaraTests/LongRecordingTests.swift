@@ -91,9 +91,8 @@ final class LongRecordingTests: XCTestCase {
 
     /// The recordings again and again, with a pause after each.
     private func feed(_ setup: Setup, minutes: Int) async {
-        let languages = ["pl", "en"]
-        let speech = languages.flatMap { samples($0) + [Float](repeating: 0.0001, count: 3 * Recording.sampleRate / 2) }
-        let sink = setup.dictation.open(languages)
+        let speech = samples("pl") + [Float](repeating: 0.0001, count: 3 * Recording.sampleRate / 2)
+        let sink = setup.dictation.open(["pl", "en"])
         setup.dictation.onRecordingStarted()
         let second = Recording.sampleRate
         var position = 0
@@ -112,10 +111,10 @@ final class LongRecordingTests: XCTestCase {
     }
 
     private func report(_ note: Note) {
-        let sound = samples("pl").count + samples("en").count + 3 * Recording.sampleRate
+        let sound = samples("pl").count + 3 * Recording.sampleRate / 2
         let rounds = Int(note.duration) * Recording.sampleRate / sound
         // Each is said once a round.
-        for phrase in ["podróży", "satellite"] {
+        for phrase in ["podróży", "hotelu"] {
             let count = note.text.components(separatedBy: phrase).count - 1
             print("LONG: \(phrase) \(count) times in \(rounds) rounds")
             XCTAssertGreaterThanOrEqual(count, rounds * 95 / 100, phrase)

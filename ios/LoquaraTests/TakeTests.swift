@@ -300,9 +300,11 @@ final class RecordingTests: XCTestCase {
         recording.add(parts[1])
         XCTAssertEqual(folder.leftovers(now: .now + 60).first?.parts, parts)
         recording.delete()
+        let late = TextPart(text: "Late.", language: "pl", end: 48_000)
+        recording.add(late)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.url.path()), [])
         recording.undelete()
-        XCTAssertEqual(folder.leftovers(now: .now + 60).first?.parts, parts)
+        XCTAssertEqual(folder.leftovers(now: .now + 60).first?.parts, parts + [late])
     }
 
     func testTextWithoutItsSoundIsDeleted() throws {

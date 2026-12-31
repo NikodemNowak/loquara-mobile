@@ -98,7 +98,7 @@ private struct Notice<Actions: View>: View {
         .padding(.horizontal, Theme.margin)
         // A long one stands above the soft edge of the page.
         .padding(.top, 28)
-        .background { BottomFade(height: 28) }
+        .background { BottomFade(height: 28).padding(.bottom, -Theme.spacing) }
         .transition(.opacity)
         .onAppear { AccessibilityNotification.Announcement(text).post() }
     }

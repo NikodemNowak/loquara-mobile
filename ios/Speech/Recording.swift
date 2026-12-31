@@ -17,6 +17,8 @@ final class Recording: @unchecked Sendable {
     private var written = 0
     /// What the disk had no room for.
     private var rest: [Int16] = []
+    /// Nothing of it may appear on the disk again, unless it is undeleted.
+    private var isDeleted = false
     /// Finished parts of the text, in order. They are in a journal next to the sound.
     private var finished: [TextPart]
 
@@ -67,7 +69,7 @@ final class Recording: @unchecked Sendable {
     func add(_ part: TextPart) {
         lock.withLock {
             finished.append(part)
-            writeJournal([part])
+            if !isDeleted { writeJournal([part]) }
         }
         // It got further than the last time.
         rename { _ in 0 }
@@ -86,8 +88,9 @@ final class Recording: @unchecked Sendable {
 
     func delete() {
         lock.withLock {
+            isDeleted = true
             try? FileManager.default.removeItem(at: file)
-            if !finished.isEmpty { try? FileManager.default.removeItem(at: RecordingFolder.journal(of: file)) }
+            try? FileManager.default.removeItem(at: RecordingFolder.journal(of: file))
         }
     }
 
@@ -95,6 +98,7 @@ final class Recording: @unchecked Sendable {
     func undelete() {
         lock.withLock {
             guard descriptor >= 0 else { return }
+            isDeleted = false
             RecordingFolder.create(file)
             let copy = open(file.path(percentEncoded: false), O_WRONLY)
             guard copy >= 0 else { return }
@@ -159,6 +163,7 @@ final class Recording: @unchecked Sendable {
 
     private func rename(_ change: (Int) -> Int) {
         lock.withLock {
+            guard !isDeleted else { return }
             let attempts = change(RecordingFolder.Name(file)?.attempts ?? 0)
             let name = RecordingFolder.Name(id: id, startedAt: startedAt, attempts: attempts)
             guard name.text != file.lastPathComponent else { return }
