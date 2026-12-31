@@ -38,6 +38,7 @@ enum class DictationError {
  * @property tentative what follows them and may still change
  * @property error why the last dictation failed, until dismissed or the next one starts
  * @property lastNote the note made by the last dictation
+ * @property canRestore the last dictation was thrown away, but can still be brought back
  */
 data class DictationState(
     val phase: Phase = Phase.Idle,
@@ -46,7 +47,8 @@ data class DictationState(
     val tentative: String = "",
     val advice: SoundAdvice? = null,
     val error: DictationError? = null,
-    val lastNote: Note? = null
+    val lastNote: Note? = null,
+    val canRestore: Boolean = false
 )
 
 /** The one dictation of the app, whichever of its parts (screen, keyboard, tile) started it. */
@@ -71,6 +73,9 @@ class Dictation(
     @Volatile
     private var live: LiveText? = null
 
+    /** As it was when the user threw it away. */
+    private var discarded = DictationState()
+
     /** Text for the keyboard to insert. */
     val pending = PendingText()
 
@@ -88,8 +93,21 @@ class Dictation(
         loudness.value = level
     }
 
-    fun onDiscarded() {
-        current.value = DictationState()
+    fun onDiscarded(canRestore: Boolean = false) {
+        discarded = if (canRestore) current.value else DictationState()
+        current.value = DictationState(canRestore = canRestore)
+    }
+
+    /** From here on it goes the way of any finished dictation. */
+    fun onRestored() {
+        current.value = discarded
+        onTranscribing()
+    }
+
+    /** Nobody wanted it back. */
+    fun onGone() {
+        discarded = DictationState()
+        current.update { it.copy(canRestore = false) }
     }
 
     fun onTranscribing() = current.update { it.copy(phase = Phase.Transcribing, advice = null) }

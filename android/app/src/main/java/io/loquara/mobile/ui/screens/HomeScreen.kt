@@ -250,7 +250,7 @@ private fun Bottom(
             if (isBusy) {
                 Hint(state.advice, Modifier.padding(bottom = WAVE_RISE + 54.dp))
             } else {
-                Notices(app, actions, state.error) { navigator.open(Screen.Languages) }
+                Notices(app, actions, state) { navigator.open(Screen.Languages) }
             }
             DictationBar(app, state, onDictate, onSearch) { navigator.open(Screen.Settings) }
         }

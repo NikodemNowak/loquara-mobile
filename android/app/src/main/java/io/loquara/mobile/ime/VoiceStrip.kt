@@ -38,12 +38,16 @@ import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.ui.components.Announcement
 import io.loquara.mobile.ui.components.IconAction
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.light.StripWave
 import io.loquara.mobile.ui.theme.Theme
 
-/** One wide button to dictate. While the user speaks, it makes room for their voice. */
+/**
+ * One wide button to dictate. While the user speaks, it makes room for their voice, and then for a way back if they
+ * threw it away. So a second tap on the cross does not start the next dictation.
+ */
 @Composable
 fun VoiceStrip(app: LoquaraApp, onDictate: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -58,14 +62,35 @@ fun VoiceStrip(app: LoquaraApp, onDictate: () -> Unit, modifier: Modifier = Modi
         AnimatedVisibility(isRecording, Modifier.align(Alignment.CenterStart), fadeIn(), fadeOut()) {
             IconAction(Icons.Rounded.Close, R.string.record_discard) { DictationService.discard(context) }
         }
-        DictateCapsule(state.phase, Modifier.align(Alignment.CenterEnd), onDictate)
+        AnimatedVisibility(
+            state.canRestore,
+            Modifier.fillMaxSize().padding(start = 8.dp, end = 68.dp),
+            // Once the cross and the voice are out of the way.
+            fadeIn(tween(200, delayMillis = 200)),
+            fadeOut()
+        ) { Discarded { DictationService.restore(context) } }
+        DictateCapsule(
+            state.phase,
+            isRound = state.phase != Phase.Idle || state.canRestore,
+            Modifier.align(Alignment.CenterEnd),
+            onDictate
+        )
     }
 }
 
 @Composable
-private fun DictateCapsule(phase: Phase, modifier: Modifier, onClick: () -> Unit) {
+private fun Discarded(onRestore: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    val text = stringResource(R.string.record_discarded)
+    Announcement(text)
+    Text(text, Modifier.weight(1f).padding(end = 12.dp), style = Theme.caption, maxLines = 1)
+    Chip(stringResource(R.string.record_restore), onClick = onRestore)
+}
+
+@Composable
+private fun DictateCapsule(phase: Phase, isRound: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val look = Theme.look
-    val round by animateFloatAsState(if (phase == Phase.Idle) 0f else 1f, tween(260), label = "capsule")
+    val round by animateFloatAsState(if (isRound) 1f else 0f, tween(260), label = "capsule")
+    val busy by animateFloatAsState(if (phase == Phase.Idle) 0f else 1f, tween(260), label = "sign")
     val label = stringResource(
         when (phase) {
             Phase.Idle -> R.string.record_start
@@ -104,9 +129,15 @@ private fun DictateCapsule(phase: Phase, modifier: Modifier, onClick: () -> Unit
             )
         }
         Icon(
+            Icons.Rounded.Mic,
+            null,
+            Modifier.size(26.dp).graphicsLayer { alpha = (2 * round - 1) * (1 - 2 * busy) },
+            tint = look.background
+        )
+        Icon(
             Icons.Rounded.Check,
             null,
-            Modifier.size(26.dp).graphicsLayer { alpha = 2 * round - 1 },
+            Modifier.size(26.dp).graphicsLayer { alpha = 2 * busy - 1 },
             tint = look.background
         )
     }

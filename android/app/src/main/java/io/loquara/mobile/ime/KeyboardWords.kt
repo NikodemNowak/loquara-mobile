@@ -162,7 +162,7 @@ private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
 
 /** @param label what [text] is the value of */
 @Composable
-private fun Chip(text: String, label: String? = null, isOn: Boolean = false, onClick: () -> Unit) {
+fun Chip(text: String, label: String? = null, isOn: Boolean = false, onClick: () -> Unit) {
     val look = Theme.look
     Box(
         Modifier.fillMaxHeight().pressable(onClick = onClick).semantics {

@@ -210,8 +210,13 @@ class ScreensTest(private val look: String) {
         val live = startRecording()
         speak(live, 4_220)
         picture("11-words-arrive")
-        app.dictation.onDiscarded()
+        app.dictation.onDiscarded(canRestore = true)
         pass(1_000)
+        picture("11-discarded")
+        compose.onNode(hasText(text(R.string.record_restore)) and hasClickAction()).assertExists()
+        app.dictation.onGone()
+        pass(500)
+        compose.onNodeWithText(text(R.string.record_discarded)).assertDoesNotExist()
         val next = startRecording()
         speak(next, 7_000)
         picture("12-speaking")
@@ -286,6 +291,13 @@ class ScreensTest(private val look: String) {
         picture("22-keyboard")
         speak(startRecording(), 5_900)
         picture("23-keyboard-speaking")
+        app.dictation.onDiscarded(canRestore = true)
+        pass(1_000)
+        picture("24-keyboard-discarded")
+        compose.onNode(hasText(text(R.string.record_restore)) and hasClickAction()).assertExists()
+        app.dictation.onGone()
+        pass(1_000)
+        picture("25-keyboard-again")
     }
 
     companion object {

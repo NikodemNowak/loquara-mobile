@@ -45,6 +45,8 @@
   "record_start": "Dictate",
   "record_finish": "Done",
   "record_discard": "Discard",
+  "record_discarded": "Discarded",
+  "record_restore": "Restore",
   "record_listening": "Listening",
   "record_transcribing": "Writing it down",
   "languages_title": "Languages",

@@ -34,6 +34,8 @@
     <string name="record_start">Dictate</string>
     <string name="record_finish">Done</string>
     <string name="record_discard">Discard</string>
+    <string name="record_discarded">Discarded</string>
+    <string name="record_restore">Restore</string>
     <string name="record_listening">Listening</string>
     <string name="record_transcribing">Writing it down</string>
     <string name="languages_title">Languages</string>
