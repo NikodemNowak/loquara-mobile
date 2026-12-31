@@ -14,6 +14,7 @@ private final class FakeMicrophone: AudioCapture {
     var allowsAsking = true
     var isBroken = false
     var usesHeadset = false
+    var othersPlay = false
     private(set) var use = Use.off
     private(set) var starts = 0
     private(set) var phoneSwitches = 0
@@ -441,6 +442,20 @@ final class DictationControllerTests: XCTestCase {
         await controller.finish()?.value
         XCTAssertEqual(shared.pending.take(at: field), "Hello.")
         XCTAssertEqual(microphone.use, .standby)
+    }
+
+    func testStandbyMakesWayForMusic() async throws {
+        microphone.othersPlay = true
+        await dictateFromKeyboard()
+        XCTAssertEqual(microphone.use, .off)
+        XCTAssertNil(controller.standsByUntil)
+
+        microphone.othersPlay = false
+        await dictateFromKeyboard()
+        XCTAssertEqual(microphone.use, .standby)
+        microphone.othersPlay = true
+        try await wait { microphone.use == .off }
+        XCTAssertNil(controller.standsByUntil)
     }
 
     func testStandbyEnds() async {

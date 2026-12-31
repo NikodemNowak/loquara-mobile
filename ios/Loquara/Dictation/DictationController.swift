@@ -36,6 +36,8 @@ final class DictationController {
     private var standby: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private let startFeedback = UIImpactFeedbackGenerator(style: .medium)
+    /// How soon a standby makes way for music.
+    private static let standbyCheck: Duration = .seconds(1)
 
     init(
         dictation: Dictation,
@@ -296,17 +298,22 @@ final class DictationController {
     }
 
     /// Keeps the microphone open if the next dictation is likely to come from the keyboard too.
+    /// Music comes first: iOS gives it its loudness back only when the microphone closes.
     private func releaseMicrophone() -> Bool {
         let minutes = settings.value.standbyMinutes
-        guard minutes > 0, shared.pending.expected != nil, !dictation.state.isPaused else {
+        guard minutes > 0, shared.pending.expected != nil, !dictation.state.isPaused, !microphone.othersPlay else {
             microphone.stop()
             return false
         }
         microphone.standBy()
         standsByUntil = clock() + Double(minutes) * 60
         standby = Task {
-            try? await Task.sleep(for: .seconds(minutes * 60))
-            if !Task.isCancelled { endStandby() }
+            let end = ContinuousClock.now + .seconds(minutes * 60)
+            while ContinuousClock.now < end, !microphone.othersPlay {
+                try? await Task.sleep(for: Self.standbyCheck)
+                if Task.isCancelled { return }
+            }
+            endStandby()
         }
         return true
     }

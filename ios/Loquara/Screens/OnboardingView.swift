@@ -2,7 +2,7 @@ import SwiftUI
 
 struct OnboardingView: View {
     private enum Stage: String {
-        case welcome, languages, microphone, keyboard, button
+        case welcome, languages, microphone, keyboard, standby, button
     }
 
     @Environment(AppModel.self) private var app
@@ -21,6 +21,7 @@ struct OnboardingView: View {
             case .languages: languages
             case .microphone: microphone
             case .keyboard: keyboard
+            case .standby: standby
             case .button: button
             }
         }
@@ -78,16 +79,35 @@ struct OnboardingView: View {
         } button: {
             VStack(spacing: 4) {
                 if keyboardSetup.isDone {
-                    Button(localized("common_continue")) { stage = .button }
+                    Button(localized("common_continue")) { stage = .standby }
                 } else {
                     if !keyboardSetup.isOn { KeyboardSettingsButton() }
-                    Button(localized("onboarding_ios_later")) { stage = .button }
+                    Button(localized("onboarding_ios_later")) { stage = .standby }
                         .buttonStyle(PressedStyle())
                         .font(Theme.labelFont)
                         .frame(minHeight: Theme.minimumTarget)
                 }
             }
         }
+    }
+
+    private var standby: some View {
+        OnboardingPage(title: "onboarding_ios_standby_title", text: "onboarding_ios_standby_body") {
+            EmptyView()
+        } button: {
+            VStack(spacing: 4) {
+                Button(localized("onboarding_ios_standby_yes")) { standBy(minutes: 5) }
+                Button(localized("onboarding_ios_standby_no")) { standBy(minutes: 0) }
+                    .buttonStyle(PressedStyle())
+                    .font(Theme.labelFont)
+                    .frame(minHeight: Theme.minimumTarget)
+            }
+        }
+    }
+
+    private func standBy(minutes: Int) {
+        app.settings.update { $0.with(\.standbyMinutes, minutes) }
+        stage = .button
     }
 
     private var button: some View {

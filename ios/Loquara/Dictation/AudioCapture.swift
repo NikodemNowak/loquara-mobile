@@ -14,6 +14,9 @@ protocol AudioCapture: AnyObject {
     /// The sound comes from a headset that could be replaced by the phone.
     var usesHeadset: Bool { get }
 
+    /// Another app plays sound, which an open microphone keeps quiet.
+    var othersPlay: Bool { get }
+
     /// Asks the user the first time.
     func requestPermission() async -> Bool
 

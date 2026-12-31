@@ -17,7 +17,7 @@ struct SettingsView: View {
             link(.anywhere, localized("anywhere_title"))
             ChoiceRow(
                 title: localized("standby_title"),
-                detail: localized("standby_body"),
+                detail: localized("standby_ios_body"),
                 choices: Self.standbyMinutes,
                 name: { $0 == 0 ? localized("standby_off") : localized("standby_minutes", String($0)) },
                 chosen: binding(\.standbyMinutes)

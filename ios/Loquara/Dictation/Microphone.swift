@@ -47,6 +47,8 @@ final class Microphone: AudioCapture {
         session.currentRoute.inputs.contains { $0.portType != .builtInMic }
     }
 
+    var othersPlay: Bool { session.isOtherAudioPlaying }
+
     func requestPermission() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
     }

@@ -26,6 +26,10 @@
 "onboarding_ios_later" = "Later";
 "onboarding_ios_row_keyboards" = "Keyboards";
 "onboarding_ios_row_access" = "Allow Full Access";
+"onboarding_ios_standby_title" = "Stay ready for more?";
+"onboarding_ios_standby_body" = "After you dictate from the keyboard, Loquara can keep the microphone open for 5 minutes. The next dictation then starts at once, without opening the app. Nothing is recorded, and while music plays the microphone closes.";
+"onboarding_ios_standby_yes" = "Yes, for 5 minutes";
+"onboarding_ios_standby_no" = "No, close the microphone at once";
 "onboarding_ios_button_title" = "Dictate with one press";
 "onboarding_ios_button_body" = "Start from the side of the phone or from Control Center. You can set this up later too.";
 "notes_title" = "Notes";
@@ -137,6 +141,7 @@
 "style_list" = "List";
 "standby_title" = "Stay ready";
 "standby_body" = "After you dictate from the keyboard, Loquara keeps the microphone open for a while, so the next dictation starts at once. Nothing is recorded in between.";
+"standby_ios_body" = "After you dictate from the keyboard, Loquara keeps the microphone open for a while, so the next dictation starts without opening the app. Nothing is recorded in between. While music plays, it closes the microphone at once.";
 "standby_off" = "Off";
 "standby_minutes" = "%1$@ min";
 "standby_active" = "Ready to dictate";
