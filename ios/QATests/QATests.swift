@@ -170,16 +170,30 @@ final class QATests: XCTestCase {
 
     static var isChosen = false
 
+    /// While something is recorded the keyboard has other buttons.
+    var isShown: Bool { contacts.buttons["Paste last note"].exists || contacts.buttons["Discard"].exists }
+
+    /// After a keyboard was enabled in Settings, Contacts sometimes never reports the end of its first animation, with
+    /// the system keyboard on the screen and ours not even started. XCTest then waits a minute before and after every
+    /// tap, until Contacts is opened again. With our keyboard on the screen the same is a failure.
+    func openNewContact() -> Bool {
+        for _ in 0..<2 {
+            contacts.terminate(); contacts.launch(); sleep(3)
+            let add = contacts.buttons["Add"].firstMatch
+            guard add.waitForExistence(timeout: 5) else { return true }
+            let start = Date(); add.tap()
+            if Date().timeIntervalSince(start) < 45 { return true }
+            print("QA: Contacts did not come to rest"); snap("restless_contacts")
+            if Self.isChosen || isShown { break }
+        }
+        XCTFail("Contacts did not come to rest"); return false
+    }
+
     func showKeyboard() -> Bool {
-        contacts.terminate(); contacts.launch(); sleep(3)
-        let add = contacts.buttons["Add"].firstMatch
-        if add.waitForExistence(timeout: 5) { add.tap() }
+        guard openNewContact() else { return false }
         let field = contacts.textFields["First name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 6)); field.tap(); sleep(2)
-        let paste = contacts.buttons["Paste last note"].firstMatch
         let tutorial = contacts.descendants(matching: .any).matching(NSPredicate(format: "label == 'Continue'")).firstMatch
-        // While something is recorded the keyboard has other buttons.
-        var isShown: Bool { paste.exists || contacts.buttons["Discard"].exists }
         for _ in 0..<6 where !isShown {
             if tutorial.exists { print("QA: tutorial"); tutorial.tap(); sleep(2) }
             for l in ["Next keyboard", "Next Keyboard", "Emoji"] where contacts.buttons[l].exists { contacts.buttons[l].firstMatch.tap(); break }
