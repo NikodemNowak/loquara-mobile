@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     private static let repository = URL(string: "https://github.com/NikodemNowak/loquara-mobile")!
     private static let documents = repository.appending(path: "blob/main")
+    private static let privacy = URL(string: "https://loquara.app/privacy/")!
     private static let standbyMinutes = [0, 2, 5, 15, 30]
 
     @Environment(AppModel.self) private var app
@@ -74,7 +75,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var about: some View {
-        web("settings_privacy_policy", "PRIVACY.md")
+        Link(destination: Self.privacy) { Row(title: localized("settings_privacy_policy")) }
         Button {
             openURL(URL(string: UIApplication.openSettingsURLString)!)
         } label: {

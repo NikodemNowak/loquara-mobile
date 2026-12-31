@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 
 private const val REPOSITORY = "https://github.com/NikodemNowak/loquara-mobile"
 private const val DOCUMENTS = "$REPOSITORY/blob/main"
+private const val PRIVACY = "https://loquara.app/privacy/"
 
 @Composable
 fun SettingsScreen(app: LoquaraApp, navigator: Navigator) {
@@ -85,7 +86,7 @@ fun SettingsScreen(app: LoquaraApp, navigator: Navigator) {
             Text(stringResource(R.string.settings_privacy_body), Modifier.padding(vertical = 8.dp), style = Theme.body)
             PageRow(
                 stringResource(R.string.settings_privacy_policy),
-                onClick = { browse(context, "$DOCUMENTS/PRIVACY.md") }
+                onClick = { browse(context, PRIVACY) }
             )
         }
         item { About() }
