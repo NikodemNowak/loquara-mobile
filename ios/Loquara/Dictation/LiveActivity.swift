@@ -51,6 +51,19 @@ final class LiveActivity {
         await current?.update(content(.recording, isPaused: isPaused))
     }
 
+    /// Opens the Dynamic Island for a moment, so that one tap is enough to discard what nobody meant to start.
+    func open() async {
+        guard let current else { return }
+        // iOS opens it only for an alert, and an alert without a sound of its own would be recorded.
+        let alert = AlertConfiguration(title: "record_listening", body: "Loquara", sound: .named("silence.wav"))
+        await current.update(current.content, alertConfiguration: alert)
+    }
+
+    /// With the way back.
+    func showDiscarded() async {
+        await current?.update(content(.discarded, localized("record_discarded")))
+    }
+
     func showTranscribing() async {
         await current?.update(content(.transcribing))
     }

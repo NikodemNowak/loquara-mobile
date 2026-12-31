@@ -45,6 +45,8 @@
   "record_start": "Dyktuj",
   "record_finish": "Gotowe",
   "record_discard": "Odrzuć",
+  "record_discarded": "Odrzucone",
+  "record_restore": "Przywróć",
   "record_listening": "Słucham",
   "record_transcribing": "Zapisuję",
   "languages_title": "Języki",

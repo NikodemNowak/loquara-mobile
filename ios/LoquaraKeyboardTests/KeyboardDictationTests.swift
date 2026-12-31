@@ -11,10 +11,12 @@ final class KeyboardDictationTests: XCTestCase {
     private var copied: [String] = []
     private var appRequests = 0
     private var memory: Int?
+    private var timeToRestore: TimeInterval = 60
+    private lazy var recordings = RecordingFolder(url: folder.appending(path: "recordings"))
     private lazy var inbox = NoteInbox(folder: folder.appending(path: "inbox"))
     private lazy var dictation = makeDictation()
 
-    private func makeDictation() -> KeyboardDictation {
+    private func makeDictation(maxSamples: Int = 16_000) -> KeyboardDictation {
         let settings = SettingsStore(file: folder.appending(path: "settings.json"))
         settings.update { $0.withLanguage("pl") }
         let dictation = KeyboardDictation(
@@ -23,14 +25,15 @@ final class KeyboardDictationTests: XCTestCase {
             settings: settings,
             shared: shared,
             inbox: inbox,
-            recordings: RecordingFolder(url: folder.appending(path: "recordings")),
+            recordings: recordings,
             recognition: RecognitionGuard(
                 defaults: shared.defaults,
                 version: "3",
                 availableMemory: { [unowned self] in memory }
             ),
             copy: { [unowned self] in copied.append($0) },
-            maxSamples: 16_000,
+            maxSamples: maxSamples,
+            timeToRestore: { [unowned self] in timeToRestore },
             clock: { Date(timeIntervalSince1970: 5) }
         )
         dictation.onText = { [unowned self] in inserted.append($0) }
@@ -82,6 +85,57 @@ final class KeyboardDictationTests: XCTestCase {
         record(500)
         await dictation.finish(isTapped: true)?.value
         XCTAssertEqual(core.heard, 500)
+    }
+
+    private func recordForLong() async throws {
+        dictation = makeDictation(maxSamples: 160_000)
+        record(80_000)
+        for _ in 0..<100 where dictation.levels.count < 150 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(dictation.levels.count, 150)
+    }
+
+    func testDiscardedDictationCanBeRestored() async throws {
+        try await recordForLong()
+        dictation.discard()
+        XCTAssertFalse(microphone.isOn)
+        XCTAssertEqual(dictation.status.phase, .idle)
+        XCTAssertEqual(dictation.status.restorableUntil, Date(timeIntervalSince1970: 65))
+        XCTAssertEqual(recordings.ids, [], "nothing could come back after a crash")
+        let restoring = dictation.restore(in: field.document)
+        XCTAssertEqual(dictation.status.phase, .transcribing)
+        XCTAssertNil(dictation.restore(), "only once")
+        await restoring?.value
+        XCTAssertEqual(inserted, ["Cześć."])
+        XCTAssertEqual(takeNotes(), ["Cześć."])
+        XCTAssertEqual(core.heard, 80_000)
+        XCTAssertFalse(shared.pending.isWaiting(now: Date(timeIntervalSince1970: 6)))
+        XCTAssertEqual(recordings.ids, [])
+    }
+
+    func testDiscardedDictationIsGoneAfterAMoment() async throws {
+        timeToRestore = 0.05
+        try await recordForLong()
+        dictation.discard()
+        for _ in 0..<100 where dictation.status != DictationStatus() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(dictation.status, DictationStatus())
+        XCTAssertNil(dictation.restore())
+    }
+
+    func testNextDictationReplacesTheDiscardedOne() async throws {
+        try await recordForLong()
+        dictation.discard()
+        record(500)
+        XCTAssertNil(dictation.restore())
+        XCTAssertEqual(dictation.status.phase, .recording)
+    }
+
+    func testLeavingTheScreenForgetsTheDiscardedOne() async throws {
+        try await recordForLong()
+        dictation.discard()
+        await dictation.dismiss()
+        XCTAssertNil(dictation.restore())
+        XCTAssertEqual(dictation.status, DictationStatus())
+        XCTAssertEqual(takeNotes(), [])
     }
 
     func testDiscardStopsAStartingMicrophone() {

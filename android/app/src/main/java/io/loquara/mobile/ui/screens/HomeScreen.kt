@@ -68,7 +68,6 @@ import io.loquara.mobile.ui.components.SearchField
 import io.loquara.mobile.ui.components.bottomFade
 import io.loquara.mobile.ui.light.LiveWave
 import io.loquara.mobile.ui.light.SpectrumText
-import io.loquara.mobile.ui.message
 import io.loquara.mobile.ui.theme.Theme
 
 /** The room the wave needs. */
@@ -250,7 +249,7 @@ private fun Bottom(
             if (isBusy) {
                 Hint(state.advice, Modifier.padding(bottom = WAVE_RISE + 54.dp))
             } else {
-                Notices(app, actions, state.error) { navigator.open(Screen.Languages) }
+                Notices(app, actions, state) { navigator.open(Screen.Languages) }
             }
             DictationBar(app, state, onDictate, onSearch) { navigator.open(Screen.Settings) }
         }

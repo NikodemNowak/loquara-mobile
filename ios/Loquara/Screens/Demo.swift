@@ -4,7 +4,7 @@
     import Observation
 
     /// Prepared states for screenshots: `-demo notes`, `recording`, `return`, `play`, `advice`, `paused`,
-    /// `onboarding`, `activity` or `activity` with a later state as in `activityPaused`.
+    /// `discarded`, `onboarding`, `activity` or `activity` with a later state as in `activityPaused`.
     @MainActor
     @Observable
     final class Demo {
@@ -59,7 +59,21 @@
             try? await Task.sleep(for: .seconds(1.5))
             let start = Date.now
             state = DictationState(phase: .recording, startedAt: start)
+            if name == "activityOpen" {
+                let time = BackgroundTask("open")
+                let activity = LiveActivity()
+                await activity.start()
+                try? await Task.sleep(for: .seconds(6))
+                await activity.open()
+                try? await Task.sleep(for: .seconds(15))
+                return time.end()
+            }
             if name.hasPrefix("activity") { return await showActivity(name) }
+            if name == "discarded" {
+                try? await Task.sleep(for: .seconds(2))
+                state = DictationState(restorableUntil: .distantFuture)
+                return
+            }
             isReturning = name == "return"
             var arrivals = Array(zip(isReturning ? [12, 14, 16] : [2.0, 3.8, 5.6], Self.phrases))
             while name != "play" || -start.timeIntervalSinceNow < 7.4 {
@@ -86,6 +100,7 @@
                 case "activityPaused": .init(stage: .recording, isPaused: true)
                 case "activityTranscribing": .init(stage: .transcribing)
                 case "activityDone": .init(stage: .done, text: Self.notes[0])
+                case "activityDiscarded": .init(stage: .discarded, text: localized("record_discarded"))
                 default: .init(stage: .recording)
                 }
             _ = try? Activity.request(

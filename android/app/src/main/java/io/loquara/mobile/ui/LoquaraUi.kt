@@ -124,7 +124,7 @@ private fun Screens(app: LoquaraApp, navigator: Navigator, actions: NoteActions,
         when (destination.screen) {
             Screen.Home -> HomeScreen(app, navigator, actions, spoken, dictate)
             Screen.Note -> NoteScreen(app, destination.noteId, navigator, actions)
-            Screen.Settings -> SettingsScreen(app, navigator)
+            Screen.Settings -> SettingsScreen(app, navigator, actions)
             Screen.Languages -> LanguagesScreen(app, navigator)
             Screen.Vocabulary -> VocabularyScreen(app, navigator)
             Screen.Anywhere -> AnywhereScreen(navigator)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,12 +17,14 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -34,6 +37,7 @@ import io.loquara.mobile.dictation.Recorder
 import io.loquara.mobile.ime.Keyboard
 import io.loquara.mobile.ime.KeyboardActions
 import io.loquara.mobile.notes.Note
+import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.notes.VoiceTrace
 import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.speech.SoundAdvice
@@ -41,11 +45,13 @@ import io.loquara.mobile.speech.SpeechCore
 import io.loquara.mobile.speech.StreamUpdate
 import io.loquara.mobile.speech.Transcript
 import io.loquara.mobile.ui.light.demoLoudness
+import io.loquara.mobile.ui.screens.NoteScreen
 import io.loquara.mobile.ui.theme.LoquaraTheme
 import io.loquara.mobile.ui.theme.Theme
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -202,6 +208,31 @@ class ScreensTest(private val look: String) {
     }
 
     @Test
+    fun openNoteWaitsForTheNotesAfterARestart() {
+        useApp()
+        addNotes()
+        val notes = app.notes.notes.value!!
+
+        @Suppress("UNCHECKED_CAST")
+        val store = NoteStore::class.java.getDeclaredField("current").apply { isAccessible = true }
+            .get(app.notes) as MutableStateFlow<List<Note>?>
+        store.value = null
+        val navigator = Navigator(mutableStateListOf(Destination(Screen.Home), Destination(Screen.Note, notes[1].id)))
+        compose.setContent {
+            LoquaraTheme {
+                if (navigator.canGoBack) NoteScreen(app, notes[1].id, navigator, NoteActions(app, compose.activity))
+            }
+        }
+        pass(500)
+        store.value = notes
+        pass(500)
+        compose.onNodeWithText(notes[1].text).assertExists()
+        store.value = notes - notes[1]
+        pass(500)
+        compose.onNodeWithText(notes[1].text).assertExists()
+    }
+
+    @Test
     fun dictation() {
         useApp()
         addNotes()
@@ -210,8 +241,13 @@ class ScreensTest(private val look: String) {
         val live = startRecording()
         speak(live, 4_220)
         picture("11-words-arrive")
-        app.dictation.onDiscarded()
+        app.dictation.onDiscarded(canRestore = true)
         pass(1_000)
+        picture("11-discarded")
+        compose.onNode(hasText(text(R.string.record_restore)) and hasClickAction()).assertExists()
+        app.dictation.onGone()
+        pass(500)
+        compose.onNodeWithText(text(R.string.record_discarded)).assertDoesNotExist()
         val next = startRecording()
         speak(next, 7_000)
         picture("12-speaking")
@@ -227,6 +263,44 @@ class ScreensTest(private val look: String) {
         app.dictation.fail(DictationError.NoSpeech)
         pass(1_000)
         picture("16-error")
+    }
+
+    @Test
+    fun wordsOfADeletedNoteLeaveTheScreen() {
+        useApp()
+        show()
+        val live = startRecording()
+        speak(live, 2_000)
+        app.fakeCore.transcript = Transcript(phrases[0], "en")
+        app.dictation.transcribe(FloatArray(16_000))
+        pass(1_200)
+        compose.onNodeWithText(phrases[0]).performTouchInput { longClick() }
+        pass(500)
+        tap(R.string.common_delete)
+        compose.onNodeWithText(phrases[0]).assertDoesNotExist()
+        tap(R.string.common_undo)
+        compose.onNodeWithText(phrases[0]).assertExists()
+    }
+
+    @Test
+    fun nothingComesBackAfterDeletingEverything() {
+        useApp()
+        addNotes()
+        show()
+        pass(1_000)
+        val newest = app.notes.notes.value!!.first().text
+        compose.onNodeWithText(newest).performClick()
+        pass(1_000)
+        tap(R.string.common_delete)
+        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+        pass(1_000)
+        scrollTo(hasText(text(R.string.settings_delete_all)))
+        tap(R.string.settings_delete_all)
+        tap(R.string.common_delete)
+        compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
+        pass(1_000)
+        compose.onNodeWithText(text(R.string.notes_empty_title)).assertExists()
+        compose.onNodeWithText(text(R.string.common_undo)).assertDoesNotExist()
     }
 
     @Test
@@ -267,6 +341,36 @@ class ScreensTest(private val look: String) {
     fun keyboard() {
         useApp()
         addNotes()
+        showKeyboard()
+        pass(500)
+        picture("22-keyboard")
+        speak(startRecording(), 5_900)
+        picture("23-keyboard-speaking")
+        app.dictation.onDiscarded(canRestore = true)
+        pass(1_000)
+        picture("24-keyboard-discarded")
+        compose.onNode(hasText(text(R.string.record_restore)) and hasClickAction()).assertExists()
+        app.dictation.onGone()
+        pass(1_000)
+        picture("25-keyboard-again")
+    }
+
+    @Test
+    fun keyboardExplainsTheSameErrorAgain() {
+        useApp()
+        showKeyboard()
+        repeat(2) {
+            startRecording()
+            pass(500)
+            app.dictation.fail(DictationError.NoSpeech)
+            pass(1_000)
+            compose.onNodeWithText(text(R.string.error_no_speech)).assertExists()
+            pass(6_000)
+            compose.onNodeWithText(text(R.string.error_no_speech)).assertDoesNotExist()
+        }
+    }
+
+    private fun showKeyboard() {
         compose.setContent {
             LoquaraTheme {
                 Box(Modifier.fillMaxSize().background(Theme.look.background)) {
@@ -282,10 +386,6 @@ class ScreensTest(private val look: String) {
                 }
             }
         }
-        pass(500)
-        picture("22-keyboard")
-        speak(startRecording(), 5_900)
-        picture("23-keyboard-speaking")
     }
 
     companion object {

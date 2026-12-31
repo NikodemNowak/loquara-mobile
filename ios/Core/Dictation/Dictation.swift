@@ -19,6 +19,10 @@ struct DictationState: Equatable {
     var error: DictationError?
     /// The note made by the last dictation.
     var lastNote: Note?
+    /// Long enough to be brought back if it is discarded now.
+    var isWorthRestoring = false
+    /// The dictation `id` was discarded and can be brought back until then.
+    var restorableUntil: Date?
 }
 
 /// The one dictation of the app, whichever of its parts (screen, keyboard, intent) started it.
@@ -70,6 +74,8 @@ final class Dictation {
     private weak var active: Recording?
     private var languages: [String] = []
     private var recovered: Take?
+    /// What the user may still want back, with the words that were on the screen.
+    private var discarded: (take: Take, phrases: [String])?
 
     init(
         core: SpeechCore,
@@ -99,6 +105,7 @@ final class Dictation {
     func open(_ languages: [String], id: UUID = UUID()) -> SampleSink {
         // Recognizing an old recording would keep the new one waiting.
         recovered?.cancel()
+        dropDiscarded()
         levels = []
         self.languages = languages
         self.id = id
@@ -126,11 +133,44 @@ final class Dictation {
         if state.phase == .recording { state.isPaused = isPaused }
     }
 
-    func discard() {
-        close()?.discard()
-        state = DictationState()
+    /// With `end` a long recording can be brought back until `forgetDiscarded()`.
+    func discard(restorableUntil end: Date? = nil) {
+        let phrases = state.phrases
+        let take = close()
+        if let take, let end, Discarding.canRestore(recorded: take.recording.duration) {
+            take.hold()
+            discarded = (take, phrases)
+            state = DictationState(id: id, restorableUntil: end)
+        } else {
+            take?.discard()
+            state = DictationState()
+        }
         // Only now, as until then the keyboard needs it to ignore the old state.
         shared.orders.forget(id)
+    }
+
+    /// Brings the discarded dictation back, as if the user had finished it. False if it is gone.
+    func restore() -> Bool {
+        guard let discarded else { return false }
+        self.discarded = nil
+        recovered?.cancel()
+        discarded.take.restore()
+        take = discarded.take
+        state = DictationState(phase: .transcribing, id: id, phrases: discarded.phrases)
+        return true
+    }
+
+    /// Nobody wanted it back.
+    func forgetDiscarded() {
+        guard discarded != nil else { return }
+        dropDiscarded()
+        shared.orders.forget(id)
+        if state.phase == .idle { state = DictationState(error: state.error, lastNote: state.lastNote) }
+    }
+
+    private func dropDiscarded() {
+        discarded?.take.discard()
+        discarded = nil
     }
 
     func onTranscribing() {
@@ -141,6 +181,7 @@ final class Dictation {
 
     func fail(_ error: DictationError) {
         close()?.discard()
+        dropDiscarded()
         state = DictationState(error: error)
     }
 
@@ -157,7 +198,7 @@ final class Dictation {
 
     /// The model takes tens of megabytes and loads again in a fraction of a second.
     func unloadIfIdle() async {
-        guard state.phase == .idle, !isStandingBy else { return }
+        guard state.phase == .idle, !isStandingBy, discarded == nil else { return }
         await worker.run { [core] in core.unload() }
     }
 
@@ -211,7 +252,10 @@ final class Dictation {
     func recover(from folders: [RecordingFolder]) async {
         guard state.phase == .idle, take == nil, recovered == nil else { return }
         defer { shared.orders.forgetOld(except: Set(folders.flatMap(\.ids)), now: clock()) }
-        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) {
+        // Without the App Group both folders are the same one, and nobody wants the same note twice.
+        var seen = Set<UUID>()
+        let leftovers = folders.flatMap { $0.leftovers(now: clock()) }.filter { seen.insert($0.id).inserted }
+        for recording in leftovers {
             let languages = await packs.usableLanguages()
             guard state.phase == .idle, take == nil else { return }
             if isUnwanted(recording) {
@@ -317,6 +361,9 @@ final class Dictation {
         switch event {
         case .levels(let new):
             levels += new
+            if !state.isWorthRestoring, let take, Discarding.canRestore(recorded: take.recording.duration) {
+                state.isWorthRestoring = true
+            }
             onSound(state.advice)
         case .text(let phrases, let tentative):
             var new = state
@@ -332,7 +379,8 @@ final class Dictation {
 
     private func publish() {
         // Alive before the keyboard looks at the status.
-        if state.phase != .idle || isStandingBy { signal.startBeating() } else { signal.stopBeating() }
+        let isNeeded = state.phase != .idle || isStandingBy || state.restorableUntil != nil
+        if isNeeded { signal.startBeating() } else { signal.stopBeating() }
         shared.status = DictationStatus(
             phase: state.phase,
             id: state.id,
@@ -341,7 +389,9 @@ final class Dictation {
             phrases: state.phrases.suffix(Self.sharedPhrases),
             isPaused: state.isPaused,
             advice: state.advice,
-            isStandingBy: isStandingBy
+            isStandingBy: isStandingBy,
+            isWorthRestoring: state.isWorthRestoring,
+            restorableUntil: state.restorableUntil
         )
     }
 

@@ -31,6 +31,7 @@ import io.loquara.mobile.R
 import io.loquara.mobile.notes.toMarkdown
 import io.loquara.mobile.settings.MicrophoneChoice
 import io.loquara.mobile.ui.Navigator
+import io.loquara.mobile.ui.NoteActions
 import io.loquara.mobile.ui.Screen
 import io.loquara.mobile.ui.components.Caption
 import io.loquara.mobile.ui.components.ChoiceRow
@@ -41,7 +42,6 @@ import io.loquara.mobile.ui.components.SwitchRow
 import io.loquara.mobile.ui.components.TextAction
 import io.loquara.mobile.ui.components.Value
 import io.loquara.mobile.ui.theme.Theme
-import io.loquara.mobile.ui.title
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -52,7 +52,7 @@ private const val DOCUMENTS = "$REPOSITORY/blob/main"
 private const val PRIVACY = "https://loquara.app/privacy/"
 
 @Composable
-fun SettingsScreen(app: LoquaraApp, navigator: Navigator) {
+fun SettingsScreen(app: LoquaraApp, navigator: Navigator, actions: NoteActions) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val notes by app.notes.notes.collectAsStateWithLifecycle()
@@ -92,12 +92,7 @@ fun SettingsScreen(app: LoquaraApp, navigator: Navigator) {
         item { About() }
     }
 
-    if (isConfirming) {
-        ConfirmDeletion(onClose = { isConfirming = false }) {
-            app.dictation.pending.clear()
-            app.notes.deleteAll()
-        }
-    }
+    if (isConfirming) ConfirmDeletion(onClose = { isConfirming = false }, onDelete = actions::deleteAll)
 }
 
 @Composable

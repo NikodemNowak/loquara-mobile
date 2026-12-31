@@ -64,11 +64,7 @@ class LanguagePacks(
         val wanted = settings.settings.value.languages
         // Dropping a download from the list also cancels it, see download().
         current.update { state ->
-            state.copy(
-                downloads = state.downloads.filterKeys { key ->
-                    catalogue.packs.first { it.key == key }.languages.any { it in wanted }
-                }
-            )
+            state.copy(downloads = state.downloads.filterKeys { catalogue.isUsed(it, wanted) })
         }
         scope.launch {
             line.withLock {

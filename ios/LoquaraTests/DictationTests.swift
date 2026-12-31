@@ -162,6 +162,15 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(copied, [], "nobody expects it on the clipboard")
     }
 
+    func testRecordingFoundInTwoFoldersBecomesOneNote() async {
+        recordings.begin(now: now - 60).append(twoSeconds)
+        core.transcript = Transcript(text: "Saved.", language: "en")
+        leaveAlone(since: now - 60)
+        await dictation.recover(from: [recordings, recordings])
+        XCTAssertEqual(notes.notes.map(\.text), ["Saved."])
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
     private func leaveAlone(since date: Date) {
         for file in try! FileManager.default.contentsOfDirectory(at: recordings.url, includingPropertiesForKeys: nil) {
             try! FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path())

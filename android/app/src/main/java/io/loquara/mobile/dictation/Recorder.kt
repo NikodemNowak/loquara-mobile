@@ -14,7 +14,7 @@ class Recorder(
     private val source: AudioSource,
     /** Gets every new piece of sound, on the thread of the recorder. */
     private val onSound: (ShortArray) -> Unit,
-    private val onEnd: (End) -> Unit
+    private val onEnd: (Recorder, End) -> Unit
 ) {
     /** Why recording ended without [stop]. */
     enum class End { LimitReached, SourceFailed }
@@ -28,10 +28,15 @@ class Recorder(
 
     fun start() = thread.start()
 
-    /** Blocks for a moment. Returns what was recorded, from -1 to 1. */
-    fun stop(): FloatArray {
+    /** Blocks for a moment. Releases the microphone and keeps the sound for [stop]. */
+    fun halt() {
         running = false
         thread.join()
+    }
+
+    /** Blocks for a moment. Returns what was recorded, from -1 to 1. */
+    fun stop(): FloatArray {
+        halt()
         val samples = FloatArray(chunks.sumOf { it.size })
         var next = 0
         for (chunk in chunks) for (sample in chunk) samples[next++] = sample / FULL_SCALE
@@ -46,7 +51,7 @@ class Recorder(
             Log.e("Loquara", "Recording failed", e)
             End.SourceFailed
         }
-        if (end != null && running) onEnd(end)
+        if (end != null && running) onEnd(this, end)
     }
 
     private fun record(): End? {

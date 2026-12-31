@@ -27,6 +27,7 @@ final class DictationController {
     /// App Group, and only until their keyboard has reached the app in another way.
     private let trustsURLs: @MainActor () -> Bool
     private let isActive: @MainActor () -> Bool
+    private let timeToRestore: @MainActor () -> TimeInterval
     private let clock: () -> Date
     /// The user gave up while the dictation was starting.
     private var isDiscarded = false
@@ -34,6 +35,8 @@ final class DictationController {
     private var id = UUID()
     private var watch = AdviceWatch()
     private var standby: Task<Void, Never>?
+    /// Until a discarded dictation is gone for good.
+    private var regret: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private let startFeedback = UIImpactFeedbackGenerator(style: .medium)
 
@@ -46,6 +49,7 @@ final class DictationController {
         activity: LiveActivity?,
         trustsURLs: @escaping @MainActor () -> Bool = { false },
         isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
+        timeToRestore: @escaping @MainActor () -> TimeInterval = { Discarding.timeToRestore },
         clock: @escaping () -> Date = { .now }
     ) {
         self.dictation = dictation
@@ -56,6 +60,7 @@ final class DictationController {
         self.activity = activity
         self.trustsURLs = trustsURLs
         self.isActive = isActive
+        self.timeToRestore = timeToRestore
         self.clock = clock
         microphone.onPaused = { [weak self] in self?.onPaused($0) }
         microphone.beforeResuming = { [weak self] in self?.obeyKeyboard() }
@@ -92,6 +97,12 @@ final class DictationController {
     /// else may go on with the dictation before that.
     @discardableResult
     func obeyKeyboard() -> Task<Void, Never>? {
+        if dictation.state.restorableUntil != nil {
+            if shared.orders.finishTarget(id) != nil { return restore() }
+            // The next dictation runs in the keyboard.
+            if shared.orders.isDiscarded(id) { forgetDiscarded() }
+            return nil
+        }
         guard dictation.state.phase == .recording else { return nil }
         if shared.orders.isDiscarded(id) {
             discard()
@@ -157,7 +168,12 @@ final class DictationController {
         if dictation.state.phase == .transcribing || isStarting { return true }
         // These need the user.
         guard microphone.isPermitted, await !packs.usableLanguages().isEmpty else { return false }
-        if await start() || isAbandoned { return true }
+        if await start() {
+            // Perhaps it was only a slip of the finger.
+            if !isActive() { await activity?.open() }
+            return true
+        }
+        if isAbandoned { return true }
         dictation.dismissError()
         return false
     }
@@ -171,6 +187,9 @@ final class DictationController {
         let requestedAt = ContinuousClock.now
         isStarting = true
         isDiscarded = false
+        // Its activity stays for this one, as iOS allows no new one in the background.
+        regret?.cancel()
+        dictation.forgetDiscarded()
         id = request?.id ?? UUID()
         standby?.cancel()
         defer { isStarting = false }
@@ -195,7 +214,6 @@ final class DictationController {
             try await microphone.start(settings.value.microphone, quietingOthers: quietsOthers, into: sink)
         } catch {
             if isAbandoned { return abandonStart() }
-            activity?.discard()
             return fail(.microphoneFailed)
         }
         if isAbandoned { return abandonStart() }
@@ -230,6 +248,14 @@ final class DictationController {
         let time = BackgroundTask("transcribe")
         let standsBy = releaseMicrophone()
         dictation.onTranscribing()
+        return transcribe(standsBy: standsBy, since: requestedAt, time)
+    }
+
+    private func transcribe(
+        standsBy: Bool,
+        since requestedAt: ContinuousClock.Instant,
+        _ time: BackgroundTask
+    ) -> Task<Void, Never> {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         return Task {
             await activity?.showTranscribing()
@@ -255,13 +281,47 @@ final class DictationController {
             isDiscarded = true
             return
         }
-        if dictation.state.phase == .recording {
-            microphone.stop()
-            dictation.discard()
-            activity?.discard()
-        } else {
-            endStandby()
+        guard dictation.state.phase == .recording else { return endStandby() }
+        let time = timeToRestore()
+        // The app may have been suspended ever since.
+        let orderedAt = shared.orders.discardedAt(id)
+        let isLate = orderedAt.map { Date.now.timeIntervalSince($0) > time } ?? false
+        microphone.stop()
+        dictation.discard(restorableUntil: isLate ? nil : clock() + time)
+        if dictation.state.restorableUntil != nil { waitForRegret(time) } else { activity?.discard() }
+    }
+
+    private func waitForRegret(_ seconds: TimeInterval) {
+        // Without the running microphone iOS would suspend the app.
+        let time = BackgroundTask("discarded")
+        regret = Task {
+            defer { time.end() }
+            if !Task.isCancelled { await activity?.showDiscarded() }
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            forgetDiscarded()
+            if !isActive() { await dictation.unloadIfIdle() }
         }
+    }
+
+    /// Goes on as if the user had finished the dictation instead of discarding it. The microphone is off, so there
+    /// is none to keep open.
+    @discardableResult
+    func restore() -> Task<Void, Never>? {
+        guard !isStarting, dictation.restore() else { return nil }
+        let requestedAt = ContinuousClock.now
+        let time = BackgroundTask("transcribe")
+        regret?.cancel()
+        // Without an order the text stays with the field where dictation started.
+        if let target = shared.orders.finishTarget(id) { shared.pending.expect(target) }
+        return transcribe(standsBy: false, since: requestedAt, time)
+    }
+
+    private func forgetDiscarded() {
+        guard dictation.state.restorableUntil != nil else { return }
+        regret?.cancel()
+        dictation.forgetDiscarded()
+        activity?.discard()
     }
 
     func endStandby() {
@@ -281,6 +341,7 @@ final class DictationController {
     }
 
     func forgetAll(recordings: [RecordingFolder], inbox: NoteInbox) {
+        forgetDiscarded()
         dictation.forgetAll(recordings: recordings, inbox: inbox)
         forgetOutcome()
     }
@@ -328,6 +389,7 @@ final class DictationController {
     private func fail(_ error: DictationError) -> Bool {
         dictation.fail(error)
         endStandby()
+        activity?.discard()
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         return false
     }

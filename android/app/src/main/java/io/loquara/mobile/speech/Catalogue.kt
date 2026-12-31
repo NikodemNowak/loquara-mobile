@@ -41,9 +41,11 @@ class Catalogue(val languages: List<Language>, val packs: List<Pack>, val shared
         }
     }
 
+    fun isUsed(pack: String, codes: Collection<String>): Boolean = byKey[pack]?.languages.orEmpty().any { it in codes }
+
     /** Installed packs that none of [codes] needs any more. */
     fun unusedPacks(codes: Collection<String>, installed: Set<String>): List<String> =
-        installed.filter { key -> byKey[key]?.languages.orEmpty().none { it in codes } }
+        installed.filterNot { isUsed(it, codes) }
 
     fun downloadBytes(packs: Collection<String>, installed: Set<String>): Long {
         if (packs.isEmpty()) return 0

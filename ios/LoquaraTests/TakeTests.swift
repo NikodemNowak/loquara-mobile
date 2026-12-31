@@ -37,6 +37,22 @@ final class TakeTests: XCTestCase {
         XCTAssertEqual(transcript.text, "Found.")
     }
 
+    func testDiscardedTakeLeavesNoFileAndCanBeRestored() async throws {
+        let stream = FakeStream(phrases: ["One.", "Two."])
+        let take = Take(recording: folder.begin(), recognition: worker, openStream: { stream })
+        for _ in 0..<3 { take.append(second) }
+        take.hold()
+        XCTAssertEqual(folder.ids, [])
+        take.append(second)
+        take.restore()
+        let transcript = try await take.finish()
+        XCTAssertEqual(transcript.text, "One. Two.")
+        XCTAssertEqual(stream.heard, 3 * second.count, "nothing after it was discarded")
+        XCTAssertEqual(folder.leftovers(now: .now + 60).first?.count, 3 * second.count, "safe from a crash again")
+        take.discard()
+        XCTAssertEqual(folder.ids, [])
+    }
+
     func testRecordingStaysWhenRecognitionFailsTwice() async {
         let take = Take(
             recording: folder.begin(),

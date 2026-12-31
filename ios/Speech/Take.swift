@@ -95,6 +95,18 @@ final class Take: @unchecked Sendable {
         recording.delete()
     }
 
+    /// Nothing is recorded any more, and no file is left that could come back after a crash. The sound lasts as
+    /// long as this take, so `restore()` can still bring it back.
+    func hold() {
+        storage.async { self.hasEnded = true }
+        recording.delete()
+    }
+
+    /// Makes the recording as safe as it was before `hold()`. `finish()` waits for that.
+    func restore() {
+        storage.async { self.recording.undelete() }
+    }
+
     /// Stops recognizing and keeps the recording.
     func cancel() {
         lock.withLock { isCancelled = true }

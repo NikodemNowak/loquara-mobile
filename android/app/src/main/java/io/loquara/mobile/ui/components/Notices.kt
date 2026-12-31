@@ -18,30 +18,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationError
+import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.DictationState
 import io.loquara.mobile.ui.NoteActions
-import io.loquara.mobile.ui.message
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
 
-/** What just happened, above the bar: an error, a deleted note, a language on its way. */
+/** What just happened, above the bar: an error, something thrown away, a language on its way. */
 @Composable
-fun Notices(app: LoquaraApp, actions: NoteActions, error: DictationError?, onAddLanguage: () -> Unit) {
+fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddLanguage: () -> Unit) {
+    val context = LocalContext.current
     val settings by app.settings.settings.collectAsStateWithLifecycle()
     val packs by app.packs.state.collectAsStateWithLifecycle()
     val deleted = actions.deleted
     val download = settings.languages.firstNotNullOfOrNull { app.packs.downloadOf(it, packs) }
     when {
-        error != null -> ErrorNotice(app, error, onAddLanguage)
+        state.error != null -> ErrorNotice(app, state.error, onAddLanguage)
+
+        state.canRestore -> Notice(stringResource(R.string.record_discarded)) {
+            TextAction(stringResource(R.string.record_restore), Modifier.padding(end = 14.dp)) {
+                DictationService.restore(context)
+            }
+        }
 
         deleted != null -> {
             LaunchedEffect(deleted) {
@@ -94,13 +100,21 @@ private fun Notice(text: String, actions: @Composable () -> Unit) {
         Modifier
             .fillMaxWidth()
             .padding(start = Theme.margin, end = Theme.margin - 14.dp)
-            .heightIn(min = 48.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Announcement(text)
         Text(text, Modifier.weight(1f).padding(end = 16.dp), style = Theme.caption)
         actions()
     }
+}
+
+/** Tells a screen reader about something new, where a live region would only tell about changes. */
+@Composable
+fun Announcement(text: String) {
+    val view = LocalView.current
+    @Suppress("DEPRECATION")
+    LaunchedEffect(text) { view.announceForAccessibility(text) }
 }
 
 fun openAppSettings(context: Context) = context.startActivity(

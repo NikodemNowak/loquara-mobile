@@ -7,6 +7,7 @@
 - Voice notes: search, edit, share and export.
 - A new look, light and dark.
 - The interface in ten languages.
+- A long dictation that you discard can be restored for a few seconds.
 - Android: dictation works again, and the Quick Settings tile no longer leaves the current app.
 - Android: your words appear while you speak, in the app and in the keyboard, with advice when you are hard to hear.
 - Android: choose the microphone and how the text is written.

@@ -2,6 +2,7 @@ package io.loquara.mobile.notes
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -44,5 +45,19 @@ class NoteStoreTest {
         assertEquals(notes.reversed(), open().notes.value)
         store.deleteAll()
         assertEquals(emptyList<Note>(), open().notes.value)
+    }
+
+    @Test
+    fun `a change that cannot be saved does not end the app`() {
+        val failures = mutableListOf<Throwable>()
+        val scope = CoroutineScope(UnconfinedTestDispatcher() + CoroutineExceptionHandler { _, e -> failures += e })
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = NoteStore(context, scope).also(stores::add)
+        val note = store.add(Note(0, "first", 1))
+        // Stands in for a disk without room.
+        context.openOrCreateDatabase("notes.db", Context.MODE_PRIVATE, null).use { it.execSQL("DROP TABLE notes") }
+        store.setText(note.id, "changed")
+        assertEquals(listOf("changed"), store.notes.value?.map { it.text })
+        assertEquals(emptyList<Throwable>(), failures)
     }
 }

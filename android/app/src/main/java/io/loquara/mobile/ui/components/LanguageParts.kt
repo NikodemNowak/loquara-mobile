@@ -31,7 +31,6 @@ import io.loquara.mobile.R
 import io.loquara.mobile.speech.Catalogue
 import io.loquara.mobile.speech.Download
 import io.loquara.mobile.speech.Language
-import io.loquara.mobile.ui.message
 import io.loquara.mobile.ui.theme.Theme
 import java.text.Collator
 

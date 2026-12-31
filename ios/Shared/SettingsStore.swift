@@ -13,11 +13,15 @@ final class SettingsStore {
     private let file: URL
     /// Takes the place of the file if the processes share none.
     private let store: SharedStore?
-    private static let storeKey = "settings"
+    private nonisolated static let storeKey = "settings"
+    private nonisolated static var groupStore: SharedStore? { AppGroup.isAvailable ? nil : SharedState.group.defaults }
+
+    /// What the widget needs, which only looks.
+    nonisolated static var saved: Settings { read(groupStore) ?? read(groupFile) ?? Settings() }
 
     /// The settings of the app and the keyboard.
     convenience init() {
-        self.init(file: Self.groupFile, store: AppGroup.isAvailable ? nil : SharedState.group.defaults)
+        self.init(file: Self.groupFile, store: Self.groupStore)
     }
 
     init(file: URL, store: SharedStore? = nil) {
@@ -57,7 +61,7 @@ final class SettingsStore {
         onChange(settings)
     }
 
-    private static func read(_ store: SharedStore?) -> Settings? {
+    private nonisolated static func read(_ store: SharedStore?) -> Settings? {
         store?.data(forKey: storeKey).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
     }
 
@@ -65,7 +69,7 @@ final class SettingsStore {
         store.set(try? JSONEncoder().encode(settings), forKey: storeKey)
     }
 
-    private static func read(_ file: URL) -> Settings? {
+    private nonisolated static func read(_ file: URL) -> Settings? {
         try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: file))
     }
 }

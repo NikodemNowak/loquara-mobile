@@ -1,6 +1,7 @@
 package io.loquara.mobile.dictation
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,6 +19,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -34,6 +36,14 @@ class DictationService : Service() {
     private var recorder: Recorder? = null
     private var liveText: LiveText? = null
 
+    /** Thrown away, but the user may still want it back. */
+    private var discarded: Recorder? = null
+    private val onNobodyRestored = Runnable {
+        forgetDiscarded()
+        leaveIfIdle()
+    }
+    private var lastStart = 0
+
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
             .setAudioAttributes(
@@ -49,10 +59,13 @@ class DictationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         when (intent?.action) {
             ACTION_START -> start()
             ACTION_FINISH -> finish()
             ACTION_DISCARD -> discard()
+            ACTION_RESTORE -> restore()
+            ACTION_FORGET -> forgetDiscarded()
         }
         leaveIfIdle()
         return START_NOT_STICKY
@@ -61,6 +74,7 @@ class DictationService : Service() {
     private fun start() {
         // Every startForegroundService() must be answered with startForeground(), even when busy.
         if (!enterForeground() || dictation.state.value.phase != Phase.Idle) return
+        forgetDiscarded()
         val source = try {
             openAudioSource(this, app.settings.settings.value.microphone)
         } catch (e: IllegalStateException) {
@@ -77,7 +91,7 @@ class DictationService : Service() {
                 dictation.onSound(it)
                 live.hear(it)
             },
-            onEnd = { end -> main.post { onRecorderEnd(end) } }
+            onEnd = { ended, end -> main.post { onRecorderEnd(ended, end) } }
         ).also { it.start() }
         audio.requestAudioFocus(focus)
         thread(name = "loquara-prepare") { dictation.prepare() }
@@ -88,12 +102,17 @@ class DictationService : Service() {
         dictation.fail(DictationError.MicrophoneFailed)
     }
 
-    private fun onRecorderEnd(end: Recorder.End) = when (end) {
-        Recorder.End.LimitReached -> finish()
-        Recorder.End.SourceFailed -> {
-            discardRecording()
-            dictation.fail(DictationError.MicrophoneFailed)
-            leaveIfIdle()
+    private fun onRecorderEnd(ended: Recorder, end: Recorder.End) {
+        // The user may have finished it before this got here, or even begun the next one.
+        if (ended !== recorder) return
+        when (end) {
+            Recorder.End.LimitReached -> finish()
+
+            Recorder.End.SourceFailed -> {
+                discardRecording()
+                dictation.fail(DictationError.MicrophoneFailed)
+                leaveIfIdle()
+            }
         }
     }
 
@@ -101,6 +120,10 @@ class DictationService : Service() {
         val live = liveText
         val stopped = release() ?: return
         dictation.onTranscribing()
+        transcribe(stopped, live)
+    }
+
+    private fun transcribe(stopped: Recorder, live: LiveText? = null) {
         thread(name = "loquara-transcribe") {
             val samples = stopped.stop()
             // Stopping may take a moment, which the text need not wait for.
@@ -111,20 +134,45 @@ class DictationService : Service() {
     }
 
     private fun discard() {
-        if (!discardRecording()) return
-        dictation.onDiscarded()
-        leaveIfIdle()
+        val recordedMs = SystemClock.elapsedRealtime() - dictation.state.value.startedAt
+        val stopped = discardRecording() ?: return
+        val canRestore = Discarding.canRestore(recordedMs)
+        dictation.onDiscarded(canRestore)
+        if (!canRestore) return leaveIfIdle()
+        // The service stays for as long, so that Android does not end the app meanwhile.
+        discarded = stopped
+        main.postDelayed(onNobodyRestored, Discarding.timeToRestore(this))
+        show(discardedNotification())
     }
 
-    /** False when nothing is recorded. */
-    private fun discardRecording(): Boolean {
+    private fun restore() {
+        val wanted = discarded ?: return
+        stopWaiting()
+        dictation.onRestored()
+        show(notification(R.string.record_transcribing).build())
+        transcribe(wanted)
+    }
+
+    private fun forgetDiscarded() {
+        if (discarded == null) return
+        stopWaiting()
+        dictation.onGone()
+    }
+
+    private fun stopWaiting() {
+        discarded = null
+        main.removeCallbacks(onNobodyRestored)
+    }
+
+    /** Turns off the microphone. Null when nothing is recorded. */
+    private fun discardRecording(): Recorder? {
         val live = liveText
-        val stopped = release() ?: return false
+        val stopped = release() ?: return null
         thread(name = "loquara-discard") {
-            stopped.stop()
+            stopped.halt()
             live?.close()
         }
-        return true
+        return stopped
     }
 
     private fun release(): Recorder? {
@@ -135,11 +183,12 @@ class DictationService : Service() {
         return stopped
     }
 
-    /** Does nothing when the user has already started the next dictation. */
+    /** Does nothing when the user has already started the next dictation, or may want the last one back. */
     private fun leaveIfIdle() {
-        if (dictation.state.value.phase != Phase.Idle) return
+        if (dictation.state.value.phase != Phase.Idle || discarded != null) return
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // A start that is already on its way keeps the service.
+        stopSelf(lastStart)
     }
 
     private fun onFocusChange(change: Int) {
@@ -151,7 +200,7 @@ class DictationService : Service() {
         val type =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         return try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), type)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, recordingNotification(), type)
             true
         } catch (e: SecurityException) {
             onForegroundDenied(e)
@@ -166,19 +215,28 @@ class DictationService : Service() {
         return false
     }
 
-    private fun notification() = NotificationCompat.Builder(this, createChannel())
-        .setSmallIcon(R.drawable.ic_mark)
-        .setContentTitle(getString(R.string.notification_listening))
+    private fun show(notification: Notification) =
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+
+    private fun recordingNotification() = notification(R.string.notification_listening)
         .setContentText(getString(R.string.notification_body))
-        .setContentIntent(
-            PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        )
         .addAction(0, getString(R.string.record_discard), action(ACTION_DISCARD))
         .addAction(0, getString(R.string.record_finish), action(ACTION_FINISH))
         .setUsesChronometer(true)
+        .build()
+
+    private fun discardedNotification() = notification(R.string.record_discarded)
+        .addAction(0, getString(R.string.record_restore), action(ACTION_RESTORE))
+        .build()
+
+    private fun notification(@StringRes title: Int) = NotificationCompat.Builder(this, createChannel())
+        .setSmallIcon(R.drawable.ic_mark)
+        .setContentTitle(getString(title))
+        .setContentIntent(
+            PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        )
         .setOngoing(true)
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        .build()
 
     private fun action(name: String) =
         PendingIntent.getService(this, 0, intent(this, name), PendingIntent.FLAG_IMMUTABLE)
@@ -191,7 +249,8 @@ class DictationService : Service() {
     }
 
     override fun onDestroy() {
-        discard()
+        if (discardRecording() != null) dictation.onDiscarded()
+        forgetDiscarded()
         super.onDestroy()
     }
 
@@ -202,6 +261,8 @@ class DictationService : Service() {
         private const val ACTION_START = "io.loquara.mobile.START"
         private const val ACTION_FINISH = "io.loquara.mobile.FINISH"
         private const val ACTION_DISCARD = "io.loquara.mobile.DISCARD"
+        private const val ACTION_RESTORE = "io.loquara.mobile.RESTORE"
+        private const val ACTION_FORGET = "io.loquara.mobile.FORGET"
 
         private fun intent(context: Context, action: String) =
             Intent(context, DictationService::class.java).setAction(action)
@@ -227,15 +288,19 @@ class DictationService : Service() {
             }
         }
 
-        fun finish(context: Context) = send(context, ACTION_FINISH)
+        fun finish(context: Context) = send(context, ACTION_FINISH) { it.phase == Phase.Recording }
 
-        fun discard(context: Context) = send(context, ACTION_DISCARD)
+        fun discard(context: Context) = send(context, ACTION_DISCARD) { it.phase == Phase.Recording }
 
-        private fun send(context: Context, action: String) {
+        /** Goes on as if the user had finished the dictation instead of throwing it away. */
+        fun restore(context: Context) = send(context, ACTION_RESTORE) { it.canRestore }
+
+        /** What was thrown away cannot be restored any more. */
+        fun forgetDiscarded(context: Context) = send(context, ACTION_FORGET) { it.canRestore }
+
+        private fun send(context: Context, action: String, isPossible: (DictationState) -> Boolean) {
             // Only a running service can be reached from the background.
-            if (context.app.dictation.state.value.phase == Phase.Recording) {
-                context.startService(intent(context, action))
-            }
+            if (isPossible(context.app.dictation.state.value)) context.startService(intent(context, action))
         }
     }
 }

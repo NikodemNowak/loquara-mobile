@@ -1,16 +1,18 @@
 package io.loquara.mobile.settings
 
 import android.icu.text.BreakIterator
+import androidx.annotation.StringRes
+import io.loquara.mobile.R
 
 /** How the keyboard writes down what was said. */
-enum class TextStyle {
-    Plain,
+enum class TextStyle(@StringRes val title: Int) {
+    Plain(R.string.style_plain),
 
     /** Like people write to friends: without the last full stop. */
-    Message,
+    Message(R.string.style_message),
 
     /** Every sentence on its own line. */
-    List;
+    List(R.string.style_list);
 
     fun apply(text: String): String = when (this) {
         Plain -> text

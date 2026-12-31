@@ -100,6 +100,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         router.discard()
     }
 
+    func restore() {
+        router.restore()
+    }
+
     func pasteLastNote() {
         guard !router.insertLast(), !AppGroup.isAvailable, let text = UIPasteboard.general.string else { return }
         // Without word from the app the clipboard is the only link to it.

@@ -153,6 +153,52 @@ final class DictationRouterTests: XCTestCase {
         XCTAssertNotNil(shared.orders.finishTarget(id))
     }
 
+    func testDiscardedDictationOfTheAppCanBeRestoredHere() {
+        let id = UUID()
+        appShows(DictationStatus(phase: .recording, id: id, isWorthRestoring: true))
+        router.discard()
+        XCTAssertEqual(model.status.phase, .idle)
+        XCTAssertNotNil(model.status.restorableUntil, "even before the app answers")
+        shared.orders.forget(id)
+        appShows(DictationStatus(id: id, restorableUntil: .now + 8))
+        XCTAssertNotNil(model.status.restorableUntil)
+        router.restore()
+        XCTAssertEqual(shared.orders.finishTarget(id)?.document, host.document)
+        XCTAssertNotNil(shared.orders.finishTarget(id)?.keyboard)
+    }
+
+    func testSuspendedAppIsOpenedToRestore() async throws {
+        let id = UUID()
+        appShows(DictationStatus(phase: .recording, id: id, isPaused: true, isWorthRestoring: true))
+        router.discard()
+        router.restore()
+        XCTAssertNotNil(shared.orders.finishTarget(id))
+        try await waitForTheApp()
+        XCTAssertEqual(host.opened, [AppURL.finish])
+    }
+
+    func testDiscardedDictationIsGoneAfterAMoment() {
+        let id = UUID()
+        appShows(DictationStatus(phase: .recording, id: id, isPaused: true, isWorthRestoring: true))
+        shared.orders.discard(id, now: .now - 9)
+        router.onStateChanged()
+        XCTAssertEqual(model.status, DictationStatus())
+        router.restore()
+        XCTAssertNil(shared.orders.finishTarget(id))
+        appShows(DictationStatus(id: UUID(), restorableUntil: .now - 1))
+        XCTAssertEqual(model.status, DictationStatus())
+    }
+
+    func testDictationHereReplacesTheDiscardedOneOfTheApp() {
+        let id = UUID()
+        host.canRecord = true
+        appShows(DictationStatus(id: id, restorableUntil: .now + 8))
+        router.toggle()
+        XCTAssertTrue(shared.orders.isDiscarded(id))
+        router.discard()
+        XCTAssertNil(model.status.restorableUntil)
+    }
+
     func testDiscardedDictationStaysAwayWhateverASuspendedAppSays() async throws {
         let status = DictationStatus(phase: .recording, id: UUID(), isPaused: true)
         appShows(status)

@@ -34,6 +34,8 @@
     <string name="record_start">Dyktuj</string>
     <string name="record_finish">Gotowe</string>
     <string name="record_discard">Odrzuć</string>
+    <string name="record_discarded">Odrzucone</string>
+    <string name="record_restore">Przywróć</string>
     <string name="record_listening">Słucham</string>
     <string name="record_transcribing">Zapisuję</string>
     <string name="languages_title">Języki</string>

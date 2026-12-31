@@ -79,15 +79,9 @@ private struct Headline: View {
         case .recording where state.isPaused: localized("record_ios_paused")
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
-        case .done: localized(Self.copiesNotes ? "record_copied" : "record_finish")
-        case .failed: "Loquara"
+        case .done: localized(SettingsStore.saved.copyNotes ? "record_copied" : "record_finish")
+        case .failed, .discarded: "Loquara"
         }
-    }
-
-    private static var copiesNotes: Bool {
-        let file = try? Data(contentsOf: SettingsStore.groupFile)
-        let settings = file.flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
-        return settings?.copyNotes ?? true
     }
 }
 
@@ -111,14 +105,19 @@ private struct Details: View {
                 .padding(.horizontal, margin)
             case .transcribing:
                 VoiceLight(isHeard: false).padding(.horizontal, 20)
-            case .done, .failed:
+            case .done, .failed, .discarded:
                 HStack(spacing: 12) {
                     Text(state.text)
                         .font(Theme.bodyFont)
                         .lineLimit(3)
                         .privacySensitive(state.stage == .done)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if state.standsByUntil != nil {
+                    if state.stage == .discarded {
+                        // Not where the button to discard was, so that a second tap there does nothing.
+                        Button(localized("record_restore"), intent: RestoreDictationIntent())
+                            .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                            .frame(width: 132)
+                    } else if state.standsByUntil != nil {
                         Button(localized("standby_ios_end"), intent: EndStandbyIntent())
                             .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
                             .frame(width: 84)
@@ -185,6 +184,7 @@ private struct CompactStage: View {
         case .transcribing: Image(systemName: "ellipsis")
         case .done: Image(systemName: "checkmark").accessibilityLabel(localized("record_finish"))
         case .failed: Image(systemName: "exclamationmark")
+        case .discarded: Image(systemName: "xmark")
         }
     }
 }

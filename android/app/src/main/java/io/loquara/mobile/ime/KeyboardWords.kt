@@ -43,14 +43,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
-import io.loquara.mobile.dictation.DictationState
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.settings.TextStyle
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.light.SpectrumText
-import io.loquara.mobile.ui.message
 import io.loquara.mobile.ui.theme.Theme
-import io.loquara.mobile.ui.title
 import kotlinx.coroutines.delay
 
 /** What the top of the keyboard shows. */
@@ -60,18 +57,19 @@ private enum class Shown { Chips, Words, Message }
 @Composable
 fun KeyboardWords(app: LoquaraApp, actions: KeyboardActions, modifier: Modifier = Modifier) {
     val state by app.dictation.state.collectAsStateWithLifecycle()
-    var seen by remember { mutableStateOf<DictationState?>(null) }
+    // Every dictation starts without an error, so the same one shows again after the next.
+    var isErrorOver by remember(state.error) { mutableStateOf(false) }
     LaunchedEffect(state.error) {
         if (state.error == null) return@LaunchedEffect
         delay(ERROR_MS)
-        seen = state
+        isErrorOver = true
     }
     val words = (state.phrases + state.tentative).filter { it.isNotEmpty() }
     val message = when {
         state.phase == Phase.Transcribing -> stringResource(R.string.record_transcribing).takeIf { words.isEmpty() }
         state.phase == Phase.Recording -> state.advice?.let { stringResource(it.message) }
             ?: stringResource(R.string.record_listening).takeIf { words.isEmpty() }
-        else -> state.error?.takeIf { state != seen }?.let { stringResource(it.message) }
+        else -> state.error?.takeUnless { isErrorOver }?.let { stringResource(it.message) }
     }
     val shown = when {
         message != null -> Shown.Message
@@ -162,7 +160,7 @@ private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
 
 /** @param label what [text] is the value of */
 @Composable
-private fun Chip(text: String, label: String? = null, isOn: Boolean = false, onClick: () -> Unit) {
+fun Chip(text: String, label: String? = null, isOn: Boolean = false, onClick: () -> Unit) {
     val look = Theme.look
     Box(
         Modifier.fillMaxHeight().pressable(onClick = onClick).semantics {
