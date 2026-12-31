@@ -3,18 +3,16 @@
 # android/e2e. Slows down the internet of this machine, so only for machines of a CI.
 cd "$(dirname "$0")/../android" || exit 1
 app=io.loquara.mobile
-card=$(ip route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
 mkdir -p e2e
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
+# Half a megabyte a second.
+limit=(INPUT -p tcp --sport 443 -m hashlimit --hashlimit-name first --hashlimit-above 500kb/s
+  --hashlimit-burst 500kb -j DROP)
 network() {
-  sudo tc qdisc del dev "$card" ingress 2> /dev/null
-  if [ "$1" = slow ]; then
-    sudo tc qdisc add dev "$card" handle ffff: ingress
-    # Half a megabyte a second.
-    sudo tc filter add dev "$card" parent ffff: matchall action police rate 4mbit burst 100k conform-exceed drop
-  fi
+  sudo iptables -D "${limit[@]}" 2> /dev/null
+  [ "$1" = slow ] && sudo iptables -I "${limit[@]}"
   adb shell setprop debug.loquara.network.is "$1"
 }
 
