@@ -139,18 +139,13 @@ jobs:
             xcrun simctl ui $IPHONE appearance $LOOK
             start discarded; sleep 3; shot $LOOK-app-1-speaking; sleep 4; shot $LOOK-app-2-discarded
           done
-          start activityDiscarded; sleep 4
-          xcrun simctl launch $IPHONE com.apple.Preferences; sleep 4; shot island-discarded
-          start activityOpen; sleep 3
-          xcrun simctl launch $IPHONE com.apple.Preferences
-          for N in 1 2 3 4 5 6 7 8 9; do sleep 0.7; shot open-$N; done
       - name: Send app
         if: always()
         timeout-minutes: 2
         continue-on-error: true
         run: |
           mkdir -p /tmp/app
-          for P in /tmp/pictures/*.png; do sips -Z 1400 "$P" --out /tmp/app/ > /dev/null; mv "$P" /tmp/; done
+          for P in /tmp/pictures/*.png; do cp "$P" /tmp/app/; mv "$P" /tmp/; done
           ls -la /tmp/app
       - uses: actions/upload-artifact@v4
         if: always()
@@ -174,7 +169,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p /tmp/keyboard
-          for P in /tmp/pictures/*.png; do sips -Z 1400 "$P" --out /tmp/keyboard/ > /dev/null; mv "$P" /tmp/; done
+          for P in /tmp/pictures/*.png; do cp "$P" /tmp/keyboard/; mv "$P" /tmp/; done
           ls -la /tmp/keyboard
       - uses: actions/upload-artifact@v4
         if: always()
@@ -191,16 +186,16 @@ jobs:
           TEST_RUNNER_PICTURES: /tmp/pictures
           TEST_RUNNER_LOOK: dark
         run: |
-          xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
-            -derivedDataPath build -only-testing:LookTests/LookTests/testActivity
+          perl -e 'alarm 600; exec @ARGV' xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+            -derivedDataPath build -only-testing:LookTests/LookTests/testActivity \
+            -only-testing:LookTests/LookTests/testOpening
       - name: Send activity
         if: always()
         timeout-minutes: 2
         continue-on-error: true
         run: |
-          xcrun simctl shutdown all
           mkdir -p /tmp/activity
-          for P in /tmp/pictures/*.png; do sips -Z 1400 "$P" --out /tmp/activity/ > /dev/null; mv "$P" /tmp/; done
+          for P in /tmp/pictures/*.png; do cp "$P" /tmp/activity/; mv "$P" /tmp/; done
           ls -la /tmp/activity
       - uses: actions/upload-artifact@v4
         if: always()
