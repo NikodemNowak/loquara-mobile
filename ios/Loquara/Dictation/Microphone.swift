@@ -32,6 +32,7 @@ final class Microphone: AudioCapture {
     /// Tells a start that still waits for sound from a newer one.
     private var starts = 0
     private var choice = MicrophoneChoice.automatic
+    private var quietsOthers = false
     private var isPaused = false
     private var resuming: Task<Void, Never>?
     private var watching: Task<Void, Never>?
@@ -47,8 +48,6 @@ final class Microphone: AudioCapture {
         session.currentRoute.inputs.contains { $0.portType != .builtInMic }
     }
 
-    var othersPlay: Bool { session.isOtherAudioPlaying }
-
     func requestPermission() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
     }
@@ -58,10 +57,11 @@ final class Microphone: AudioCapture {
         try? configure()
     }
 
-    func start(_ choice: MicrophoneChoice, into sink: @escaping SampleSink) async throws {
+    func _ choice: MicrophoneChoice, quietingOthers: Bool, into sink: @escaping SampleSink) async throws {
         outlet.open(sink)
         let wasStandingBy = use == .standby && engine?.isRunning == true
         self.choice = choice
+        quietsOthers = quietingOthers
         use = .recording
         starts += 1
         let start = starts
@@ -147,7 +147,7 @@ final class Microphone: AudioCapture {
     private func configure() throws {
         var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]
         if use == .recording {
-            options.insert(.duckOthers)
+            if quietsOthers { options.insert(.duckOthers) }
             // Only on request: opening the line takes seconds, it narrows the sound, and music on the headset
             // turns into a phone call. The phone usually hears better.
             if choice == .headset { options.insert(.allowBluetoothHFP) }

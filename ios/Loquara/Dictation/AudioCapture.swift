@@ -14,9 +14,6 @@ protocol AudioCapture: AnyObject {
     /// The sound comes from a headset that could be replaced by the phone.
     var usesHeadset: Bool { get }
 
-    /// Another app plays sound, which an open microphone keeps quiet.
-    var othersPlay: Bool { get }
-
     /// Asks the user the first time.
     func requestPermission() async -> Bool
 
@@ -24,7 +21,9 @@ protocol AudioCapture: AnyObject {
     func prepare()
 
     /// At once while standing by.
-    func start(_ choice: MicrophoneChoice, into sink: @escaping SampleSink) async throws
+    ///
+    /// `quietingOthers` turns down the music of other apps until `stop()`; iOS does not undo it any sooner.
+    func start(_ choice: MicrophoneChoice, quietingOthers: Bool, into sink: @escaping SampleSink) async throws
 
     /// Goes on with the phone's own microphone.
     func switchToPhone()

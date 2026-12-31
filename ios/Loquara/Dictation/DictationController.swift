@@ -36,8 +36,6 @@ final class DictationController {
     private var standby: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private let startFeedback = UIImpactFeedbackGenerator(style: .medium)
-    /// How soon a standby makes way for music.
-    private static let standbyCheck: Duration = .seconds(1)
 
     init(
         dictation: Dictation,
@@ -192,7 +190,9 @@ final class DictationController {
         await activity?.start()
         let sink = Self.timed(dictation.open(languages, id: id), since: requestedAt)
         do {
-            try await microphone.start(settings.value.microphone, into: sink)
+            // A standby would keep the music quiet for minutes.
+            let quietsOthers = settings.value.standbyMinutes == 0
+            try await microphone.start(settings.value.microphone, quietingOthers: quietsOthers, into: sink)
         } catch {
             if isAbandoned { return abandonStart() }
             activity?.discard()
@@ -298,22 +298,17 @@ final class DictationController {
     }
 
     /// Keeps the microphone open if the next dictation is likely to come from the keyboard too.
-    /// Music comes first: iOS gives it its loudness back only when the microphone closes.
     private func releaseMicrophone() -> Bool {
         let minutes = settings.value.standbyMinutes
-        guard minutes > 0, shared.pending.expected != nil, !dictation.state.isPaused, !microphone.othersPlay else {
+        guard minutes > 0, shared.pending.expected != nil, !dictation.state.isPaused else {
             microphone.stop()
             return false
         }
         microphone.standBy()
         standsByUntil = clock() + Double(minutes) * 60
         standby = Task {
-            let end = ContinuousClock.now + .seconds(minutes * 60)
-            while ContinuousClock.now < end, !microphone.othersPlay {
-                try? await Task.sleep(for: Self.standbyCheck)
-                if Task.isCancelled { return }
-            }
-            endStandby()
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            if !Task.isCancelled { endStandby() }
         }
         return true
     }

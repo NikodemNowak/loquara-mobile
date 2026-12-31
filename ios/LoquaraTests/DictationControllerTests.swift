@@ -14,7 +14,7 @@ private final class FakeMicrophone: AudioCapture {
     var allowsAsking = true
     var isBroken = false
     var usesHeadset = false
-    var othersPlay = false
+    private(set) var quietsOthers = false
     private(set) var use = Use.off
     private(set) var starts = 0
     private(set) var phoneSwitches = 0
@@ -30,10 +30,11 @@ private final class FakeMicrophone: AudioCapture {
 
     func prepare() {}
 
-    func start(_ choice: MicrophoneChoice, into sink: @escaping SampleSink) async throws {
+    func start(_ choice: MicrophoneChoice, quietingOthers: Bool, into sink: @escaping SampleSink) async throws {
         whileStarting()
         if isBroken { throw CancellationError() }
         self.sink = sink
+        quietsOthers = quietingOthers
         use = .recording
         starts += 1
     }
@@ -444,18 +445,16 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(microphone.use, .standby)
     }
 
-    func testStandbyMakesWayForMusic() async throws {
-        microphone.othersPlay = true
-        await dictateFromKeyboard()
-        XCTAssertEqual(microphone.use, .off)
-        XCTAssertNil(controller.standsByUntil)
-
-        microphone.othersPlay = false
+    func testOnlyWithoutStandbyIsMusicTurnedDown() async {
         await dictateFromKeyboard()
         XCTAssertEqual(microphone.use, .standby)
-        microphone.othersPlay = true
-        try await wait { microphone.use == .off }
-        XCTAssertNil(controller.standsByUntil)
+        XCTAssertFalse(microphone.quietsOthers, "it would stay quiet during the standby")
+
+        controller.endStandby()
+        settings.update { $0.with(\.standbyMinutes, 0) }
+        await dictateFromKeyboard()
+        XCTAssertEqual(microphone.use, .off)
+        XCTAssertTrue(microphone.quietsOthers)
     }
 
     func testStandbyEnds() async {
