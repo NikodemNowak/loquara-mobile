@@ -6,10 +6,11 @@ import android.text.format.Formatter
 import androidx.annotation.StringRes
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationError
-import io.loquara.mobile.settings.Settings
-import io.loquara.mobile.speech.Catalogue
-import io.loquara.mobile.speech.Download
+import io.loquara.mobile.settings.MicrophoneChoice
+import io.loquara.mobile.settings.TextStyle
 import io.loquara.mobile.speech.DownloadFailure
+import io.loquara.mobile.speech.SoundAdvice
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
@@ -26,41 +27,60 @@ val DictationError.message: Int
         DictationError.RecognitionFailed -> R.string.error_recognition
     }
 
-fun Download.describe(context: Context): String = when (this) {
-    Download.Waiting -> context.getString(R.string.languages_waiting)
-    is Download.Running -> context.getString(R.string.languages_downloading, "${(fraction * 100).toInt()}")
-    is Download.Failed -> context.getString(
-        when (failure) {
-            DownloadFailure.Network -> R.string.error_network
-            DownloadFailure.Storage -> R.string.error_storage
-            DownloadFailure.Cancelled, DownloadFailure.Other -> R.string.error_download
-        }
-    )
+@get:StringRes
+val DownloadFailure.message: Int
+    get() = when (this) {
+        DownloadFailure.Network -> R.string.error_network
+        DownloadFailure.Storage -> R.string.error_storage
+        DownloadFailure.Cancelled, DownloadFailure.Other -> R.string.error_download
+    }
+
+@get:StringRes
+val SoundAdvice.message: Int
+    get() = when (this) {
+        SoundAdvice.Silent -> R.string.advice_silent
+        SoundAdvice.TooQuiet -> R.string.advice_too_quiet
+        SoundAdvice.TooNoisy -> R.string.advice_too_noisy
+        SoundAdvice.TooLoud -> R.string.advice_too_loud
+    }
+
+@get:StringRes
+val MicrophoneChoice.title: Int
+    get() = when (this) {
+        MicrophoneChoice.Automatic -> R.string.microphone_automatic
+        MicrophoneChoice.Phone -> R.string.microphone_phone
+        MicrophoneChoice.Headset -> R.string.microphone_headset
+    }
+
+@get:StringRes
+val TextStyle.title: Int
+    get() = when (this) {
+        TextStyle.Plain -> R.string.style_plain
+        TextStyle.Message -> R.string.style_message
+        TextStyle.List -> R.string.style_list
+    }
+
+/** The time for today, the day for the rest. */
+fun whenMade(context: Context, millis: Long, today: LocalDate = LocalDate.now()): String {
+    val day = dayOf(millis)
+    return when (day) {
+        today -> DateUtils.formatDateTime(context, millis, DateUtils.FORMAT_SHOW_TIME)
+        today.minusDays(1) -> context.getString(R.string.notes_yesterday)
+        else -> DateUtils.formatDateTime(context, millis, DateUtils.FORMAT_SHOW_DATE or yearOf(day, today))
+    }
 }
 
-/** The names of the languages dictated in now, e.g. "Polish, English". */
-fun Settings.activeLanguageNames(catalogue: Catalogue): String =
-    activeLanguages.mapNotNull { catalogue.language(it)?.displayName() }.joinToString()
+fun dayAndTime(context: Context, millis: Long): String = DateUtils.formatDateTime(
+    context,
+    millis,
+    DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or yearOf(dayOf(millis), LocalDate.now())
+)
 
-/** For tight places: the language, or "Auto". */
-fun Settings.languageLabel(context: Context, catalogue: Catalogue): String = if (detectsLanguage) {
-    context.getString(R.string.languages_auto_short)
-} else {
-    activeLanguages.firstOrNull()?.let { catalogue.language(it)?.shortName() }.orEmpty()
-}
+private fun dayOf(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
 
-fun LocalDate.describe(context: Context, today: LocalDate = LocalDate.now()): String = when (this) {
-    today -> context.getString(R.string.notes_today)
-    today.minusDays(1) -> context.getString(R.string.notes_yesterday)
-    else -> DateUtils.formatDateTime(
-        context,
-        atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
-        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY
-    )
-}
-
-fun timeOfDay(context: Context, millis: Long): String =
-    DateUtils.formatDateTime(context, millis, DateUtils.FORMAT_SHOW_TIME)
+/** Only a past year is worth telling. */
+private fun yearOf(day: LocalDate, today: LocalDate) =
+    if (day.year == today.year) DateUtils.FORMAT_NO_YEAR else DateUtils.FORMAT_SHOW_YEAR
 
 fun duration(millis: Long): String = String.format(Locale.getDefault(), "%d:%02d", millis / 60_000, millis / 1000 % 60)
 
