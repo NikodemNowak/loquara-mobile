@@ -62,7 +62,7 @@ class DictationService : Service() {
         lastStart = startId
         when (intent?.action) {
             ACTION_START -> start()
-            ACTION_FINISH -> finish()
+            ACTION_FINISH -> finish(TAIL_MS)
             ACTION_DISCARD -> discard()
             ACTION_RESTORE -> restore()
         }
@@ -104,22 +104,26 @@ class DictationService : Service() {
     private fun onRecorderEnd(end: Recorder.End) = when (end) {
         Recorder.End.LimitReached -> finish()
         Recorder.End.SourceFailed -> {
-            discardRecording()
-            dictation.fail(DictationError.MicrophoneFailed)
+            // After the tap on "Done", what was recorded until then is still good.
+            if (discardRecording() != null) dictation.fail(DictationError.MicrophoneFailed)
             leaveIfIdle()
         }
     }
 
-    private fun finish() {
+    /** @param tailMs how long to go on listening */
+    private fun finish(tailMs: Long = 0) {
         val live = liveText
         val stopped = release() ?: return
         dictation.onTranscribing()
-        transcribe(stopped, live)
+        transcribe(stopped, live, tailMs)
     }
 
-    private fun transcribe(stopped: Recorder, live: LiveText? = null) {
+    private fun transcribe(stopped: Recorder, live: LiveText? = null, tailMs: Long = 0) {
         thread(name = "loquara-transcribe") {
+            Thread.sleep(tailMs)
             val samples = stopped.stop()
+            // Not earlier, or music would come back into the last word.
+            audio.abandonAudioFocusRequest(focus)
             // Stopping may take a moment, which the text need not wait for.
             thread(name = "loquara-close") { live?.close() }
             dictation.transcribe(samples)
@@ -162,6 +166,7 @@ class DictationService : Service() {
     private fun discardRecording(): Recorder? {
         val live = liveText
         val stopped = release() ?: return null
+        audio.abandonAudioFocusRequest(focus)
         thread(name = "loquara-discard") {
             stopped.halt()
             live?.close()
@@ -173,7 +178,6 @@ class DictationService : Service() {
         val stopped = recorder ?: return null
         recorder = null
         liveText = null
-        audio.abandonAudioFocusRequest(focus)
         return stopped
     }
 
@@ -252,6 +256,10 @@ class DictationService : Service() {
         private const val TAG = "Loquara"
         private const val CHANNEL = "dictation"
         private const val NOTIFICATION_ID = 1
+
+        /** People tap "Done" while they still say the last word. */
+        private const val TAIL_MS = 250L
+
         private const val ACTION_START = "io.loquara.mobile.START"
         private const val ACTION_FINISH = "io.loquara.mobile.FINISH"
         private const val ACTION_DISCARD = "io.loquara.mobile.DISCARD"

@@ -37,6 +37,11 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     var recognitionFails = false
     var heardLanguages: List<String>? = null
     var heardVocabulary: List<String>? = null
+    var heardSamples = 0
+
+    /** How much sound came to the streams. */
+    @Volatile
+    var streamedSamples = 0
     val downloaded = mutableListOf<String>()
 
     /** What the next pushes of sound bring. */
@@ -69,6 +74,7 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
         return object : SpeechStream {
             override fun push(samples: FloatArray): StreamUpdate {
                 check(!recognitionFails) { "broken model" }
+                streamedSamples += samples.size
                 return updates.removeFirstOrNull() ?: StreamUpdate(emptyList(), "", null)
             }
 
@@ -80,6 +86,7 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
 
     override fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript {
         check(!recognitionFails) { "broken model" }
+        heardSamples = samples.size
         heardLanguages = languages
         heardVocabulary = vocabulary
         return transcript

@@ -151,6 +151,19 @@ class DiscardingTest {
     }
 
     @Test
+    fun `the last word is still heard after the tap`() {
+        dictate(1_000)
+        waitUntil { app.fakeCore.streamedSamples > 0 }
+        val before = app.fakeCore.streamedSamples
+        send("FINISH")
+        assertEquals(Phase.Transcribing, state.phase)
+        waitUntil { state.phase == Phase.Idle }
+        val after = app.fakeCore.heardSamples - before
+        // The stand-in for the microphone may run a little slow.
+        assertTrue("$after samples", after >= Dictation.SAMPLE_RATE * 150 / 1000)
+    }
+
+    @Test
     fun `nothing is left when Android ends the service`() {
         dictate(6_000)
         send("DISCARD")
