@@ -155,15 +155,16 @@ class DictationEndToEndTest {
     private fun tapDescription(text: Int) = tap(By.desc(context.getString(text)))
 
     private fun tap(what: BySelector) {
-        val found = device.wait(Until.findObject(what), WAIT_MS)
-        if (found == null) {
-            picture("missing")
-            layout("missing")
+        val end = System.currentTimeMillis() + WAIT_MS
+        var found: UiObject2? = null
+        while (found == null && System.currentTimeMillis() < end) {
+            // On a busy emulator news of a change can get lost, and the old screen would be searched for ever.
             instrumentation.uiAutomation.clearCache()
-            layout("missing-fresh")
+            found = device.wait(Until.findObject(what), 1_000)
         }
+        if (found == null) picture("missing")
         assertNotNull("$what is not on the screen", found)
-        found.click()
+        found!!.click()
     }
 
     private fun waitUntil(timeout: Long = WAIT_MS, condition: () -> Boolean) {
@@ -180,12 +181,6 @@ class DictationEndToEndTest {
     private fun picture(name: String) {
         val folder = File(context.getExternalFilesDir(null), "pictures").apply { mkdirs() }
         device.takeScreenshot(File(folder, "$name.png"))
-    }
-
-    /** What a screen reader finds. */
-    private fun layout(name: String) = File(context.getExternalFilesDir(null), "pictures").let {
-        it.mkdirs()
-        device.dumpWindowHierarchy(File(it, "$name.xml"))
     }
 
     private fun shell(command: String) = device.executeShellCommand(command)
