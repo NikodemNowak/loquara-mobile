@@ -9,13 +9,10 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: first-start-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   ios:
     runs-on: xcode-27
+    concurrency: { group: "first-start-ios-${{ github.ref }}" }
     timeout-minutes: 90
     env:
       # The C code of the core otherwise targets the newest iOS.
@@ -67,6 +64,7 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    concurrency: { group: "first-start-android-${{ github.ref }}", cancel-in-progress: true }
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

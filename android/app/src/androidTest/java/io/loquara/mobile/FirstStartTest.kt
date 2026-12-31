@@ -90,7 +90,7 @@ class FirstStartTest {
         picture("9-done")
         tap(R.string.record_finish)
         assertNotNull(device.wait(Until.findObject(By.descContains(spoken)), 1_000) ?: find(By.textContains(spoken)))
-        assertNull(app.introduction.step)
+        waitUntil(WAIT_MS) { app.introduction.step == null }
         picture("10-notes")
     }
 
@@ -118,7 +118,7 @@ class FirstStartTest {
         tap(R.string.common_continue)
         expect(R.string.onboarding_try_title)
         tap(R.string.onboarding_later)
-        assertNull(app.introduction.step)
+        waitUntil(WAIT_MS) { app.introduction.step == null }
     }
 
     @Test
@@ -191,11 +191,12 @@ class FirstStartTest {
         tap(R.string.common_continue)
         allow()
         waitUntil(90_000) { app.packs.state.value.downloads.values.any { it is Download.Failed } }
-        picture("disk-full")
-        shell("rm /data/local/tmp/filler")
         expect(R.string.error_storage)
         tap(R.string.onboarding_later)
         tap(R.string.common_continue)
+        expect(R.string.error_storage, 60_000)
+        picture("disk-full")
+        shell("rm /data/local/tmp/filler")
         tap(R.string.common_try_again)
         expect(R.string.onboarding_try_title, DOWNLOAD_MS)
     }
@@ -230,7 +231,7 @@ class FirstStartTest {
         expect(R.string.error_no_speech)
         picture("silence")
         tap(R.string.onboarding_later)
-        assertNull(app.introduction.step)
+        waitUntil(WAIT_MS) { app.introduction.step == null }
     }
 
     @Test
@@ -258,7 +259,7 @@ class FirstStartTest {
         tap(R.string.onboarding_later)
         tap(R.string.common_continue)
         allow()
-        tap(R.string.anywhere_android_keyboard_enable)
+        tap(R.string.common_open_settings)
         assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")), WAIT_MS))
         shell("ime enable ${context.packageName}/.ime.LoquaraImeService")
         device.pressBack()
@@ -281,7 +282,12 @@ class FirstStartTest {
     /** Asks for the microphone, and for notifications after that. */
     private fun answer(button: BySelector) {
         assertNotNull("not asked", device.wait(Until.findObject(button), WAIT_MS))
-        while (true) device.wait(Until.findObject(button), 2_000)?.click() ?: break
+        while (true) {
+            val found = device.wait(Until.findObject(button), 2_000) ?: break
+            // The dialog may be closing.
+            runCatching { found.click() }
+            Thread.sleep(700)
+        }
     }
 
     /** What the first download has already brought, in percent, once it is [least] or more. */
@@ -345,7 +351,11 @@ class FirstStartTest {
 
     private fun pictures() = File(context.getExternalFilesDir(null), "pictures").apply { mkdirs() }
 
-    private fun picture(name: String) = device.takeScreenshot(File(pictures(), "$look-$name.png"))
+    private fun picture(name: String) {
+        // A step may still be fading in.
+        Thread.sleep(700)
+        device.takeScreenshot(File(pictures(), "$look-$name.png"))
+    }
 
     private fun shell(command: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
