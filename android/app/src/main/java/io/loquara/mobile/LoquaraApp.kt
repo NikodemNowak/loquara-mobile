@@ -4,8 +4,13 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import io.loquara.mobile.dictation.Dictation
+import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.introduction.Introduction
+import io.loquara.mobile.introduction.Step
+import io.loquara.mobile.introduction.watchConnection
 import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.settings.SettingsStore
 import io.loquara.mobile.speech.LanguagePacks
@@ -30,11 +35,22 @@ open class LoquaraApp : Application() {
     val notes by lazy { NoteStore(this, CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))) }
     val packs by lazy { LanguagePacks(core, settings, background) }
     val dictation by lazy { Dictation(core, packs, settings, notes, ::copy) }
+    val introduction by lazy {
+        Introduction(settings, getSharedPreferences("introduction", MODE_PRIVATE)) { step ->
+            when (step) {
+                Step.Microphone -> !DictationService.hasPermission(this)
+                // Older phones cannot offer it.
+                Step.Tile -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                else -> true
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         // Also continues downloads that were interrupted when the app was closed.
         packs.downloadMissing()
+        watchConnection(this) { packs.onConnected() }
     }
 
     fun copy(text: String) =

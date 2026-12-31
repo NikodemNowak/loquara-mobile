@@ -87,6 +87,11 @@ class LanguagePacks(
         }
     }
 
+    /** Goes on with what a lost connection stopped. */
+    fun onConnected() {
+        if (Download.Failed(DownloadFailure.Network) in current.value.downloads.values) downloadMissing()
+    }
+
     /** False when the download is already waiting or running. */
     private fun enqueue(pack: String): Boolean {
         while (true) {

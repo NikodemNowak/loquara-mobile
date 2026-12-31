@@ -45,6 +45,21 @@ class LanguagePacksTest {
     }
 
     @Test
+    fun `only a lost connection goes on when the internet is back`() {
+        core.downloadFailure = DownloadFailure.Network
+        packs.add(listOf("pl"))
+        core.downloadFailure = null
+        packs.onConnected()
+        assertEquals(listOf("pl"), packs.usableLanguages())
+
+        core.downloadFailure = DownloadFailure.Storage
+        packs.add(listOf("en"))
+        core.downloadFailure = null
+        packs.onConnected()
+        assertEquals(Download.Failed(DownloadFailure.Storage), packs.downloadOf("en"))
+    }
+
+    @Test
     fun `removing a language cancels its download`() {
         core.duringDownload = { packs.remove("pl") }
         packs.add(listOf("pl"))

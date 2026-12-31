@@ -89,7 +89,7 @@ fun SettingsScreen(app: LoquaraApp, navigator: Navigator) {
                 onClick = { browse(context, PRIVACY) }
             )
         }
-        item { About() }
+        item { About(onIntroduction = app.introduction::restart) }
     }
 
     if (isConfirming) {
@@ -125,7 +125,7 @@ private fun DictationSettings(app: LoquaraApp, navigator: Navigator) {
 }
 
 @Composable
-private fun About() {
+private fun About(onIntroduction: () -> Unit) {
     val context = LocalContext.current
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         PageRow(
@@ -143,6 +143,7 @@ private fun About() {
         stringResource(R.string.settings_licenses),
         onClick = { browse(context, "$DOCUMENTS/THIRD_PARTY.md") }
     )
+    PageRow(stringResource(R.string.settings_introduction), onClick = onIntroduction)
     Caption(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), Modifier.padding(top = 20.dp))
 }
 

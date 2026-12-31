@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -46,7 +47,10 @@ import io.loquara.mobile.ui.theme.Theme
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -157,24 +161,161 @@ class ScreensTest(private val look: String) {
 
     private fun startRecording() = app.dictation.onRecordingStarted(SystemClock.elapsedRealtime())
 
-    @Test
-    fun onboarding() {
+    private fun startIntroduction() {
         compose.mainClock.autoAdvance = false
         show()
         pass(3_000)
         picture("01-welcome")
         tap(R.string.common_continue)
         picture("02-choose-languages")
+    }
+
+    private fun startDownload() {
         compose.onNodeWithText(text(R.string.onboarding_download, "").trim(), substring = true).performClick()
         pass(3_000)
-        picture("03-microphone")
+    }
+
+    private fun allowMicrophone() =
         shadowOf(compose.activity.application).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
-        tap(R.string.onboarding_microphone_button)
+
+    /** The packs change on another thread. */
+    private fun waitFor(id: Int, vararg values: Any) {
+        val end = System.nanoTime() + 5_000_000_000
+        while (compose.onAllNodesWithText(text(id, *values), substring = true).fetchSemanticsNodes().isEmpty()) {
+            check(System.nanoTime() < end) { "${text(id, *values)} did not appear" }
+            Thread.sleep(20)
+            pass(100)
+        }
+        pass(1_000)
+    }
+
+    @Test
+    fun onboarding() {
+        val arrival = CountDownLatch(1)
+        app.fakeCore.duringDownload = arrival::await
+        startIntroduction()
+        startDownload()
+        waitFor(R.string.languages_downloading, "50")
+        picture("03-microphone")
+        allowMicrophone()
+        tap(R.string.common_continue)
         picture("04-turn-on-keyboard")
         tap(R.string.onboarding_later)
         picture("05-tile")
+        tap(R.string.common_continue)
+        picture("05-trial-1-waiting")
+        compose.onNodeWithText(text(R.string.onboarding_wait_title)).assertExists()
+
+        arrival.countDown()
+        waitFor(R.string.onboarding_try_title)
+        picture("05-trial-2-ready")
+        val live = startRecording()
+        speak(live, 7_000)
+        picture("05-trial-3-speaking")
+        app.dictation.onTranscribing()
+        app.fakeCore.transcript = Transcript(phrases.joinToString(" "), if (isPolish) "pl" else "en")
+        app.dictation.transcribe(FloatArray(16_000))
+        pass(3_000)
+        compose.onNodeWithText(text(R.string.onboarding_try_done_title)).assertExists()
+        picture("05-trial-4-done")
         tap(R.string.record_finish)
-        compose.onNodeWithText(text(R.string.notes_empty_title)).assertExists()
+        compose.onNodeWithText(phrases.first(), substring = true).assertExists()
+        assertNull(app.introduction.step)
+    }
+
+    @Test
+    fun onboardingWithTroubles() {
+        app.fakeCore.downloadFailure = DownloadFailure.Network
+        startIntroduction()
+        startDownload()
+        waitFor(R.string.error_network)
+        picture("05-trouble-1-no-internet")
+        // Nobody answers the question about the microphone here, as if it were refused later.
+        allowMicrophone()
+        tap(R.string.common_continue)
+        tap(R.string.onboarding_later)
+        tap(R.string.common_continue)
+        waitFor(R.string.common_try_again)
+        picture("05-trouble-2-trial-without-internet")
+        app.fakeCore.downloadFailure = DownloadFailure.Storage
+        tap(R.string.common_try_again)
+        waitFor(R.string.error_storage)
+        picture("05-trouble-3-full")
+        app.fakeCore.downloadFailure = null
+        tap(R.string.common_try_again)
+        waitFor(R.string.onboarding_try_title)
+
+        app.dictation.fail(DictationError.NoSpeech)
+        pass(1_000)
+        compose.onNodeWithText(text(R.string.error_no_speech)).assertExists()
+        picture("05-trouble-4-nothing-heard")
+        speak(startRecording(), 1_000, SoundAdvice.Silent)
+        compose.onNodeWithText(text(R.string.advice_silent)).assertExists()
+        picture("05-trouble-5-silent")
+        app.dictation.fail(DictationError.MicrophoneDenied)
+        pass(1_000)
+        compose.onNodeWithText(text(R.string.common_open_settings)).assertExists()
+        picture("05-trouble-6-refused")
+        tap(R.string.onboarding_later)
+        assertNull(app.introduction.step)
+    }
+
+    @Test
+    fun onboardingWithoutLanguages() {
+        allowMicrophone()
+        startIntroduction()
+        tap(R.string.onboarding_later)
+        // The microphone is allowed already, so nobody asks for it.
+        compose.onNodeWithText(text(R.string.anywhere_android_keyboard_body)).assertExists()
+        tap(R.string.onboarding_later)
+        tap(R.string.common_continue)
+        picture("05-trouble-7-no-language")
+        assertEquals(emptyList<String>(), app.fakeCore.downloaded)
+        tap(R.string.onboarding_no_language_choose)
+        compose.onNodeWithText(text(R.string.onboarding_languages_title)).assertExists()
+    }
+
+    @Test
+    fun onboardingAgain() {
+        useApp()
+        show()
+        pass(500)
+        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+        pass(1_000)
+        scrollTo(hasText(text(R.string.settings_introduction)))
+        tap(R.string.settings_introduction)
+        compose.onNodeWithText(text(R.string.onboarding_title)).assertExists()
+        tap(R.string.common_continue)
+        // Everything is there already, so there is nothing to put off.
+        compose.onNodeWithText(text(R.string.onboarding_later)).assertDoesNotExist()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        pass(1_000)
+        compose.onNodeWithText(text(R.string.onboarding_title)).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun onboardingWithLargeText() {
+        RuntimeEnvironment.setFontScale(1.8f)
+        allowMicrophone()
+        val arrival = CountDownLatch(1)
+        app.fakeCore.duringDownload = arrival::await
+        compose.mainClock.autoAdvance = false
+        show()
+        pass(2_000)
+        picture("large-1")
+        tap(R.string.common_continue)
+        picture("large-2")
+        startDownload()
+        picture("large-3")
+        tap(R.string.onboarding_later)
+        picture("large-4")
+        tap(R.string.common_continue)
+        picture("large-5")
+        arrival.countDown()
+        waitFor(R.string.onboarding_try_title)
+        speak(startRecording(), 4_500)
+        picture("large-6")
     }
 
     @Test
