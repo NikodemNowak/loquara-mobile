@@ -132,6 +132,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/ios-core
+      # Of the step, as the log is lost when the whole job runs out of time.
       - run: tools/check.sh ios
+        timeout-minutes: 25
         env:
           LOQUARA_MODELS: ${{ runner.temp }}/models

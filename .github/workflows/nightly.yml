@@ -48,7 +48,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/ios-core
+      # Of the step, as the log is lost when the whole job runs out of time.
       - run: tools/check.sh "$PART"
+        timeout-minutes: 30
         env:
           PART: ${{ matrix.part }}
           LOQUARA_MODELS: ${{ runner.temp }}/models
