@@ -1,7 +1,6 @@
 package io.loquara.mobile.notes
 
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 
 /**
@@ -17,15 +16,10 @@ data class Note(
     val trace: VoiceTrace = VoiceTrace.EMPTY
 )
 
-data class DayOfNotes(val date: LocalDate, val notes: List<Note>)
-
-/** Notes matching [query], newest first, grouped by the day they were made. */
-fun List<Note>.byDay(query: String = "", zone: ZoneId = ZoneId.systemDefault()): List<DayOfNotes> {
+/** The notes with all words of [query], in the same order. */
+fun List<Note>.matching(query: String): List<Note> {
     val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     return filter { note -> words.all { note.text.contains(it, ignoreCase = true) } }
-        .sortedByDescending { it.createdAt }
-        .groupBy { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() }
-        .map { (date, notes) -> DayOfNotes(date, notes) }
 }
 
 /** All notes as Markdown, oldest first. */

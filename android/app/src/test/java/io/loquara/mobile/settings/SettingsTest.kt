@@ -48,9 +48,23 @@ class SettingsTest {
     @Test
     fun `settings survive a restart`() {
         val file = folder.root.resolve("settings.json")
-        val changed = Settings(listOf("pl", "en"), "en", listOf("Łódź"), copyNotes = false, onboarded = true)
+        val changed = Settings(
+            listOf("pl", "en"),
+            "en",
+            listOf("Łódź"),
+            copyNotes = false,
+            onboarded = true,
+            microphone = MicrophoneChoice.Headset,
+            style = TextStyle.Message
+        )
         SettingsStore(file).update { changed }
         assertEquals(changed, SettingsStore(file).settings.value)
+    }
+
+    @Test
+    fun `an older file keeps what it has`() {
+        val old = Settings.fromJson("""{"languages": ["pl"], "copyNotes": false}""")
+        assertEquals(Settings(listOf("pl"), copyNotes = false), old)
     }
 
     @Test

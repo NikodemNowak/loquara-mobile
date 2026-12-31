@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Notes in a private database, newest first. [scope] must not run on the main thread. */
-class NoteStore(context: Context, private val scope: CoroutineScope, name: String? = "notes.db") {
+class NoteStore(context: Context, private val scope: CoroutineScope, name: String? = "notes.db") : AutoCloseable {
     private val database = Database(context, name)
     private val current = MutableStateFlow<List<Note>?>(null)
 
@@ -54,6 +54,9 @@ class NoteStore(context: Context, private val scope: CoroutineScope, name: Strin
         current.update { it?.let(inMemory) }
         scope.launch { synchronized(this@NoteStore) { database.writableDatabase.onDisk() } }
     }
+
+    @Synchronized
+    override fun close() = database.close()
 
     @Synchronized
     private fun ensureLoaded() {

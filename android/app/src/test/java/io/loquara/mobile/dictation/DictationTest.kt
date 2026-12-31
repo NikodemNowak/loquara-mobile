@@ -6,6 +6,8 @@ import io.loquara.mobile.FakeSpeechCore
 import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.settings.SettingsStore
 import io.loquara.mobile.speech.LanguagePacks
+import io.loquara.mobile.speech.SoundAdvice
+import io.loquara.mobile.speech.StreamUpdate
 import io.loquara.mobile.speech.Transcript
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,9 +42,17 @@ class DictationTest {
     fun `speech becomes a copied note`() {
         core.transcript = Transcript(" Cześć. ", "pl")
         settings.update { it.withTerm("Łucja") }
-        dictation.onRecordingStarted(startedAt = 1)
-        dictation.onLevel(0.5f)
+        core.updates += StreamUpdate(listOf("Cześć."), "jak", SoundAdvice.TooQuiet)
+        val live = dictation.onRecordingStarted(startedAt = 1)
+        dictation.onSound(ShortArray(10) { Short.MIN_VALUE })
+        assertEquals(1f, dictation.level.value)
+        live.hear(ShortArray(10))
+        val recording = DictationState(Phase.Recording, 1, listOf("Cześć."), "jak", SoundAdvice.TooQuiet)
+        assertEquals(recording, dictation.state.value)
         dictation.onTranscribing()
+        // Something still in the stream.
+        live.hear(ShortArray(10))
+        assertEquals(recording.copy(phase = Phase.Transcribing, advice = null), dictation.state.value)
         dictation.transcribe(twoSeconds)
 
         val note = notes.notes.value!!.single()

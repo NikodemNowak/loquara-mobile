@@ -86,7 +86,7 @@ struct DiscardDictationIntent: LiveActivityIntent {
 
 /// Closes the microphone the app keeps open for the keyboard.
 struct EndStandbyIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "standby_off"
+    static let title: LocalizedStringResource = "standby_ios_off"
     static let isDiscoverable = false
 
     @MainActor

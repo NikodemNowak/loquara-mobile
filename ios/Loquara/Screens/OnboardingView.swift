@@ -72,7 +72,7 @@ struct OnboardingView: View {
 
     private var keyboard: some View {
         OnboardingPage(
-            title: keyboardSetup.isOn ? "onboarding_ios_keyboard_try_title" : "onboarding_ios_keyboard_title",
+            title: keyboardSetup.isOn ? "onboarding_ios_keyboard_try_title" : "onboarding_keyboard_title",
             text: keyboardSetup.isOn ? "onboarding_ios_keyboard_try_body" : "onboarding_ios_keyboard_body"
         ) {
             KeyboardGuide(setup: $keyboardSetup, focuses: true)
@@ -82,7 +82,7 @@ struct OnboardingView: View {
                     Button(localized("common_continue")) { stage = .standby }
                 } else {
                     if !keyboardSetup.isOn { KeyboardSettingsButton() }
-                    Button(localized("onboarding_ios_later")) { stage = .standby }
+                    Button(localized("onboarding_later")) { stage = .standby }
                         .buttonStyle(PressedStyle())
                         .font(Theme.labelFont)
                         .frame(minHeight: Theme.minimumTarget)

@@ -1,0 +1,115 @@
+package io.loquara.mobile.ime
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.loquara.mobile.LoquaraApp
+import io.loquara.mobile.R
+import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.ui.components.IconAction
+import io.loquara.mobile.ui.components.pressable
+import io.loquara.mobile.ui.light.StripWave
+import io.loquara.mobile.ui.theme.Theme
+
+/** One wide button to dictate. While the user speaks, it makes room for their voice. */
+@Composable
+fun VoiceStrip(app: LoquaraApp, onDictate: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val state by app.dictation.state.collectAsStateWithLifecycle()
+    val isRecording = state.phase == Phase.Recording
+    Box(modifier.padding(horizontal = 8.dp)) {
+        StripWave(
+            { app.dictation.level.value },
+            isRecording,
+            Modifier.fillMaxSize().padding(start = 48.dp, end = 64.dp)
+        )
+        AnimatedVisibility(isRecording, Modifier.align(Alignment.CenterStart), fadeIn(), fadeOut()) {
+            IconAction(Icons.Rounded.Close, R.string.record_discard) { DictationService.discard(context) }
+        }
+        DictateCapsule(state.phase, Modifier.align(Alignment.CenterEnd), onDictate)
+    }
+}
+
+@Composable
+private fun DictateCapsule(phase: Phase, modifier: Modifier, onClick: () -> Unit) {
+    val look = Theme.look
+    val round by animateFloatAsState(if (phase == Phase.Idle) 0f else 1f, tween(260), label = "capsule")
+    val label = stringResource(
+        when (phase) {
+            Phase.Idle -> R.string.record_start
+            Phase.Recording -> R.string.record_finish
+            Phase.Transcribing -> R.string.record_transcribing
+        }
+    )
+    Box(
+        modifier
+            .layout { measurable, constraints ->
+                val width = lerp(constraints.maxWidth, CAPSULE.roundToPx(), round)
+                val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                layout(width, placeable.height) { placeable.place(0, 0) }
+            }
+            .height(CAPSULE)
+            .pressable(enabled = phase != Phase.Transcribing, onClick = onClick)
+            .semantics { contentDescription = label }
+            .alpha(if (phase == Phase.Transcribing) 0.4f else 1f)
+            .background(look.text, CircleShape),
+        Alignment.Center
+    ) {
+        Row(
+            // Gone before the button gets too narrow for it.
+            Modifier.fillMaxHeight().graphicsLayer { alpha = 1 - 2 * round }.clearAndSetSemantics {},
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Mic, null, Modifier.size(24.dp), tint = look.background)
+            Text(
+                stringResource(R.string.record_start),
+                Modifier.padding(start = 8.dp, end = 6.dp),
+                style = Theme.label,
+                color = look.background,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Icon(
+            Icons.Rounded.Check,
+            null,
+            Modifier.size(26.dp).graphicsLayer { alpha = 2 * round - 1 },
+            tint = look.background
+        )
+    }
+}
+
+private val CAPSULE = 56.dp

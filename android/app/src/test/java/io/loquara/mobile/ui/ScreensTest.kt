@@ -1,32 +1,59 @@
 package io.loquara.mobile.ui
 
+import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.loquara.mobile.FakeSpeechCore
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
+import io.loquara.mobile.dictation.DictationError
+import io.loquara.mobile.dictation.LiveText
+import io.loquara.mobile.dictation.Recorder
+import io.loquara.mobile.ime.Keyboard
+import io.loquara.mobile.ime.KeyboardActions
 import io.loquara.mobile.notes.Note
 import io.loquara.mobile.notes.VoiceTrace
 import io.loquara.mobile.speech.DownloadFailure
+import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.SpeechCore
+import io.loquara.mobile.speech.StreamUpdate
+import io.loquara.mobile.speech.Transcript
+import io.loquara.mobile.ui.light.demoLoudness
 import io.loquara.mobile.ui.theme.LoquaraTheme
+import io.loquara.mobile.ui.theme.Theme
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.sin
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -39,12 +66,18 @@ class TestApp : LoquaraApp() {
 /** Walks through the app in several languages. Pictures land in build/outputs/roborazzi. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = TestApp::class, qualifiers = "w412dp-h915dp-420dpi")
+@Config(application = TestApp::class, qualifiers = "w360dp-h800dp-xxhdpi")
 class ScreensTest(private val look: String) {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val app get() = ApplicationProvider.getApplicationContext<TestApp>()
+    private val isPolish = look.startsWith("pl")
+    private val phrases = if (isPolish) {
+        listOf("Przełóż spotkanie na wtorek.", "Zapytaj Martę o próbki", "i weź ładowarkę do Łodzi.")
+    } else {
+        listOf("Move the meeting to Tuesday.", "Ask Marta about the samples", "and bring the charger to Boston.")
+    }
 
     @Before
     fun setUp() {
@@ -53,49 +86,167 @@ class ScreensTest(private val look: String) {
         compose.activityRule.scenario.recreate()
     }
 
+    @After
+    fun tearDown() = app.notes.close()
+
     private fun show() = compose.setContent {
         LoquaraTheme { LoquaraUi(app, shouldDictate = false, onDictateHandled = {}) }
+    }.also { compose.waitUntil { app.notes.notes.value != null } }
+
+    private fun text(id: Int, vararg values: Any) = compose.activity.getString(id, *values)
+
+    private fun picture(name: String) = compose.onRoot().captureRoboImage("build/outputs/roborazzi/$look/$name.png")
+
+    /** The light of a voice never rests, so time goes on only here. */
+    private fun pass(millis: Long, onFrame: (Long) -> Unit = {}) {
+        compose.mainClock.autoAdvance = false
+        for (time in 0 until millis step FRAME_MS) {
+            onFrame(time)
+            SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + FRAME_MS)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(FRAME_MS)
+        }
     }
 
-    private fun text(id: Int) = compose.activity.getString(id)
+    private fun tap(id: Int) {
+        compose.onNode(hasText(text(id)) and hasClickAction()).performClick()
+        pass(1_000)
+    }
 
-    private fun picture(name: String) {
-        compose.waitForIdle()
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/$look/$name.png")
+    private fun scrollTo(what: SemanticsMatcher) {
+        compose.mainClock.autoAdvance = true
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(what)
+        compose.mainClock.autoAdvance = false
     }
 
     private fun useApp() {
         app.packs.add(listOf("pl", "en"))
         compose.waitUntil { app.packs.usableLanguages().size == 2 }
-        app.settings.update { it.copy(onboarded = true) }
+        app.settings.update { it.copy(onboarded = true, vocabulary = listOf("Loquara", "Łódź", "Marta Wiśniewska")) }
     }
 
     private fun addNotes() {
-        val now = LocalDateTime.now().withHour(12)
-        SAMPLES.forEachIndexed { index, (text, seconds) ->
-            val time = now.minusHours(index * 7L + 1).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val trace = VoiceTrace.of(List(seconds * 16) { abs(sin(it * 0.21f + index)) * abs(sin(it * 0.047f)) })
-            app.notes.add(Note(0, text, time, seconds * 1000L, "en", trace))
+        val samples = if (isPolish) POLISH else ENGLISH
+        val now = LocalDateTime.now()
+        samples.withIndex().reversed().forEach { (index, text) ->
+            val time = now.minusMinutes(if (index == 0) 1 else index * 1_300L)
+            val trace = VoiceTrace.of(List(100) { demoLoudness((it * 0.05 * 1e9).toLong()) })
+            val millis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            app.notes.add(Note(0, text, millis, 6_000, if (isPolish) "pl" else "en", trace))
         }
     }
 
+    /** Somebody speaks for [millis], and their words come one phrase after the other. */
+    private fun speak(live: LiveText, millis: Long, advice: SoundAdvice? = null) = pass(millis) { time ->
+        app.dictation.onSound(sound(demoLoudness(time * 1_000_000)))
+        val phrase = PHRASE_MS.indexOfFirst { it in time until time + FRAME_MS }
+        if (phrase >= 0) app.fakeCore.updates += StreamUpdate(listOf(phrases[phrase]), "", advice)
+        if (time == 0L) app.fakeCore.updates += StreamUpdate(emptyList(), "", advice)
+        if (app.fakeCore.updates.isNotEmpty()) live.hear(ShortArray(1))
+    }
+
+    /** What the recorder would hear at [level]. */
+    private fun sound(level: Float): ShortArray {
+        var (quiet, loud) = 0 to Short.MAX_VALUE.toInt()
+        while (loud - quiet > 1) {
+            val middle = (quiet + loud) / 2
+            if (Recorder.loudness(ShortArray(8) { middle.toShort() }) < level) quiet = middle else loud = middle
+        }
+        return ShortArray(8) { loud.toShort() }
+    }
+
+    private fun startRecording() = app.dictation.onRecordingStarted(SystemClock.elapsedRealtime())
+
     @Test
     fun onboarding() {
+        compose.mainClock.autoAdvance = false
         show()
-        picture("1-welcome")
-        compose.onNodeWithText(text(R.string.common_continue)).performClick()
-        picture("2-languages")
+        pass(3_000)
+        picture("01-welcome")
+        tap(R.string.common_continue)
+        picture("02-choose-languages")
+        compose.onNodeWithText(text(R.string.onboarding_download, "").trim(), substring = true).performClick()
+        pass(3_000)
+        picture("03-microphone")
+        shadowOf(compose.activity.application).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        tap(R.string.onboarding_microphone_button)
+        picture("04-turn-on-keyboard")
+        tap(R.string.onboarding_later)
+        picture("05-tile")
+        tap(R.string.record_finish)
+        compose.onNodeWithText(text(R.string.notes_empty_title)).assertExists()
     }
 
     @Test
     fun notes() {
         useApp()
         show()
-        picture("3-empty")
+        pass(1_000)
+        picture("06-first-start")
         addNotes()
-        picture("4-notes")
-        compose.onNodeWithText(SAMPLES[0].first).performClick()
-        picture("5-note")
+        pass(1_000)
+        picture("07-notes")
+        val newest = app.notes.notes.value!!.first().text
+        compose.onNodeWithText(newest).performClick()
+        pass(1_000)
+        picture("08-note")
+        tap(R.string.common_delete)
+        picture("09-deleted")
+        tap(R.string.common_undo)
+        compose.onNodeWithText(newest).assertExists()
+        compose.onNodeWithContentDescription(text(R.string.notes_search)).performClick()
+        pass(500)
+        compose.onNodeWithContentDescription(text(R.string.notes_search)).performTextInput(newest.take(5))
+        pass(500)
+        picture("10-search")
+    }
+
+    @Test
+    fun dictation() {
+        useApp()
+        addNotes()
+        show()
+        pass(1_000)
+        val live = startRecording()
+        speak(live, 4_220)
+        picture("11-words-arrive")
+        app.dictation.onDiscarded()
+        pass(1_000)
+        val next = startRecording()
+        speak(next, 7_000)
+        picture("12-speaking")
+        speak(next, 1_000, SoundAdvice.TooQuiet)
+        picture("13-advice")
+        app.dictation.onTranscribing()
+        pass(400)
+        picture("14-writing-down")
+        app.fakeCore.transcript = Transcript(phrases.joinToString(" "), if (isPolish) "pl" else "en")
+        app.dictation.transcribe(FloatArray(16_000))
+        pass(1_200)
+        picture("15-new-note")
+        app.dictation.fail(DictationError.NoSpeech)
+        pass(1_000)
+        picture("16-error")
+    }
+
+    @Test
+    fun settings() {
+        useApp()
+        addNotes()
+        show()
+        pass(500)
+        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+        pass(1_000)
+        picture("17-settings")
+        scrollTo(hasText(text(R.string.settings_licenses)))
+        picture("18-settings-end")
+        scrollTo(hasText(text(R.string.settings_copy)))
+        tap(R.string.vocabulary_title)
+        picture("20-vocabulary")
+        compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
+        pass(1_000)
+        tap(R.string.anywhere_title)
+        picture("21-in-other-apps")
     }
 
     @Test
@@ -104,37 +255,57 @@ class ScreensTest(private val look: String) {
         app.fakeCore.downloadFailure = DownloadFailure.Network
         app.packs.add(listOf("zh-Hans"))
         show()
+        pass(500)
         compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
-        picture("6-settings")
-        compose.onNodeWithText(text(R.string.languages_title)).performClick()
-        picture("7-languages")
-        compose.onNodeWithText(text(R.string.languages_add)).performClick()
-        picture("8-add-language")
+        pass(1_000)
+        tap(R.string.languages_title)
+        picture("19-languages")
+        scrollTo(hasContentDescription(text(R.string.languages_search)))
     }
 
     @Test
-    fun recording() {
+    fun keyboard() {
         useApp()
-        app.dictation.onRecordingStarted(android.os.SystemClock.elapsedRealtime())
-        repeat(60) { app.dictation.onLevel(abs(sin(it * 0.5f)) * 0.8f) }
-        // The clock keeps moving, so the screen never becomes idle.
-        compose.mainClock.autoAdvance = false
-        show()
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/$look/9-recording.png")
+        addNotes()
+        compose.setContent {
+            LoquaraTheme {
+                Box(Modifier.fillMaxSize().background(Theme.look.background)) {
+                    Text(
+                        text(R.string.anywhere_keyboard_try_field),
+                        Modifier.padding(Theme.margin).padding(top = 28.dp),
+                        style = Theme.body,
+                        color = Theme.look.secondaryText
+                    )
+                    Box(Modifier.align(Alignment.BottomCenter)) {
+                        LoquaraTheme(isKeyboard = true) { Keyboard(app, KeyboardActions({}, {}, {}, {}, {})) }
+                    }
+                }
+            }
+        }
+        pass(500)
+        picture("22-keyboard")
+        speak(startRecording(), 5_900)
+        picture("23-keyboard-speaking")
     }
 
     companion object {
-        private val SAMPLES = listOf(
-            "Ask Marta if we can move Thursday's demo to three, the client lands at noon." to 6,
-            "Oat milk, lemons, two cans of chickpeas and something nice for Ola's birthday." to 7,
-            "Workshop idea: everyone describes their kitchen with eyes closed, the others draw it." to 9,
-            "Parking level three, row F, next to the blue pillar." to 4,
-            "The second chapter should start at the station. She already knows about the letter." to 8
+        private const val FRAME_MS = 32L
+        private val PHRASE_MS = listOf(1_800L, 3_700L, 5_300L)
+        private val ENGLISH = listOf(
+            "Oat milk, lemons and something nice for Olivia’s birthday",
+            "Workshop idea: everyone describes their kitchen with their eyes closed",
+            "The plumber comes on Thursday after ten",
+            "Return the books to the library"
+        )
+        private val POLISH = listOf(
+            "Mleko owsiane, cytryny i coś ładnego dla Oli na urodziny",
+            "Pomysł na warsztaty: każdy opisuje swoją kuchnię z zamkniętymi oczami",
+            "Hydraulik będzie w czwartek po dziesiątej",
+            "Oddać książki do biblioteki"
         )
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun looks() = listOf("en-rUS-notnight", "pl-rPL-night")
+        fun looks() = listOf("en-rUS-notnight", "en-rUS-night", "pl-rPL-notnight", "pl-rPL-night")
     }
 }

@@ -19,15 +19,18 @@
     <string name="onboarding_microphone_title">Allow the microphone</string>
     <string name="onboarding_microphone_body">Loquara listens only while you dictate.</string>
     <string name="onboarding_microphone_button">Allow microphone</string>
+    <string name="onboarding_keyboard_title">Turn on the keyboard</string>
+    <string name="onboarding_later">Later</string>
+    <string name="onboarding_android_tile_title">Dictate with one tap</string>
     <string name="notes_title">Notes</string>
     <string name="notes_search">Search notes</string>
     <string name="notes_empty_title">Your first note is one tap away</string>
     <string name="notes_empty_body">Tap the microphone and speak. The text appears here and is copied, ready to paste.</string>
     <string name="notes_no_results">Nothing found for “%1$s”</string>
-    <string name="notes_today">Today</string>
     <string name="notes_yesterday">Yesterday</string>
     <string name="notes_copied">Copied</string>
     <string name="notes_deleted">Note deleted</string>
+    <string name="notes_text">Note text</string>
     <string name="record_start">Dictate</string>
     <string name="record_finish">Done</string>
     <string name="record_discard">Discard</string>
@@ -63,6 +66,7 @@
     <string name="settings_source">Source code</string>
     <string name="settings_licenses">Licenses</string>
     <string name="settings_version">Version %1$s</string>
+    <string name="settings_other_apps">In other apps</string>
     <string name="anywhere_title">Dictate in any app</string>
     <string name="anywhere_keyboard">Loquara keyboard</string>
     <string name="anywhere_on">On</string>
@@ -73,12 +77,15 @@
     <string name="anywhere_android_tile">Quick Settings tile</string>
     <string name="anywhere_android_tile_body">Swipe down from the top of the screen and tap to dictate. The text is copied for you.</string>
     <string name="anywhere_android_tile_add">Add tile</string>
+    <string name="anywhere_keyboard_try_field">Try it here</string>
     <string name="keyboard_name">Loquara voice</string>
     <string name="keyboard_paste_last">Paste last note</string>
     <string name="keyboard_backspace">Delete character</string>
     <string name="keyboard_space">Space</string>
     <string name="keyboard_enter">New line</string>
     <string name="keyboard_switch">Previous keyboard</string>
+    <string name="keyboard_paste">Paste</string>
+    <string name="keyboard_style">Text style</string>
     <string name="notification_channel">Dictation</string>
     <string name="notification_listening">Loquara is listening</string>
     <string name="notification_body">The text will be copied and saved as a note.</string>
@@ -104,11 +111,5 @@
     <string name="style_plain">Plain</string>
     <string name="style_message">Message</string>
     <string name="style_list">List</string>
-    <string name="standby_title">Stay ready</string>
-    <string name="standby_body">After you dictate from the keyboard, Loquara keeps the microphone open for a while, so the next dictation starts at once. Nothing is recorded in between.</string>
-    <string name="standby_off">Off</string>
-    <string name="standby_minutes">%1$s min</string>
-    <string name="standby_active">Ready to dictate</string>
-    <string name="record_paused">Paused. Recording continues when the microphone is free.</string>
     <string name="record_copied">Copied</string>
 </resources>

@@ -1,40 +1,150 @@
 package io.loquara.mobile.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import io.loquara.mobile.R
 
-private val Light = lightColorScheme(
-    primary = Color(0xFF1C3FE0),
-    onPrimary = Color.White,
-    background = Color.White,
-    onBackground = Color(0xFF0E1230),
-    surface = Color.White,
-    onSurface = Color(0xFF0E1230),
-    onSurfaceVariant = Color(0xFF5A6078),
-    outline = Color(0xFF8C93AB)
+/**
+ * The look of the app and the keyboard. Screens use only these names.
+ *
+ * Nothing here has a colour of its own: colour appears only in the light of a voice.
+ */
+@Immutable
+class Look(val isDark: Boolean, val background: Color, val text: Color, val key: Color, val quietKey: Color) {
+    val secondaryText = text.copy(alpha = 0.65f)
+    val line = text.copy(alpha = 0.2f)
+    val fill = text.copy(alpha = 0.12f)
+
+    /** For menus and dialogs, which float above the page. */
+    val raised = if (isDark) lerp(background, text, 0.1f) else Color.White
+}
+
+private val Light = Look(
+    isDark = false,
+    background = Color(0xFFF7F8F8),
+    text = Color(0xFF101415),
+    key = Color.White,
+    quietKey = Color(0x211A1A1A)
 )
 
-private val Dark = darkColorScheme(
-    primary = Color(0xFF8099FF),
-    onPrimary = Color(0xFF0B1030),
-    background = Color(0xFF0B0E1E),
-    onBackground = Color(0xFFEEF0FA),
-    surface = Color(0xFF0B0E1E),
-    onSurface = Color(0xFFEEF0FA),
-    onSurfaceVariant = Color(0xFFA3A9C2),
-    outline = Color(0xFF6B728E)
+private val Dark = Look(
+    isDark = true,
+    background = Color(0xFF0B0D0E),
+    text = Color(0xFFF3F5F5),
+    key = Color(0x33FFFFFF),
+    quietKey = Color(0x17FFFFFF)
 )
 
+/** Behind the keys, so that the keyboard stands apart from the app above it. */
+private val LightKeyboard = Light.on(Color(0xFFE4E7E7))
+private val DarkKeyboard = Dark.on(Color(0xFF17191B))
+
+private fun Look.on(page: Color) = Look(isDark, page, text, key, quietKey)
+
+private val Onest = FontFamily(
+    Font(R.font.onest_book, FontWeight.Normal),
+    Font(R.font.onest_medium, FontWeight.Medium),
+    Font(R.font.onest_semibold, FontWeight.SemiBold)
+)
+
+private fun onest(size: Int, weight: FontWeight, lineHeight: Float) = TextStyle(
+    fontFamily = Onest,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = lineHeight.em,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+)
+
+object Theme {
+    val look: Look
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalLook.current
+
+    val title = onest(31, FontWeight.Medium, 1.2f)
+    val headline = onest(18, FontWeight.SemiBold, 1.3f)
+    val body = onest(18, FontWeight.Normal, 1.35f)
+    val note = onest(19, FontWeight.Normal, 1.38f)
+    val editor = onest(22, FontWeight.Normal, 1.4f)
+    val label = onest(16, FontWeight.Medium, 1.25f)
+    val caption = onest(15, FontWeight.Normal, 1.3f)
+
+    /** For the words that appear while somebody speaks. */
+    val speech = onest(32, FontWeight.Medium, 1.3f)
+
+    /** The same in the keyboard. */
+    val keyboardSpeech = onest(20, FontWeight.Medium, 1.3f)
+
+    val margin = 28.dp
+
+    /** Lines of text do not get longer than this on a tablet. */
+    val readableWidth = 640.dp
+}
+
+private val LocalLook = staticCompositionLocalOf<Look> { error("No theme") }
+
+/** @param isKeyboard for the keyboard, which has a page of its own */
 @Composable
-fun LoquaraTheme(content: @Composable () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) Dark else Light
-    MaterialTheme(colors) {
-        CompositionLocalProvider(LocalContentColor provides colors.onBackground, content = content)
+fun LoquaraTheme(isKeyboard: Boolean = false, content: @Composable () -> Unit) {
+    val look = if (isSystemInDarkTheme()) {
+        if (isKeyboard) DarkKeyboard else Dark
+    } else {
+        if (isKeyboard) LightKeyboard else Light
+    }
+    MaterialTheme(look.toColorScheme(), typography = typography) {
+        CompositionLocalProvider(
+            LocalLook provides look,
+            LocalContentColor provides look.text,
+            LocalTextSelectionColors provides TextSelectionColors(look.text, look.text.copy(alpha = 0.25f)),
+            content = content
+        )
     }
 }
+
+/** For the parts that come from Material: menus, dialogs, ripples. */
+private fun Look.toColorScheme() = (if (isDark) darkColorScheme() else lightColorScheme()).copy(
+    primary = text,
+    onPrimary = background,
+    secondary = text,
+    onSecondary = background,
+    background = background,
+    onBackground = text,
+    surface = background,
+    onSurface = text,
+    onSurfaceVariant = secondaryText.compositeOver(background),
+    surfaceContainer = raised,
+    surfaceContainerHigh = raised,
+    surfaceTint = Color.Transparent,
+    outline = secondaryText.compositeOver(background),
+    outlineVariant = line.compositeOver(background)
+)
+
+private val typography = Typography(
+    bodyLarge = Theme.body,
+    bodyMedium = Theme.body,
+    bodySmall = Theme.caption,
+    labelLarge = Theme.label,
+    headlineSmall = Theme.title
+)

@@ -1,113 +1,155 @@
 package io.loquara.mobile.ui.screens
 
-import android.content.Context
-import android.content.Intent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
+import io.loquara.mobile.notes.Note
+import io.loquara.mobile.notes.VoiceTrace
 import io.loquara.mobile.ui.Navigator
-import io.loquara.mobile.ui.components.IconAction
-import io.loquara.mobile.ui.components.LocalMessages
-import io.loquara.mobile.ui.components.TopBar
-import io.loquara.mobile.ui.components.TraceView
-import io.loquara.mobile.ui.describe
+import io.loquara.mobile.ui.NoteActions
+import io.loquara.mobile.ui.components.BackBar
+import io.loquara.mobile.ui.components.Caption
+import io.loquara.mobile.ui.components.TextAction
+import io.loquara.mobile.ui.dayAndTime
 import io.loquara.mobile.ui.duration
-import io.loquara.mobile.ui.timeOfDay
-import java.time.Instant
-import java.time.ZoneId
+import io.loquara.mobile.ui.theme.Theme
+import kotlinx.coroutines.delay
 
 /** The note itself is the text field: tap anywhere in it to edit. */
 @Composable
-fun NoteScreen(app: LoquaraApp, id: Long, navigator: Navigator) {
-    val context = LocalContext.current
-    val messages = LocalMessages.current
+fun NoteScreen(app: LoquaraApp, id: Long, navigator: Navigator, actions: NoteActions) {
     // Kept as it was when opened, so the screen does not go blank while it closes after deleting.
     val note = remember(id) { app.notes.notes.value?.find { it.id == id } }
     if (note == null) {
         LaunchedEffect(Unit) { navigator.back() }
         return
     }
+    val focus = LocalFocusManager.current
     var text by rememberSaveable(id) { mutableStateOf(note.text) }
-    val latest by rememberUpdatedState(text)
-    val copied = stringResource(R.string.notes_copied)
-    val deleted = stringResource(R.string.notes_deleted)
-    val undo = stringResource(R.string.common_undo)
+    var isEditing by remember { mutableStateOf(false) }
 
-    DisposableEffect(id) {
-        onDispose { if (latest.isNotBlank() && latest != note.text) app.notes.setText(id, latest.trim()) }
-    }
-
-    Column(Modifier.imePadding()) {
-        TopBar(onBack = navigator::back) {
-            IconAction(Icons.Rounded.ContentCopy, R.string.common_copy) {
-                app.copy(text)
-                messages.show(copied)
-            }
-            IconAction(Icons.Rounded.Share, R.string.common_share) { share(context, text) }
-            IconAction(Icons.Rounded.DeleteOutline, R.string.common_delete) {
-                val removed = note.copy(text = text.ifBlank { note.text })
-                app.dictation.pending.forget(id)
-                app.notes.delete(id)
-                navigator.back()
-                messages.show(deleted, undo) { app.notes.restore(removed) }
-            }
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        BackBar(navigator::back) {
+            if (isEditing) TextAction(stringResource(R.string.record_finish)) { focus.clearFocus() }
         }
-        Column(
-            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                TraceView(note.trace, active = true, large = true)
-                Text(duration(note.durationMs), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.widthIn(max = Theme.readableWidth).padding(horizontal = Theme.margin)) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp),
+                Arrangement.spacedBy(16.dp),
+                Alignment.CenterVertically
+            ) {
+                Caption(details(app, note), Modifier.weight(1f))
+                VoiceTraceView(note.trace)
             }
-            val day = Instant.ofEpochMilli(note.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
-            val language = app.packs.catalogue.language(note.language)?.displayName()
-            Text(
-                listOfNotNull(day.describe(context), timeOfDay(context, note.createdAt), language).joinToString(),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            val label = stringResource(R.string.notes_text)
             BasicTextField(
                 text,
-                onValueChange = { text = it },
-                Modifier.fillMaxWidth(),
-                textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onBackground),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
+                { edited ->
+                    text = edited
+                    // An emptied note keeps its last text; deleting has its own button.
+                    if (edited.isNotBlank()) app.notes.setText(id, edited.trim())
+                },
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .onFocusChanged { isEditing = it.isFocused }
+                    .semantics { contentDescription = label },
+                textStyle = Theme.editor.copy(color = Theme.look.text),
+                cursorBrush = SolidColor(Theme.look.text),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+            )
+            if (!isEditing) {
+                Actions(actions, note.copy(text = text.trim().ifEmpty { note.text }), navigator::back)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Actions(actions: NoteActions, note: Note, onDeleted: () -> Unit) {
+    var isCopied by remember { mutableStateOf(false) }
+    LaunchedEffect(isCopied) {
+        delay(COPIED_MS)
+        isCopied = false
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), Arrangement.SpaceBetween) {
+        TextAction(stringResource(if (isCopied) R.string.notes_copied else R.string.common_copy)) {
+            actions.copy(note)
+            isCopied = true
+        }
+        TextAction(stringResource(R.string.common_share)) { actions.share(note) }
+        TextAction(stringResource(R.string.common_delete)) {
+            actions.delete(note)
+            onDeleted()
+        }
+    }
+}
+
+/** When, how long and in which language. */
+@Composable
+private fun details(app: LoquaraApp, note: Note): String = listOfNotNull(
+    dayAndTime(LocalContext.current, note.createdAt),
+    if (note.durationMs > 0) duration(note.durationMs) else null,
+    app.packs.catalogue.language(note.language)?.displayName()
+).joinToString("   ")
+
+/** How the voice went, as a quiet row of strokes. */
+@Composable
+private fun VoiceTraceView(trace: VoiceTrace) {
+    if (trace.bars.isEmpty()) return
+    val color = Theme.look.secondaryText
+    Canvas(Modifier.size(96.dp, 24.dp)) {
+        val step = size.width / trace.bars.size
+        trace.bars.forEachIndexed { index, bar ->
+            val height = maxOf(2.dp.toPx(), size.height * bar / 100)
+            drawRoundRect(
+                color,
+                Offset(index * step, (size.height - height) / 2),
+                Size(step * 0.45f, height),
+                CornerRadius(step)
             )
         }
     }
 }
 
-private fun share(context: Context, text: String) {
-    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-    context.startActivity(Intent.createChooser(send, null))
-}
+private const val COPIED_MS = 2_000L

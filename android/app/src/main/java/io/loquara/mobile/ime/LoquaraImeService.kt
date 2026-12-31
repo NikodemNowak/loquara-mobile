@@ -49,7 +49,7 @@ class LoquaraImeService :
         }
         return ComposeView(this).apply {
             setContent {
-                LoquaraTheme {
+                LoquaraTheme(isKeyboard = true) {
                     Keyboard(
                         app,
                         KeyboardActions(
@@ -89,9 +89,8 @@ class LoquaraImeService :
 
     private fun insert(text: String): Boolean {
         val field = currentInputConnection ?: return false
-        val before = field.getTextBeforeCursor(1, 0)
-        val space = if (before.isNullOrEmpty() || before.last().isWhitespace()) "" else " "
-        return field.commitText(space + text, 1)
+        val previous = field.getTextBeforeCursor(1, 0)?.lastOrNull()
+        return field.commitText(app.settings.settings.value.style.insertion(text, previous), 1)
     }
 
     private fun dictate() {

@@ -1,6 +1,6 @@
 package io.loquara.mobile.dictation
 
 import android.content.Context
+import io.loquara.mobile.settings.MicrophoneChoice
 
-@Suppress("UNUSED_PARAMETER")
-fun openAudioSource(context: Context): AudioSource = Microphone()
+fun openAudioSource(context: Context, choice: MicrophoneChoice): AudioSource = Microphone(context, choice)

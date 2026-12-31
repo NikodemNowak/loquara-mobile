@@ -1,9 +1,5 @@
 package io.loquara.mobile.dictation
 
-import android.annotation.SuppressLint
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.util.Log
 import kotlin.math.sqrt
 
@@ -13,47 +9,11 @@ interface AudioSource : AutoCloseable {
     fun read(buffer: ShortArray): Int
 }
 
-/** Throws [IllegalStateException] when the microphone cannot be opened. */
-class Microphone : AudioSource {
-    private val record = open()
-
-    // The service checks the permission before it gets here.
-    @SuppressLint("MissingPermission")
-    private fun open(): AudioRecord {
-        val minBytes = AudioRecord.getMinBufferSize(
-            Dictation.SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        val opened = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            Dictation.SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBytes.coerceAtLeast(Dictation.SAMPLE_RATE)
-        )
-        try {
-            opened.startRecording()
-            check(opened.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "The microphone did not start" }
-        } catch (e: IllegalStateException) {
-            opened.release()
-            throw e
-        }
-        return opened
-    }
-
-    override fun read(buffer: ShortArray): Int = record.read(buffer, 0, buffer.size)
-
-    override fun close() {
-        runCatching { record.stop() }
-        record.release()
-    }
-}
-
 /** Collects samples on its own thread until [stop], the length limit or an error. */
 class Recorder(
     private val source: AudioSource,
-    private val onLevel: (Float) -> Unit,
+    /** Gets every new piece of sound, on the thread of the recorder. */
+    private val onSound: (ShortArray) -> Unit,
     private val onEnd: (End) -> Unit
 ) {
     /** Why recording ended without [stop]. */
@@ -101,7 +61,7 @@ class Recorder(
             }
             val chunk = buffer.copyOf(count)
             chunks += chunk
-            onLevel(loudness(chunk))
+            onSound(chunk)
             total += count
             if (total >= MAX_SAMPLES) return End.LimitReached
         }
@@ -109,8 +69,9 @@ class Recorder(
     }
 
     companion object {
-        private const val CHUNK = 1024
-        private const val FULL_SCALE = 32768f
+        /** About 30 pieces a second, enough for a wave that follows the voice. */
+        private const val CHUNK = 512
+        const val FULL_SCALE = 32768f
         private const val EMPTY_READ_PAUSE_MS = 10L
         private const val MAX_MINUTES = 10
         private const val MAX_SAMPLES = Dictation.SAMPLE_RATE * 60 * MAX_MINUTES

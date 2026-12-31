@@ -40,6 +40,27 @@ class LoquaraCore(root: File) : SpeechCore {
         return Transcript(result.getString("text"), result.getString("language"))
     }
 
+    override fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream =
+        Stream(nativeStreamStart(handle, languages.toLines(), vocabulary.toLines()))
+
+    private class Stream(private var handle: Long) : SpeechStream {
+        override fun push(samples: FloatArray): StreamUpdate {
+            check(handle != 0L) { "The stream is over" }
+            val update = JSONObject(nativeStreamPush(handle, samples).decodeToString())
+            val phrases = update.getJSONArray("phrases")
+            return StreamUpdate(
+                phrases = List(phrases.length()) { phrases.getString(it) },
+                tentative = update.getString("tentative"),
+                advice = ADVICE[update.optString("advice")]
+            )
+        }
+
+        override fun close() {
+            nativeStreamFree(handle)
+            handle = 0
+        }
+    }
+
     private fun List<String>.toLines() = joinToString("\n").toByteArray()
 
     private companion object {
@@ -48,6 +69,13 @@ class LoquaraCore(root: File) : SpeechCore {
         const val CANCELLED = 2
         const val NETWORK = 3
         const val STORAGE = 4
+
+        val ADVICE = mapOf(
+            "silent" to SoundAdvice.Silent,
+            "tooQuiet" to SoundAdvice.TooQuiet,
+            "tooNoisy" to SoundAdvice.TooNoisy,
+            "tooLoud" to SoundAdvice.TooLoud
+        )
 
         init {
             System.loadLibrary("loquara_core")
@@ -74,5 +102,11 @@ class LoquaraCore(root: File) : SpeechCore {
             languages: ByteArray,
             vocabulary: ByteArray
         ): ByteArray
+
+        @JvmStatic external fun nativeStreamStart(handle: Long, languages: ByteArray, vocabulary: ByteArray): Long
+
+        @JvmStatic external fun nativeStreamPush(stream: Long, samples: FloatArray): ByteArray
+
+        @JvmStatic external fun nativeStreamFree(stream: Long)
     }
 }

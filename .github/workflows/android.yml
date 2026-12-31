@@ -37,7 +37,7 @@ jobs:
       - name: Test & Build APK
         working-directory: android
         run: |
-          ./gradlew testReleaseUnitTest assembleRelease --no-daemon
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
 
       - name: Check native library dependencies
         run: |

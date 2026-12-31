@@ -66,7 +66,7 @@ class DictationEndToEndTest {
         waitUntil { app.dictation.state.value.phase == Phase.Recording }
         Thread.sleep(SPEECH_MS)
         picture("recording")
-        tap(R.string.record_finish)
+        tapDescription(R.string.record_finish)
         waitForNote(POLISH)
         assertEquals("pl", newest().language)
     }
@@ -129,7 +129,7 @@ class DictationEndToEndTest {
 
     private fun finishAfterSpeaking(expected: String) {
         Thread.sleep(SPEECH_MS)
-        tap(R.string.record_finish)
+        tapDescription(R.string.record_finish)
         waitForNote(expected)
     }
 

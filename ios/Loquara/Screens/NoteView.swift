@@ -25,7 +25,7 @@ struct NoteView: View {
                     .scrollContentBackground(.hidden)
                     .contentMargins(.horizontal, Theme.margin - 5, for: .scrollContent)
                     .focused($isEditing)
-                    .accessibilityLabel(localized("notes_ios_text"))
+                    .accessibilityLabel(localized("notes_text"))
             }
             .padding(.top, 12)
             .frame(maxWidth: Theme.readableWidth)

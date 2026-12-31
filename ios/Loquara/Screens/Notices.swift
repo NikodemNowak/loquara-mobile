@@ -17,7 +17,7 @@ struct Notices: View {
                 if !Task.isCancelled { app.deletedNote = nil }
             }
         } else if app.recording.standsByUntil != nil {
-            Notice(text: localized("standby_active")) {
+            Notice(text: localized("standby_ios_active")) {
                 Button(localized("standby_ios_end")) { app.recording.endStandby() }
             }
         } else if let preparing {
