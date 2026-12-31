@@ -156,7 +156,12 @@ class DictationEndToEndTest {
 
     private fun tap(what: BySelector) {
         val found = device.wait(Until.findObject(what), WAIT_MS)
-        if (found == null) picture("missing")
+        if (found == null) {
+            picture("missing")
+            layout("missing")
+            instrumentation.uiAutomation.clearCache()
+            layout("missing-fresh")
+        }
         assertNotNull("$what is not on the screen", found)
         found.click()
     }
@@ -175,6 +180,12 @@ class DictationEndToEndTest {
     private fun picture(name: String) {
         val folder = File(context.getExternalFilesDir(null), "pictures").apply { mkdirs() }
         device.takeScreenshot(File(folder, "$name.png"))
+    }
+
+    /** What a screen reader finds. */
+    private fun layout(name: String) = File(context.getExternalFilesDir(null), "pictures").let {
+        it.mkdirs()
+        device.dumpWindowHierarchy(File(it, "$name.xml"))
     }
 
     private fun shell(command: String) = device.executeShellCommand(command)
