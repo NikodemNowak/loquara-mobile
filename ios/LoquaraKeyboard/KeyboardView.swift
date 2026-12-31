@@ -100,8 +100,8 @@ private struct KeyboardStrip: View {
             }
             ZStack {
                 StripWave(levels: model.levels, isOn: isRecording, isPaused: status.isPaused)
-                .frame(height: 58)
-                .opacity(status.advice == nil && !status.isPaused ? 1 : 0.25)
+                    .frame(height: 58)
+                    .opacity(status.advice == nil && !status.isPaused ? 1 : 0.25)
                 middle
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -6,7 +6,8 @@ import SwiftUI
 /// then everything from a shader stays invisible.
 struct StripWave: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
-    @State private var clock = FrameClock()
+    /// A processor that also recognizes speech should not paint more often.
+    @State private var clock = FrameClock(rate: 60)
     @State private var motion = WaveMotion()
 
     /// Loudness from 0 to 1, newest last.
@@ -140,10 +141,10 @@ final class WavePainter {
             for part in visible {
                 let (red, green, blue) = (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
                 let light = max(red, green, blue)
-                pixel[0] = UInt8((isDark ? red : light - red) * part >> 8)
-                pixel[1] = UInt8((isDark ? green : light - green) * part >> 8)
-                pixel[2] = UInt8((isDark ? blue : light - blue) * part >> 8)
-                pixel[3] = UInt8(light * part >> 8)
+                pixel[0] = UInt8(((isDark ? red : light - red) * part) >> 8)
+                pixel[1] = UInt8(((isDark ? green : light - green) * part) >> 8)
+                pixel[2] = UInt8(((isDark ? blue : light - blue) * part) >> 8)
+                pixel[3] = UInt8((light * part) >> 8)
                 pixel += 4
             }
         }
