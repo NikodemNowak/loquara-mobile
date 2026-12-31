@@ -21,6 +21,8 @@ mkdir -p long
 log=long/$mode.csv
 speed=20
 [ "$mode" = real ] || [ "$mode" = call ] && speed=0
+# So that the text is ready soon after the sound and is saved while the disk is full
+[ "$mode" = full ] && speed=2
 
 fail() {
   echo "FAILED: $*" | tee -a "$log"
@@ -123,13 +125,14 @@ case $mode in
     adb shell su shell dd if=/dev/zero of=/data/local/tmp/fill bs=1M > /dev/null 2>&1
     adb shell su shell dd if=/dev/zero of=/data/local/tmp/fill2 bs=4k > /dev/null 2>&1
     echo "full: $(on_phone "df -k /data" | tail -1), $(bytes) bytes of sound" | tee -a "$log"
-    # Two more minutes of sound fit in the memory.
-    sleep 60
+    # The system of the emulator does not live much longer with such a disk.
+    sleep 12
     adb exec-out screencap -p > long/$mode-ended.png
     adb logcat -d | grep -E "Loquara *:" | grep -v "^	" | tail -20 | tee -a "$log"
-    [ "$(pid)" = "$before" ] || fail "the app was closed"
+    after=$(pid)
     echo "full: $(note), recordings: $(on_phone "ls $data/files/recordings" | tr '\n' ' ')" | tee -a "$log"
     adb shell rm /data/local/tmp/fill /data/local/tmp/fill2
+    [ "$after" = "$before" ] || fail "the app was closed"
     adb shell input keyevent HOME
     sleep 65
     adb shell am start -n $app/.MainActivity > /dev/null
