@@ -12,6 +12,7 @@
 pub mod audio;
 pub mod catalogue;
 pub mod ffi;
+pub mod kernel;
 #[cfg(target_vendor = "apple")]
 mod mapped;
 mod packs;

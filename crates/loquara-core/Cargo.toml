@@ -14,7 +14,8 @@ flate2 = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", version = "0.1.0" }
+# Upstream c2e03f2 with the faster kernels for ARM, not published yet.
+tinyasr = { path = "../tinyasr" }
 ureq = { version = "2", features = ["tls"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]

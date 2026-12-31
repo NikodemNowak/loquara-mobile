@@ -87,6 +87,7 @@ struct SettingsView: View {
         ShareLink(item: Report(), preview: SharePreview("Loquara")) {
             Row(title: localized("settings_ios_diary"), detail: localized("settings_ios_diary_body"))
         }
+        link(.kernelCheck, "Kontrola silnika")
         Caption(localized("settings_version", version)).padding(.top, 20)
     }
 

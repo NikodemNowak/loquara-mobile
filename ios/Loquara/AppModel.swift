@@ -4,7 +4,7 @@ import os
 
 enum Screen: Hashable {
     case note(Int64)
-    case settings, languages, vocabulary, anywhere
+    case settings, languages, vocabulary, anywhere, kernelCheck
 }
 
 /// Holds what the screens and the parts working in the background share.
@@ -132,7 +132,11 @@ final class AppModel {
     }
 
     private func loadModel() {
-        Task { await dictation.preload() }
+        Task {
+            await dictation.preload()
+            // Not while a recording starts or is recognized.
+            if dictation.state.phase == .idle { await KernelCheck.shared.run() }
+        }
     }
 
     private func releaseModel() {

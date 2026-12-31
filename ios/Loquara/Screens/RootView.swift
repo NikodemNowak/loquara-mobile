@@ -34,6 +34,7 @@ struct RootView: View {
                     case .languages: LanguagesView()
                     case .vocabulary: VocabularyView()
                     case .anywhere: AnywhereView()
+                    case .kernelCheck: KernelCheckView()
                     }
                 }
         }

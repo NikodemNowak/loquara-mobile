@@ -167,7 +167,7 @@ impl Recognizer {
     }
 }
 
-fn default_threads() -> usize {
+pub(crate) fn default_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     (cores / 2).clamp(2, 4).min(cores)
 }
