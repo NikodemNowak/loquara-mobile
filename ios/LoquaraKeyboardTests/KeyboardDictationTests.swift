@@ -174,6 +174,18 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertTrue(RecognitionGuard(defaults: shared.defaults, version: "4").isAllowed)
     }
 
+    func testSilentMicrophoneGetsAnotherChanceTheNextDay() {
+        var recognition = RecognitionGuard(defaults: shared.defaults, version: "3", availableMemory: { nil })
+        recognition.microphoneIsSilent()
+        XCTAssertTrue(recognition.isAllowed)
+        recognition.microphoneIsSilent()
+        XCTAssertFalse(recognition.isAllowed)
+        recognition.clock = { .now + RecognitionGuard.silenceLasts }
+        XCTAssertTrue(recognition.isAllowed)
+        recognition.microphoneIsSilent()
+        XCTAssertFalse(recognition.isAllowed)
+    }
+
     func testMicrophoneThatEndsBeforeAnySoundIsUnavailable() {
         XCTAssertTrue(dictation.start())
         microphone.onEvent(.started)

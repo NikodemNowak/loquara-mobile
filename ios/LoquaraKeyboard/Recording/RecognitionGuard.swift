@@ -6,6 +6,8 @@ struct RecognitionGuard {
     static let neededMemory = 30 * 1_048_576
     /// A single failure may have had another reason.
     private static let maxFailures = 2
+    /// A call or another app may have held the microphone, so silence does not count forever.
+    static let silenceLasts: TimeInterval = 86_400
 
     private static let key = "keyboardRecognition"
     let defaults: UserDefaults
@@ -15,6 +17,7 @@ struct RecognitionGuard {
         ProcessInfo.processInfo.operatingSystemVersionString,
     ].joined(separator: " ")
     var availableMemory: () -> Int? = { MemoryUse.available }
+    var clock: () -> Date = { .now }
 
     private struct Record: Codable {
         let version: String
@@ -22,11 +25,14 @@ struct RecognitionGuard {
         var unfinished = 0
         /// Dictations in which the microphone delivered nothing.
         var silent = 0
+        var silentAt: Date?
     }
 
     var isAllowed: Bool {
         let record = record
-        return record.unfinished < Self.maxFailures && record.silent < Self.maxFailures
+        let isSilent = record.silent >= Self.maxFailures
+            && clock().timeIntervalSince(record.silentAt ?? .distantPast) < Self.silenceLasts
+        return record.unfinished < Self.maxFailures && !isSilent
             && availableMemory().map { $0 >= Self.neededMemory } ?? true
     }
 
@@ -43,7 +49,10 @@ struct RecognitionGuard {
     }
 
     func microphoneIsSilent() {
-        update { $0.silent += 1 }
+        update {
+            $0.silent += 1
+            $0.silentAt = clock()
+        }
     }
 
     private var record: Record {

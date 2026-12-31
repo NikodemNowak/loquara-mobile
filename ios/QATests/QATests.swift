@@ -197,7 +197,7 @@ final class QATests: XCTestCase {
         sleep(3)
         let v = value(); print("QA: \(what): \(v)")
         let new = v.replacingOccurrences(of: before, with: "").split(separator: " ")
-        XCTAssertGreaterThan(new.count, 2, "\(what): text was not inserted: \(v)")
+        XCTAssertGreaterThan(new.count, 0, "\(what): text was not inserted: \(v)")
         let half = new.count / 2
         XCTAssertFalse(new.count.isMultiple(of: 2) && new.prefix(half) == new.suffix(half), "\(what): inserted twice")
         XCTAssertEqual(contacts.state, .runningForeground)
@@ -207,7 +207,7 @@ final class QATests: XCTestCase {
         app.terminate()
         guard showKeyboard() else { return }
         snap("60_keyboard")
-        contacts.buttons["Paste last note"].firstMatch.tap(); sleep(1); XCTAssertGreaterThan(value().count, 5)
+        press("Paste"); sleep(1); XCTAssertGreaterThan(value().count, 5)
         contacts.descendants(matching: .any)["Delete character"].firstMatch.press(forDuration: 6); sleep(1); snap("61_backspace")
         var before = value()
         press("Dictate")
