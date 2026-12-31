@@ -9,18 +9,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { link: group, case: none }
-          - { link: group, case: system }
           - { link: group, case: ours }
           - { link: keychain, case: ours }
-          - { link: keychain, case: full }
+          - { link: group, case: settings }
+          - { link: group, case: system }
+          - { link: group, case: defaults }
     runs-on: xcode-27
     env:
       # The C code of the core otherwise targets the newest iOS.
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
       LINK: ${{ matrix.link }}
       CASE: ${{ matrix.case }}
-      ROUNDS: "3"
+      ROUNDS: "5"
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     timeout-minutes: 90
     steps:

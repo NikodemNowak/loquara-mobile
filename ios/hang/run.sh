@@ -11,25 +11,29 @@ for N in $(seq 1 $ROUNDS); do
     system) RUN="$T/testHang"
       $S spawn $D defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic" "pl@sw=QWERTY-Polish;hw=Automatic" "emoji@sw=Emoji"
       $S shutdown $D; $S boot $D; $S bootstatus $D -b >/dev/null;;
+    settings) RUN="$T/test0Settings $T/testHang";;
+    defaults) RUN="$T/testHang"
+      $S spawn $D defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic" "emoji@sw=Emoji" "io.loquara.mobile.keyboard"
+      $S shutdown $D; $S boot $D; $S bootstatus $D -b >/dev/null;;
     ours) RUN="$T/test6EnableKeyboard $T/testHang";;
     full) RUN="$T/test1Onboarding $T/test2Record $T/test5ControlCenter $T/test6EnableKeyboard $T/testHang";;
   esac
   L=$O/round$N.txt; : > $L
   xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA $RUN -destination "id=$D" -derivedDataPath ios/build > $L 2>&1 & X=$!
-  LAST=""; SINCE=$SECONDS; DUMPS=0
+  BEGAN=$(date "+%Y-%m-%d %H:%M:%S"); LAST=""; SINCE=$SECONDS; DUMPS=0
   while kill -0 $X 2>/dev/null; do
     sleep 2; NOW=$(tail -1 $L)
     [ "$NOW" = "$LAST" ] || { LAST=$NOW; SINCE=$SECONDS; }
-    if [[ "$NOW" == *"MobileAddressBook to idle"* ]] && [ $((SECONDS-SINCE)) -ge 15 ] && [ $DUMPS -lt 2 ]; then
+    if [[ "$NOW" == *"MobileAddressBook to idle"* ]] && [ $((SECONDS-SINCE)) -ge 15 ] && [ $DUMPS -lt 1 ]; then
       DUMPS=$((DUMPS+1)); SINCE=$((SECONDS+60)); uptime
       ps axo pid,pcpu,command | grep -E "LoquaraKeyboard|Contacts.app|InputUI" | grep -v grep | tee $O/round$N-ps$DUMPS.txt
       $S io $D screenshot $O/round$N-stuck$DUMPS.png
-      for P in Contacts InputUI; do
-        ID=$(pgrep -x $P | tail -1); [ -z "$ID" ] || sudo perl -e 'alarm 50; exec @ARGV' xcrun lldb -b -p $ID -s ios/hang/dump.lldb > $O/round$N-$P$DUMPS.txt 2>&1
+      for P in Contacts; do
+        ID=$(pgrep -x $P | tail -1); [ -z "$ID" ] || sudo perl -e 'alarm 400; exec @ARGV' xcrun lldb -b -p $ID -s ios/hang/dump.lldb > $O/round$N-$P$DUMPS.txt 2>&1
       done
-      $S spawn $D log show --last 40s --debug --info --predicate 'process == "Contacts" OR process == "InputUI"' --style compact > $O/round$N-log$DUMPS.txt 2>&1
     fi
   done
+  [ $DUMPS = 0 ] || $S spawn $D log show --start "$BEGAN" --debug --info --predicate 'process == "Contacts" OR process == "InputUI" OR process == "kbd" OR process == "pkd" OR eventMessage CONTAINS "loquara"' --style compact 2>&1 | gzip > $O/round$N-log.gz
   echo "=== $CASE $LINK round $N"; grep -E "Test Case|QA:|animations complete|error:" $L
   $S spawn $D log show --last 20m --predicate 'subsystem == "io.loquara.mobile" AND process == "LoquaraKeyboard"' --style compact | head -5 | tee $O/round$N-own.txt
   grep -h HANGDUMP $O/round$N-*[12].txt 2>/dev/null | cut -c1-500

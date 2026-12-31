@@ -275,6 +275,13 @@ final class QATests: XCTestCase {
         XCTAssertTrue(app.buttons["Discard"].exists, "recording ended"); tap("Done"); sleep(5); snap("76_after_lock")
     }
 
+    /// The way of test6EnableKeyboard, but nothing is enabled.
+    func test0Settings() {
+        let st = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        st.launch(); sleep(3)
+        XCTAssertTrue(tapText(st, ["General"])); XCTAssertTrue(tapText(st, ["Keyboard"])); sleep(20)
+    }
+
     /// How long each step waits for Contacts to come to rest.
     func testHang() {
         func timed(_ what: String, _ n: Int, _ step: () -> Void) {
