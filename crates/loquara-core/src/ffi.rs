@@ -6,6 +6,10 @@
 //! [`loquara_stream_start`] and not be used after [`loquara_close`] or [`loquara_stream_free`], and
 //! buffers must have at least the given length.
 #![allow(clippy::missing_safety_doc)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "they all rely on the promises above"
+)]
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -154,7 +154,7 @@ impl Drop for Stream {
     fn drop(&mut self) {
         self.shared.is_cancelled.store(true, Ordering::Relaxed);
         // The model must be free again when a caller unloads it next.
-        let _ = self.end();
+        self.end().ok();
     }
 }
 
@@ -247,7 +247,7 @@ impl Worker {
                 .language_id()?
                 .detect(&listener.audio, &self.candidates());
             if let Some((language, _)) = guess
-                && (spoken >= Listener::ANY || language == self.languages[0])
+                && (spoken >= Listener::ANY || self.languages.first() == Some(&language))
             {
                 return Ok(Some(language));
             }
@@ -306,7 +306,7 @@ impl Worker {
         }
         self.shown.clone_from(&tentative);
         // Nobody listens any more when the stream was cancelled.
-        let _ = self.heard.send(Heard { phrases, tentative });
+        self.heard.send(Heard { phrases, tentative }).ok();
     }
 
     fn candidates(&self) -> Vec<&str> {

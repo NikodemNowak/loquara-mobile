@@ -3,6 +3,7 @@
 //! ```sh
 //! LOQUARA_MODELS=<dir> cargo test --release --test real_model -- --ignored --nocapture
 //! ```
+#![allow(clippy::restriction)]
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

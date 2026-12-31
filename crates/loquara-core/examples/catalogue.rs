@@ -5,6 +5,7 @@
 //! ```
 //!
 //! Update `MODELS_REVISION` in `src/catalogue.rs` to the matching Hugging Face commit as well.
+#![allow(clippy::restriction)]
 
 use std::fs;
 use std::io::Read;

@@ -139,7 +139,7 @@ fn is_ready(file: &RemoteFile, path: &Path) -> bool {
     let valid = sha256(path).is_ok_and(|hash| hash == file.sha256);
     if valid {
         // Without the stamp the next launch only repeats the checksum.
-        let _ = fs::write(stamp(path), file.sha256);
+        fs::write(stamp(path), file.sha256).ok();
     }
     valid
 }
@@ -172,7 +172,7 @@ fn fetch(
         .and_then(|()| Ok(fs::rename(&part, path)?))
         .and_then(|()| Ok(fs::write(stamp(path), file.sha256)?));
     if result.is_err() {
-        let _ = fs::remove_file(&part);
+        fs::remove_file(&part).ok();
     }
     result
 }
@@ -202,8 +202,9 @@ fn unpack(
         match reader.read(&mut buffer) {
             Ok(0) => break Ok(()),
             Ok(n) => {
-                hasher.update(&buffer[..n]);
-                out.write_all(&buffer[..n])?;
+                let piece = buffer.get(..n).unwrap_or_default();
+                hasher.update(piece);
+                out.write_all(piece)?;
             }
             Err(e) if is_bad_gzip(&e) => break Err(StoreError::Corrupted),
             Err(e) => break Err(StoreError::Network(e.to_string())),

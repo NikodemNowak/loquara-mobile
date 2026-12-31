@@ -199,8 +199,10 @@ impl Window {
     /// Level of the speech, if there are at least that many blocks of it.
     fn speech(&self, at_least: usize) -> Option<f32> {
         let from = self.noise() + SPEECH_OVER_NOISE;
-        let speech = &self.sorted[self.sorted.partition_point(|&level| level < from)..];
-        (speech.len() >= at_least).then(|| speech[speech.len() * 3 / 4])
+        let quieter = self.sorted.partition_point(|&level| level < from);
+        let count = self.sorted.len() - quieter;
+        let level = self.sorted.get(quieter + count * 3 / 4).copied();
+        level.filter(|_| count >= at_least)
     }
 }
 
@@ -306,6 +308,8 @@ impl HighPass {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+
     use super::*;
 
     const SECOND: usize = 16_000;

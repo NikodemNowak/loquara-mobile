@@ -1,3 +1,5 @@
+#![allow(clippy::restriction)]
+
 use loquara_core::{recognizer::Recognizer, store, stream::Stream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
