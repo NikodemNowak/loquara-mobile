@@ -5,23 +5,28 @@ import io.loquara.mobile.speech.DownloadException
 import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.speech.DownloadProgress
 import io.loquara.mobile.speech.SpeechCore
+import io.loquara.mobile.speech.SpeechStream
+import io.loquara.mobile.speech.StreamUpdate
 import io.loquara.mobile.speech.Transcript
 
 val testCatalogue = Catalogue.parse(
     """{
         "languages": [
             {"code": "cs", "tag": "cs", "pack": "pl-cs-sk"},
+            {"code": "de", "tag": "de", "pack": "fr-de"},
             {"code": "en", "tag": "en", "pack": "en"},
+            {"code": "fr", "tag": "fr", "pack": "fr-de"},
             {"code": "pl", "tag": "pl", "pack": "pl-cs-sk"},
             {"code": "zh-Hans", "tag": "zh-Hans", "pack": "zh"},
             {"code": "zh-Hant", "tag": "zh-Hant", "pack": "zh"}
         ],
         "packs": [
-            {"key": "en", "languages": ["en"], "downloadBytes": 30},
-            {"key": "pl-cs-sk", "languages": ["pl", "cs", "sk"], "downloadBytes": 40},
-            {"key": "zh", "languages": ["zh-Hans", "zh-Hant"], "downloadBytes": 50}
+            {"key": "en", "languages": ["en"], "downloadBytes": 32000000},
+            {"key": "fr-de", "languages": ["fr", "de"], "downloadBytes": 32000000},
+            {"key": "pl-cs-sk", "languages": ["pl", "cs", "sk"], "downloadBytes": 36000000},
+            {"key": "zh", "languages": ["zh-Hans", "zh-Hant"], "downloadBytes": 41000000}
         ],
-        "sharedDownloadBytes": 6
+        "sharedDownloadBytes": 6000000
     }"""
 )
 
@@ -33,6 +38,10 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     var heardLanguages: List<String>? = null
     var heardVocabulary: List<String>? = null
     val downloaded = mutableListOf<String>()
+
+    /** What the next pushes of sound bring. */
+    val updates = ArrayDeque<StreamUpdate>()
+    var openStreams = 0
 
     override fun catalogue() = testCatalogue
 
@@ -54,6 +63,20 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     override fun preload(languages: List<String>) = Unit
 
     override fun unload() = Unit
+
+    override fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream {
+        openStreams++
+        return object : SpeechStream {
+            override fun push(samples: FloatArray): StreamUpdate {
+                check(!recognitionFails) { "broken model" }
+                return updates.removeFirstOrNull() ?: StreamUpdate(emptyList(), "", null)
+            }
+
+            override fun close() {
+                openStreams--
+            }
+        }
+    }
 
     override fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript {
         check(!recognitionFails) { "broken model" }

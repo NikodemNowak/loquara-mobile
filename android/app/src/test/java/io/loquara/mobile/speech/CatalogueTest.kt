@@ -30,8 +30,8 @@ class CatalogueTest {
 
     @Test
     fun `the first download includes the shared files`() {
-        assertEquals(46, catalogue.downloadBytes(listOf("pl-cs-sk"), emptySet()))
-        assertEquals(30, catalogue.downloadBytes(listOf("en"), setOf("pl-cs-sk")))
+        assertEquals(42_000_000, catalogue.downloadBytes(listOf("pl-cs-sk"), emptySet()))
+        assertEquals(32_000_000, catalogue.downloadBytes(listOf("en"), setOf("pl-cs-sk")))
         assertEquals(0, catalogue.downloadBytes(emptyList(), emptySet()))
     }
 

@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,8 +14,14 @@ import org.robolectric.RobolectricTestRunner
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class NoteStoreTest {
+    private val stores = mutableListOf<NoteStore>()
+
     private fun open() =
         NoteStore(ApplicationProvider.getApplicationContext<Context>(), CoroutineScope(UnconfinedTestDispatcher()))
+            .also(stores::add)
+
+    @After
+    fun close() = stores.forEach(NoteStore::close)
 
     @Test
     fun `notes survive a restart, newest first`() {

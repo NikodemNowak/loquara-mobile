@@ -1,6 +1,5 @@
 package io.loquara.mobile.notes
 
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -13,22 +12,15 @@ class NoteTest {
         Note(id, text, LocalDateTime.parse(time).atZone(zone).toInstant().toEpochMilli())
 
     private val notes = listOf(
-        note(1, "2026-12-29T23:59", "Kupić mleko i chleb"),
         note(3, "2026-12-30T08:00", "Zadzwonić do Łucji"),
-        note(2, "2026-12-30T00:01", "Mleko już jest")
+        note(2, "2026-12-30T00:01", "Mleko już jest"),
+        note(1, "2026-12-29T23:59", "Kupić mleko i chleb")
     )
 
     @Test
-    fun `groups by local day, newest first`() {
-        assertEquals(
-            listOf(LocalDate.of(2026, 12, 30) to listOf(3L, 2L), LocalDate.of(2026, 12, 29) to listOf(1L)),
-            notes.byDay(zone = zone).map { day -> day.date to day.notes.map { it.id } }
-        )
-    }
-
-    @Test
     fun `finds notes with all words in any order`() {
-        fun found(query: String) = notes.byDay(query, zone).flatMap { it.notes }.map { it.id }
+        fun found(query: String) = notes.matching(query).map { it.id }
+        assertEquals(listOf(3L, 2L, 1L), found(" "))
         assertEquals(listOf(2L, 1L), found("mleko"))
         assertEquals(listOf(1L), found("chleb  MLEKO"))
         assertEquals(listOf(3L), found("łucji"))
@@ -37,7 +29,7 @@ class NoteTest {
 
     @Test
     fun `exports as Markdown, oldest first`() {
-        assertEquals("## 2026-12-29 23:59\n\nKupić mleko i chleb\n", notes.take(1).toMarkdown(zone))
+        assertEquals("## 2026-12-29 23:59\n\nKupić mleko i chleb\n", notes.takeLast(1).toMarkdown(zone))
         assertEquals(
             listOf(
                 "## 2026-12-29 23:59",
