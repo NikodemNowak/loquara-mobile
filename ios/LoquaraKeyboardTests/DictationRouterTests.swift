@@ -81,6 +81,31 @@ final class DictationRouterTests: XCTestCase {
         XCTAssertEqual(model.status.phase, .idle)
     }
 
+    func testTextDoesNotFollowTheKeyboardIntoAnotherField() async throws {
+        host.canRecord = true
+        router.toggle()
+        microphone.onEvent(.started)
+        microphone.onEvent(.samples([Float](repeating: 0.25, count: 500)))
+        router.toggle()
+        host.document = UUID()
+        for _ in 0..<200 where model.status.phase != .idle { try await Task.sleep(for: .milliseconds(10)) }
+        router.onStateChanged()
+        XCTAssertEqual(host.inserted, [])
+        XCTAssertTrue(model.hasPendingText)
+        router.insertLast()
+        XCTAssertEqual(host.inserted, ["Cześć."])
+    }
+
+    func testASlipHereDoesNotEndTheTimeToRestoreInTheApp() {
+        let id = UUID()
+        host.canRecord = true
+        appShows(DictationStatus(id: id, restorableUntil: .now + 8))
+        router.toggle()
+        XCTAssertFalse(shared.orders.isDiscarded(id))
+        router.discard()
+        XCTAssertNotNil(model.status.restorableUntil)
+    }
+
     func testStandbyIsAskedFirst() async throws {
         appShows(DictationStatus(isStandingBy: true))
         router.toggle()

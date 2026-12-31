@@ -48,6 +48,15 @@ final class DictationTests: XCTestCase {
         XCTAssertTrue(condition())
     }
 
+    func testTextThatCameIntoItsFieldIsNotCopied() async {
+        core.transcript = Transcript(text: "Hello.", language: "en")
+        let field = TextTarget(document: UUID())
+        shared.pending.expect(field)
+        await dictate()
+        XCTAssertEqual(shared.pending.take(at: field, now: now), "Hello.")
+        XCTAssertEqual(copied, [])
+    }
+
     func testSpeechBecomesACopiedNote() async throws {
         core.transcript = Transcript(text: " Cześć. ", language: "pl")
         settings.update { $0.withTerm("Łucja") }

@@ -129,6 +129,49 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertEqual(dictation.status.phase, .recording)
     }
 
+    func testASlipDoesNotEndTheTimeToRestore() async throws {
+        try await recordForLong()
+        dictation.discard()
+        record(500)
+        XCTAssertNil(dictation.status.restorableUntil)
+        dictation.discard()
+        XCTAssertNotNil(dictation.status.restorableUntil)
+        record(500)
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertNotNil(dictation.status.restorableUntil)
+        await dictation.restore(in: field.document)?.value
+        XCTAssertEqual(core.heard, 80_000)
+        XCTAssertEqual(takeNotes(), ["Cześć.", "Cześć."])
+    }
+
+    func testTheLastWordIsStillHeardAfterTheTap() async {
+        record(1_000)
+        let finishing = dictation.finish(isTapped: true)
+        XCTAssertEqual(dictation.status.phase, .transcribing)
+        microphone.onEvent(.samples([Float](repeating: 0.25, count: 500)))
+        await finishing?.value
+        XCTAssertEqual(core.heard, 1_500)
+        XCTAssertFalse(microphone.isOn)
+    }
+
+    func testTextThatCameIntoItsFieldIsNotCopied() async {
+        record()
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertEqual(inserted, ["Cześć."])
+        XCTAssertEqual(copied, [])
+    }
+
+    func testTheSoundStaysWhenTheNoteCannotBeSaved() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Stands in for a phone without space.
+        try Data().write(to: inbox.folder)
+        record()
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertEqual(inserted, ["Cześć."])
+        XCTAssertEqual(recordings.ids.count, 1, "the app makes the note later")
+        XCTAssertNotNil(dictation.status.error)
+    }
+
     func testLeavingTheScreenForgetsTheDiscardedOne() async throws {
         try await recordForLong()
         dictation.discard()

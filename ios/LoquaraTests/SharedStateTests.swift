@@ -77,6 +77,13 @@ final class SharedStateTests: XCTestCase {
         XCTAssertNil(state.pending.take(at: TextTarget(), now: start), "iOS does not name the field")
     }
 
+    func testTextDoesNotFollowTheKeyboardIntoAnotherField() {
+        dictate(for: field)
+        XCTAssertNil(state.pending.take(at: TextTarget(keyboard: field.keyboard, document: UUID()), now: start))
+        XCTAssertTrue(state.pending.isWaiting(now: start))
+        XCTAssertEqual(state.pending.take(at: field, now: start), "hello")
+    }
+
     func testKeyboardFinishingADictationFromElsewhereGetsItsTextOnce() {
         state.pending.expect(nil)
         state.pending.expect(field)
