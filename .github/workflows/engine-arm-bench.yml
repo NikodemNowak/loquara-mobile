@@ -32,7 +32,12 @@ jobs:
         run: |
           uname -a
           test "$(uname -m)" = arm64 || test "$(uname -m)" = aarch64
-          sysctl hw.optional.arm hw.nperflevels hw.perflevel0 2>/dev/null || lscpu
+          if [ "$(uname)" = Darwin ]; then
+            sw_vers
+            sysctl hw.optional.arm hw.nperflevels hw.perflevel0
+          else
+            lscpu
+          fi
       - uses: actions/checkout@v4
         with:
           path: bench
@@ -71,25 +76,19 @@ jobs:
           rm -r old/models
           cp -R old new
           (cd new && git apply ../bench/bench/engine.patch)
-          cp -R new threads
-          (cd threads && git apply ../bench/bench/threads.patch)
           mkdir -p old/examples
           cp new/examples/compare.rs old/examples/
           (cd old && cargo build --release --example compare)
           (cd new && cargo build --release --example compare)
-          (cd threads && cargo build --release --example compare)
       - name: Kernel tests
         working-directory: new
         run: |
-          cargo test --release
+          cargo test --release -- --nocapture
           for k in neon dot i8mm sme2; do
             TINYASR_KERNEL=$k cargo test --release --lib kernels -- --nocapture
           done
       - name: Compare
         run: node bench/bench/arm.mjs old/target/release/examples/compare new/target/release/examples/compare data 10
-      - name: Threads
-        if: ${{ !cancelled() }}
-        run: node bench/bench/threads.mjs threads/target/release/examples/compare data 10
       - uses: actions/upload-artifact@v4
         if: always()
         with:

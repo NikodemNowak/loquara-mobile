@@ -47,6 +47,17 @@ const change = (a, b) => `${((median(b) / median(a) - 1) * 100).toFixed(1)}%`;
 const results = [];
 const seen = new Map(); // what a recording gave the first time: the text, and the events per kernel
 const wrong = new Set();
+/** Compares what a run gave with the first one of its recording. */
+function check(c, variant, got) {
+  const kernel = variant.kernel ?? "default";
+  for (const [text, events] of got.outputs) {
+    for (const [key, value] of [[c.lang, text], [`${c.lang} ${c.mode}, ${kernel} kernel`, events]]) {
+      if (!seen.has(key)) seen.set(key, value);
+      if (value !== seen.get(key)) wrong.add(`${key}, ${c.threads} threads, ${variant.name}: ${value}`);
+    }
+  }
+}
+
 /** Runs the variants of one case in turns, every other round in the opposite order. */
 function turns(c, variants) {
   const runs = variants.map(() => []);
@@ -56,13 +67,7 @@ function turns(c, variants) {
     for (const i of order) {
       const got = run(variants[i].bin, { ...c, ...variants[i] });
       runs[i].push(got);
-      const kernel = variants[i].kernel ?? "default";
-      for (const [text, events] of got.outputs) {
-        for (const [key, value] of [[c.lang, text], [`${c.lang} ${c.mode}, ${kernel} kernel`, events]]) {
-          if (!seen.has(key)) seen.set(key, value);
-          if (value !== seen.get(key)) wrong.add(`${key}, ${c.threads} threads, ${variants[i].name}: ${value}`);
-        }
-      }
+      check(c, variants[i], got);
     }
   }
   variants.forEach((v, i) => results.push({ ...c, variant: v.name, runs: runs[i] }));
@@ -112,10 +117,15 @@ for (let threads = 1; threads <= Math.min(4, cores); threads++) {
   variants.forEach((v, i) => print(`| ${v.name} | ${threads} | ${show(wall[i])} | ${show(cpu[i])} | ${count(cycles[i])} | ${count(instructions[i])} |`));
 }
 
-// each kernel gives what it gave in the old revision
-for (const kernel of kernels.filter((k) => k !== "sme2")) {
-  const r = run(oldBin, { lang: "pl", mode: "live", threads: 1, kernel });
-  if (r.outputs[0][1] !== seen.get(`pl live, ${kernel} kernel`)) wrong.add(`${kernel} kernel, old revision: ${r.outputs[0].join(" ")}`);
+// every kernel of this processor on every recording, once in each revision (the old one has no sme2)
+for (const lang of Object.keys(MODELS)) {
+  for (const mode of ["live", "full"]) {
+    for (const kernel of kernels) {
+      for (const [name, bin] of [["old", oldBin], ["new", newBin]]) {
+        if (kernel !== "sme2" || bin === newBin) check({ lang, mode, threads: many }, { name, kernel, bin }, run(bin, { lang, mode, threads: many, kernel }));
+      }
+    }
+  }
 }
 
 print();
