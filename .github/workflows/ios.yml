@@ -11,53 +11,28 @@ on:
       - ".github/workflows/ios.yml"
   workflow_dispatch:
 
+env:
+  # The C code of the core otherwise targets the newest iOS.
+  IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+  # The code uses interfaces of iOS 27, behind availability checks.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
 jobs:
-  ios:
+  ipa:
     runs-on: xcode-27
-    env:
-      # The C code of the core otherwise targets the newest iOS.
-      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     steps:
       - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
-
-      # The code uses interfaces of iOS 27, behind availability checks.
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_27.2.app
-
-      - name: Install xcodegen
-        run: brew install xcodegen
-
-      # Draws the light of the voice.
-      - name: Install the Metal compiler
-        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
-
-      - name: Build loquara-core for iOS
-        run: |
-          cargo test -p loquara-core
-          cargo build --release --target aarch64-apple-ios --target aarch64-apple-ios-sim -p loquara-core
-          rm -rf ios/Frameworks/LoquaraCore.xcframework
-          mkdir -p ios/Frameworks
-          xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/release/libloquara_core.a \
-            -headers crates/loquara-core/include \
-            -library target/aarch64-apple-ios-sim/release/libloquara_core.a \
-            -headers crates/loquara-core/include \
-            -output ios/Frameworks/LoquaraCore.xcframework
-
+      - uses: ./.github/actions/ios-core
       - name: Build unsigned app
         working-directory: ios
         run: |
-          xcodegen generate
           xcodebuild build \
             -project Loquara.xcodeproj \
             -scheme Loquara \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
@@ -93,18 +68,34 @@ jobs:
           name: Loquara-iOS-Unsigned-IPA
           path: ios/Loquara-unsigned.ipa
 
+  test:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ios-core
+      # Without a simulator, which would take most of the processor while it starts.
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodebuild build-for-testing -quiet \
+            -project Loquara.xcodeproj \
+            -scheme Loquara \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=-
       - name: Test in a simulator
         working-directory: ios
         env:
           TEST_RUNNER_LOQUARA_MODELS: ${{ runner.temp }}/models
         run: |
           IPHONE=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
-          xcodebuild test \
+          xcrun simctl bootstatus $IPHONE -b
+          xcodebuild test-without-building \
             -project Loquara.xcodeproj \
             -scheme Loquara \
             -destination "id=$IPHONE" \
             -skip-testing:LoquaraKeyboardTests/KeyboardLook \
-            -derivedDataPath build \
-            ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGN_IDENTITY=-
+            -derivedDataPath build

@@ -15,20 +15,12 @@ jobs:
       # The C code of the core otherwise targets the newest iOS.
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
       LINK: ${{ matrix.link }}
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-apple-ios-sim,aarch64-apple-ios" }
-      - uses: Swatinem/rust-cache@v2
-      - name: Core
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          brew install -q xcodegen
-          cargo build --release --target aarch64-apple-ios-sim --target aarch64-apple-ios -p loquara-core
-          mkdir -p ios/Frameworks
-          xcodebuild -version
-          xcodebuild -create-xcframework -library target/aarch64-apple-ios-sim/release/libloquara_core.a -headers crates/loquara-core/include -library target/aarch64-apple-ios/release/libloquara_core.a -headers crates/loquara-core/include -output ios/Frameworks/LoquaraCore.xcframework
+      - uses: ./.github/actions/ios-core
+        with: { spec: qa.yml }
       - name: Format
         run: |
           mkdir -p qa-out
@@ -43,18 +35,18 @@ jobs:
               /usr/libexec/PlistBuddy -c "Delete :com.apple.security.application-groups" -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string TESTTEAM12.*" $E; cat $E
             done
           fi
-          xcodegen generate -s qa.yml
+          set -o pipefail
+          for SCHEME in Loquara QA; do
+            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "generic/platform=iOS Simulator" -derivedDataPath build ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee -a ../qa-out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
+          done
+          echo BUILT=1 >> $GITHUB_ENV
+          # Only now, as it takes most of the processor while it starts.
           xcrun simctl list runtimes; xcrun simctl list devicetypes | grep "iPhone 17"
           for RUNTIME in $(xcrun simctl list runtimes -j | python3 -c "import json,sys;print(*[r['identifier'] for r in sorted(json.load(sys.stdin)['runtimes'],key=lambda r:[int(n) for n in r['version'].split('.')],reverse=True) if r['isAvailable'] and r['platform']=='iOS'])"); do
             UDID=$(xcrun simctl create "QA iPhone 17 Pro" "iPhone 17 Pro" $RUNTIME) && echo "Testing on $RUNTIME" && break
           done
           echo "UDID=$UDID" >> $GITHUB_ENV
-          xcrun simctl list devices | grep $UDID; xcrun simctl boot $UDID
-          set -o pipefail
-          for SCHEME in Loquara QA; do
-            xcodebuild build-for-testing -project Loquara.xcodeproj -scheme $SCHEME -destination "id=$UDID" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee -a ../qa-out/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
-          done
-          echo BUILT=1 >> $GITHUB_ENV
+          xcrun simctl bootstatus $UDID -b
       - name: Unit tests
         if: success()
         run: |

@@ -1,0 +1,40 @@
+name: Core for iOS
+description: Prepares the Rust core and the Xcode project. The core is built again only when it has changed.
+inputs:
+  spec:
+    description: Of XcodeGen
+    default: project.yml
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      id: core
+      with:
+        path: ios/Frameworks
+        key: ios-core-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', '.github/actions/ios-core/action.yml') }}
+    - if: steps.core.outputs.cache-hit != 'true'
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-apple-ios,aarch64-apple-ios-sim
+    - if: steps.core.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        cargo build --release --target aarch64-apple-ios --target aarch64-apple-ios-sim -p loquara-core
+        rm -rf ios/Frameworks/LoquaraCore.xcframework
+        mkdir -p ios/Frameworks
+        xcodebuild -create-xcframework \
+          -library target/aarch64-apple-ios/release/libloquara_core.a \
+          -headers crates/loquara-core/include \
+          -library target/aarch64-apple-ios-sim/release/libloquara_core.a \
+          -headers crates/loquara-core/include \
+          -output ios/Frameworks/LoquaraCore.xcframework
+    # Draws the light of the voice.
+    - shell: bash
+      run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+    - shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_CLEANUP: 1
+      run: |
+        brew install -q xcodegen
+        cd ios && xcodegen generate -q -s ${{ inputs.spec }}
