@@ -36,13 +36,16 @@ jobs:
       - run: ./gradlew assembleDebug assembleDebugAndroidTest -PloquaraAbis=x86_64
         working-directory: android
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          MODE: ${{ matrix.mode }}
+          MINUTES: ${{ matrix.minutes }}
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_7
           disable-animations: true
-          script: bash tools/android_long.sh ${{ matrix.mode }} ${{ matrix.minutes }}
+          script: bash tools/android_long.sh "$MODE" "$MINUTES"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

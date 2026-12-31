@@ -11,6 +11,8 @@
 set -u
 mode=$1
 minutes=$2
+case $mode in hours | killed | limit | real | full | call) ;; *) exit 2 ;; esac
+[[ $minutes =~ ^[0-9]+$ ]] || exit 2
 app=io.loquara.mobile
 data=/data/data/$app
 service=$app/.dictation.DictationService
