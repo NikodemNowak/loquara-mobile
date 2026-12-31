@@ -13,7 +13,7 @@ struct DictationOrders {
     /// For orders about dictations of which nothing is left.
     private static let maxAge: TimeInterval = 24 * 60 * 60
 
-    let defaults: UserDefaults
+    let defaults: SharedStore
 
     func discard(_ id: UUID, now: Date = .now) {
         give(Order(target: nil, givenAt: now), to: id)
@@ -39,7 +39,7 @@ struct DictationOrders {
     }
 
     func forgetOld(except ids: Set<UUID>, now: Date = .now) {
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.prefix) {
+        for key in defaults.keys where key.hasPrefix(Self.prefix) {
             guard let id = UUID(uuidString: String(key.dropFirst(Self.prefix.count))) else { continue }
             let isOld = order(for: id).map { now.timeIntervalSince($0.givenAt) > Self.maxAge } ?? true
             if isOld, !ids.contains(id) { forget(id) }

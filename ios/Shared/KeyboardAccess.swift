@@ -7,7 +7,7 @@ enum KeyboardAccess {
 
     static var wasSeen: Bool { SharedState.group.defaults.bool(forKey: key) }
 
-    /// Only a keyboard with full access can write to the App Group.
+    /// Only a keyboard with full access can write where the app reads.
     static func leaveWord() {
         if !wasSeen { SharedState.group.defaults.set(true, forKey: key) }
     }

@@ -1,10 +1,11 @@
 import Foundation
 
-/// What the app and the keyboard tell each other through the App Group.
+/// What the app and the keyboard tell each other.
 struct SharedState {
-    static let group = SharedState(defaults: UserDefaults(suiteName: AppGroup.id) ?? .standard)
+    static let group = SharedState(defaults: AppGroup.isAvailable ? groupDefaults : KeychainStore())
+    private static var groupDefaults: UserDefaults { UserDefaults(suiteName: AppGroup.id) ?? .standard }
 
-    let defaults: UserDefaults
+    let defaults: SharedStore
 
     var pending: PendingText { PendingText(defaults: defaults) }
 
@@ -80,7 +81,7 @@ struct SharedState {
     struct Request {
         let key: String
         let maxAge: TimeInterval
-        let defaults: UserDefaults
+        let defaults: SharedStore
 
         func leave(now: Date = .now) {
             defaults.set(now.timeIntervalSince1970, forKey: key)
@@ -103,7 +104,7 @@ struct SharedState {
     struct StartRequest {
         private let request: Request
 
-        fileprivate init(key: String, maxAge: TimeInterval, defaults: UserDefaults) {
+        fileprivate init(key: String, maxAge: TimeInterval, defaults: SharedStore) {
             request = Request(key: key, maxAge: maxAge, defaults: defaults)
         }
 

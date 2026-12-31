@@ -23,6 +23,9 @@ final class DictationController {
     private let settings: SettingsStore
     private let shared: SharedState
     private let activity: LiveActivity?
+    /// Whether a URL may start the microphone without a mark of the keyboard. Only for copies signed without the
+    /// App Group, whose keyboard may have no other way to reach the app.
+    private let trustsURLs: Bool
     private let isActive: @MainActor () -> Bool
     private let clock: () -> Date
     /// The user gave up while the dictation was starting.
@@ -41,6 +44,7 @@ final class DictationController {
         microphone: AudioCapture,
         shared: SharedState,
         activity: LiveActivity?,
+        trustsURLs: Bool = false,
         isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         clock: @escaping () -> Date = { .now }
     ) {
@@ -50,6 +54,7 @@ final class DictationController {
         self.microphone = microphone
         self.shared = shared
         self.activity = activity
+        self.trustsURLs = trustsURLs
         self.isActive = isActive
         self.clock = clock
         microphone.onPaused = { [weak self] in self?.onPaused($0) }
@@ -119,7 +124,12 @@ final class DictationController {
             return obeyKeyboard()
         case AppURL.start.path():
             // Without the keyboard's mark the URL only opens the app.
-            guard let request = shared.keyboardRequest.take() else { return nil }
+            let marked = shared.keyboardRequest.take()
+            Diary.note("app: opened by a URL, marked \(marked != nil)")
+            guard let request = marked ?? (trustsURLs ? SharedState.Start(id: UUID(), target: TextTarget()) : nil)
+            else { return nil }
+            // A keyboard that does not see the running dictation can only ask for another one.
+            if marked == nil, dictation.state.phase == .recording { return finish() }
             shared.startRequest.leave(request)
             return takeRequest()
         default:

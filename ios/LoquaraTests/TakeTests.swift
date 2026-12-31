@@ -237,6 +237,23 @@ final class LiveSignalTests: XCTestCase {
         XCTAssertTrue(app.isAlive)
     }
 
+    func testRelayReplacesTheSharedFile() {
+        let name = "io.loquara.tests." + UUID().uuidString
+        let app = LiveSignal(file: file, relay: SignalRelay(name: name))
+        let keyboard = LiveSignal(file: Sandbox().folder.appending(path: "signal"), relay: SignalRelay(name: name))
+        XCTAssertFalse(keyboard.isAlive)
+        app.beat()
+        XCTAssertTrue(keyboard.isAlive)
+        XCTAssertFalse(keyboard.isAlive(at: .now + LiveSignal.patience + 0.1))
+        var seen: UInt32 = 0
+        app.add([0, 1])
+        XCTAssertEqual(keyboard.levels(after: &seen), [0, 1])
+        XCTAssertEqual(keyboard.levels(after: &seen), [])
+        app.add([.nan, 7, -1, 0, 1, 1])
+        XCTAssertEqual(keyboard.levels(after: &seen), [0, 0, 1, 1], "older ones are gone")
+        XCTAssertEqual(keyboard.levelCount, 8)
+    }
+
     func testClosedAppIsNoticed() {
         let app = LiveSignal(file: file)
         let keyboard = LiveSignal(file: file)

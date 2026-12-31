@@ -13,7 +13,7 @@ enum Screen: Hashable {
 final class AppModel {
     static let shared = AppModel()
 
-    let settings = SettingsStore()
+    let settings = AppModel.openSettings()
     let notes: NoteStore
     let packs: LanguagePacks
     let dictation: Dictation
@@ -51,16 +51,14 @@ final class AppModel {
             settings: settings,
             microphone: Microphone(),
             shared: state,
-            activity: LiveActivity()
+            activity: LiveActivity(),
+            trustsURLs: !AppGroup.isAvailable
         )
         informKeyboard()
         observeSystem()
         takeKeyboardNotes()
         recoverRecordings()
     }
-
-    /// Without the App Group the keyboard and the app cannot reach each other: only the clipboard is left.
-    var reachesKeyboard: Bool { AppGroup.isAvailable }
 
     func delete(_ note: Note) {
         notes.delete(note.id)
@@ -138,6 +136,15 @@ final class AppModel {
 
     private func releaseModel() {
         Task { await dictation.unloadIfIdle() }
+    }
+
+    private static func openSettings() -> SettingsStore {
+        // iOS keeps the keychain of a deleted app, but a new one begins anew.
+        let file = SettingsStore.groupFile.path(percentEncoded: false)
+        if !AppGroup.isAvailable, !FileManager.default.fileExists(atPath: file) {
+            KeychainStore().removeAll()
+        }
+        return SettingsStore()
     }
 
     private static func openNotes(_ file: URL) -> NoteStore {

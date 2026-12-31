@@ -7,7 +7,10 @@ import os
 /// Nothing orders what one process writes and the other reads. For the levels that means a wrong bar in the
 /// wave at worst. The sign of life decides more, so it is written twice and counts only if both agree.
 final class LiveSignal: @unchecked Sendable {
-    static let group = LiveSignal(file: AppGroup.container.appending(path: "signal"))
+    static let group = LiveSignal(
+        file: AppGroup.container.appending(path: "signal"),
+        relay: AppGroup.isAvailable ? nil : SignalRelay()
+    )
 
     /// Without a sign of life for this long the app was closed or suspended.
     static let patience: TimeInterval = 3
@@ -17,11 +20,14 @@ final class LiveSignal: @unchecked Sendable {
     private static let levelsOffset = 24
     private static let size = levelsOffset + capacity * MemoryLayout<Float>.size
 
+    /// Takes the place of the file if the processes share none.
+    private let relay: SignalRelay?
     private let memory: UnsafeMutableRawPointer
     private let lock = NSLock()
     private var heart: DispatchSourceTimer?
 
-    init(file: URL) {
+    init(file: URL, relay: SignalRelay? = nil) {
+        self.relay = relay
         let path = file.path(percentEncoded: false)
         let descriptor = open(path, O_RDWR | O_CREAT, 0o600)
         defer { if descriptor >= 0 { close(descriptor) } }
@@ -41,13 +47,18 @@ final class LiveSignal: @unchecked Sendable {
     var isAlive: Bool { isAlive(at: .now) }
 
     func isAlive(at now: Date) -> Bool {
+        if let relay { return Self.isFresh(relay.heart, at: now) }
         // The next try succeeds unless the app was closed in the middle of writing.
         for _ in 0..<3 {
             let bits = memory.load(as: UInt64.self)
             guard ~bits == memory.load(fromByteOffset: Self.checkOffset, as: UInt64.self) else { continue }
-            return abs(now.timeIntervalSince1970 - Double(bitPattern: bits)) < Self.patience
+            return Self.isFresh(bits, at: now)
         }
         return false
+    }
+
+    private static func isFresh(_ bits: UInt64, at now: Date) -> Bool {
+        abs(now.timeIntervalSince1970 - Double(bitPattern: bits)) < patience
     }
 
     func startBeating() {
@@ -71,15 +82,17 @@ final class LiveSignal: @unchecked Sendable {
 
     func beat(at now: Date = .now) {
         let bits = now.timeIntervalSince1970.bitPattern
+        relay?.heart = bits
         memory.storeBytes(of: bits, as: UInt64.self)
         memory.storeBytes(of: ~bits, toByteOffset: Self.checkOffset, as: UInt64.self)
     }
 
     /// How many levels were ever added.
-    var levelCount: UInt32 { memory.load(fromByteOffset: Self.countOffset, as: UInt32.self) }
+    var levelCount: UInt32 { relay?.levelCount ?? memory.load(fromByteOffset: Self.countOffset, as: UInt32.self) }
 
     /// Call from one thread.
     func add(_ levels: [Float]) {
+        if let relay { return relay.add(levels) }
         var count = levelCount
         for level in levels {
             memory.storeBytes(of: level, toByteOffset: Self.offset(of: count), as: Float.self)
@@ -90,6 +103,7 @@ final class LiveSignal: @unchecked Sendable {
 
     /// The levels after the first `seen` ones, as far as they are still there. Counts them as seen.
     func levels(after seen: inout UInt32) -> [Float] {
+        if let relay { return relay.levels(after: &seen) }
         let count = levelCount
         let new = min(count &- seen, UInt32(Self.capacity))
         seen = count

@@ -99,12 +99,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     }
 
     func pasteLastNote() {
-        if AppGroup.isAvailable {
-            router.insertLast()
-        } else if let text = UIPasteboard.general.string {
-            // Without a shared container the clipboard is the only link to the app.
-            insertDictated(text)
-        }
+        guard !router.insertLast(), !AppGroup.isAvailable, let text = UIPasteboard.general.string else { return }
+        // Without word from the app the clipboard is the only link to it.
+        insertDictated(text)
     }
 
     func insert(_ text: String) {

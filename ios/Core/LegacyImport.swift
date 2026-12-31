@@ -6,7 +6,7 @@ import os
 @MainActor
 struct LegacyImport {
     let container: URL
-    let defaults: UserDefaults
+    let defaults: SharedStore
 
     private struct HistoryItem: Decodable {
         let text: String

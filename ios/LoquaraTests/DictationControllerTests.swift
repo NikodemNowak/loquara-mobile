@@ -350,6 +350,25 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(shared.pending.take(at: field), "Hello.")
     }
 
+    /// The keyboard of a copy without the App Group may be unable to leave a mark.
+    func testTrustedURLStartsAndFinishes() async {
+        let controller = DictationController(
+            dictation: dictation,
+            packs: packs,
+            settings: settings,
+            microphone: microphone,
+            shared: shared,
+            activity: nil,
+            trustsURLs: true,
+            isActive: { true }
+        )
+        await controller.open(AppURL.start)?.value
+        XCTAssertEqual(dictation.state.phase, .recording)
+        microphone.hear()
+        await controller.open(AppURL.start)?.value
+        XCTAssertEqual(notes.notes.map(\.text), ["Hello."])
+    }
+
     func testKeyboardIsRememberedUntilTheAppIsActive() async {
         isActive = false
         shared.keyboardRequest.leave(request)

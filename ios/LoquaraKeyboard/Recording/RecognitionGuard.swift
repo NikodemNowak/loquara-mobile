@@ -10,7 +10,7 @@ struct RecognitionGuard {
     static let silenceLasts: TimeInterval = 86_400
 
     private static let key = "keyboardRecognition"
-    let defaults: UserDefaults
+    let defaults: SharedStore
     /// An update of the app or of iOS gives the keyboard another chance.
     var version = [
         Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "",

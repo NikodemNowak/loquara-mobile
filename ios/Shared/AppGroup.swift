@@ -14,7 +14,8 @@ enum AppGroup {
             .first(where: isAccessible) ?? declaredID
     }()
 
-    /// False when the app was signed without the App Group.
+    /// False when the app was signed without the App Group. Then `KeychainStore` and `SignalRelay` do the most
+    /// important things, but the keyboard has no language packs and leaves the recording to the app.
     static var isAvailable: Bool { isAccessible(id) }
 
     static let container: URL =

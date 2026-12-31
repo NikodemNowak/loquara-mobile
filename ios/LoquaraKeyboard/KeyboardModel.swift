@@ -43,7 +43,8 @@ final class KeyboardModel {
 
     func refresh() {
         readStatus()
-        hasNote = shared.lastNote != nil
+        // Without word from the app the note may still be in the clipboard.
+        hasNote = shared.lastNote != nil || (hasFullAccess && shared.languages.isEmpty)
         hasPendingText = shared.pending.isWaiting()
         languages = shared.languages
         settings.reload()

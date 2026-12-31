@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os
 
-/// A small file in the App Group, because the keyboard switches the language too.
+/// A small file in the App Group, or a value in the `KeychainStore`, because the keyboard switches the language too.
 @MainActor
 @Observable
 final class SettingsStore {
@@ -11,10 +11,22 @@ final class SettingsStore {
     private(set) var value: Settings
     @ObservationIgnored var onChange: (Settings) -> Void = { _ in }
     private let file: URL
+    /// Takes the place of the file if the processes share none.
+    private let store: SharedStore?
+    private static let storeKey = "settings"
 
-    init(file: URL = SettingsStore.groupFile) {
+    /// The settings of the app and the keyboard.
+    convenience init() {
+        self.init(file: Self.groupFile, store: AppGroup.isAvailable ? nil : SharedState.group.defaults)
+    }
+
+    init(file: URL, store: SharedStore? = nil) {
         self.file = file
-        value = Self.read(file) ?? Settings()
+        self.store = store
+        let kept = Self.read(file)
+        value = Self.read(store) ?? kept ?? Settings()
+        // From a version that had only the file.
+        if let store, kept != nil, Self.read(store) == nil { Self.write(value, to: store) }
     }
 
     func update(_ change: (Settings) -> Settings) {
@@ -23,6 +35,7 @@ final class SettingsStore {
         let next = change(value)
         guard next != value else { return }
         set(next)
+        if let store { Self.write(next, to: store) }
         do {
             try FileManager.default.createDirectory(
                 at: file.deletingLastPathComponent(),
@@ -36,12 +49,20 @@ final class SettingsStore {
     }
 
     func reload() {
-        if let stored = Self.read(file), stored != value { set(stored) }
+        if let stored = Self.read(store) ?? Self.read(file), stored != value { set(stored) }
     }
 
     private func set(_ settings: Settings) {
         value = settings
         onChange(settings)
+    }
+
+    private static func read(_ store: SharedStore?) -> Settings? {
+        store?.data(forKey: storeKey).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
+    }
+
+    private static func write(_ settings: Settings, to store: SharedStore) {
+        store.set(try? JSONEncoder().encode(settings), forKey: storeKey)
     }
 
     private static func read(_ file: URL) -> Settings? {

@@ -85,10 +85,13 @@ final class DictationRouter {
         model.refresh()
     }
 
-    /// The user asks for the text, so it may go anywhere.
-    func insertLast() {
-        if let text = shared.pending.takeAnywhere() ?? shared.lastNote { host?.insertDictated(text) }
+    /// The user asks for the text, so it may go anywhere. False if there is none.
+    @discardableResult
+    func insertLast() -> Bool {
+        let text = shared.pending.takeAnywhere() ?? shared.lastNote
+        if let text { host?.insertDictated(text) }
         model.refresh()
+        return text != nil
     }
 
     private var here: TextTarget { TextTarget(keyboard: appearance, document: host?.document) }

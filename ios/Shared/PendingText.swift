@@ -17,7 +17,7 @@ struct PendingText {
 
     private static let offerKey = "pendingText"
     private static let expectedKey = "pendingTextExpected"
-    let defaults: UserDefaults
+    let defaults: SharedStore
 
     /// Where the text of the dictation that runs is wanted; nil if it only makes a note.
     var expected: TextTarget? { read(Self.expectedKey) }

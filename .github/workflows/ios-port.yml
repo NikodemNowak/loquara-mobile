@@ -5,10 +5,16 @@ on:
 concurrency: { group: ios-port, cancel-in-progress: true }
 jobs:
   sim:
+    strategy:
+      fail-fast: false
+      matrix:
+        # As sideloading tools sign it: no App Group, but one keychain for the app and its extensions.
+        link: [group, keychain]
     runs-on: xcode-27
     env:
       # The C code of the core otherwise targets the newest iOS.
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+      LINK: ${{ matrix.link }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +37,13 @@ jobs:
           git diff > qa-out/format.patch; git checkout -- ios
       - name: Build
         run: |
-          cd ios && xcodegen generate -s qa.yml
+          cd ios
+          if [ "$LINK" = keychain ]; then
+            for E in */*.entitlements; do
+              /usr/libexec/PlistBuddy -c "Delete :com.apple.security.application-groups" -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string TESTTEAM12.*" $E; cat $E
+            done
+          fi
+          xcodegen generate -s qa.yml
           xcrun simctl list runtimes; xcrun simctl list devicetypes | grep "iPhone 17"
           for RUNTIME in $(xcrun simctl list runtimes -j | python3 -c "import json,sys;print(*[r['identifier'] for r in sorted(json.load(sys.stdin)['runtimes'],key=lambda r:[int(n) for n in r['version'].split('.')],reverse=True) if r['isAvailable'] and r['platform']=='iOS'])"); do
             UDID=$(xcrun simctl create "QA iPhone 17 Pro" "iPhone 17 Pro" $RUNTIME) && echo "Testing on $RUNTIME" && break
@@ -61,7 +73,7 @@ jobs:
         run: bash ios/qa.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: qa, path: qa-out }
+        with: { name: "qa-${{ matrix.link }}", path: qa-out }
   memory:
     runs-on: macos-latest
     steps:
