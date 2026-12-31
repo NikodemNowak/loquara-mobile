@@ -1,0 +1,93 @@
+# Times the speech engine with and without bench/engine.patch on ARM processors, in turns, and checks that the output
+# is the same.
+name: Engine on ARM
+
+on:
+  push:
+    branches: [engine-arm-bench]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-arm-bench
+  cancel-in-progress: true
+
+env:
+  AUDIO: https://raw.githubusercontent.com/NikodemNowak/loquara-mobile/19a535126b3e9d687dd856090f054bb7e511d95c/crates/loquara-core/tests/audio
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the processor
+        run: |
+          uname -a
+          test "$(uname -m)" = arm64 || test "$(uname -m)" = aarch64
+          sysctl hw.optional.arm hw.nperflevels hw.perflevel0 2>/dev/null || lscpu
+      - uses: actions/checkout@v4
+        with:
+          path: bench
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: dkaraush/tinyasr
+          ref: c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+          path: old
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/models/
+            /models/pl-cs-sk.tzf.gz
+            /models/en-es-it-pt.tzf.gz
+            /models/fr-de.tzf.gz
+            /models/silero_vad.onnx.gz
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Models and recordings
+        run: |
+          mkdir data
+          for m in pl-cs-sk.tzf en-es-it-pt.tzf fr-de.tzf silero_vad.onnx; do
+            gunzip -c "old/models/$m.gz" > "data/$m"
+          done
+          for l in pl en de; do
+            curl -fsSL --retry 5 "$AUDIO/$l.wav" -o "data/$l.wav"
+          done
+          shasum -a 256 -c <<'SUMS'
+          02e1bb36f8d9ff757b55cf98b8872bf0e9b13251f2fed0586461729770d8eabf  data/pl.wav
+          440b5e4f8398acbb58b8948207f1c0cfbc7428707c2b93820671d4d82e4402ef  data/en.wav
+          23857d9d691bf9f915b9be47f2ef10d0ac53fb6bb874a26d7c282fd868f8fb6e  data/de.wav
+          SUMS
+      - name: Build both
+        run: |
+          rm -r old/models
+          cp -R old new
+          (cd new && git apply ../bench/bench/engine.patch)
+          mkdir -p old/examples
+          cp new/examples/compare.rs old/examples/
+          (cd old && cargo build --release --example compare)
+          (cd new && cargo build --release --example compare)
+      - name: Kernel tests
+        working-directory: new
+        run: |
+          cargo test --release
+          for k in neon dot i8mm sme2; do
+            TINYASR_KERNEL=$k cargo test --release --lib kernels -- --nocapture
+          done
+      - name: Compare
+        run: node bench/bench/arm.mjs old/target/release/examples/compare new/target/release/examples/compare data 10
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-arm-bench-${{ matrix.os }}
+          path: |
+            arm.md
+            arm.json

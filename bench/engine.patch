@@ -1,0 +1,1011 @@
+diff --git a/examples/compare.rs b/examples/compare.rs
+new file mode 100644
+index 0000000..bd85a25
+--- /dev/null
++++ b/examples/compare.rs
+@@ -0,0 +1,94 @@
++//! Recognizes one recording again and again and prints what it cost, to compare two revisions of the engine: build this
++//! file against both and run them in turns (`.github/workflows/arm.yml` does).
++//!
++//! compare <live|full> <model.tzf> <silero_vad.onnx> <16 kHz mono 16-bit .wav> <language> <threads> <passes>
++//!
++//! First `load\t<cpu ms>\t<wall ms>`, the time to load the models, then one line per pass:
++//! `<cpu ms>\t<wall ms>\t<M cycles>\t<M instructions>\t<text>` (cycles and instructions on macOS, else 0).
++//!
++//! `live` hands over 100 ms at a time as fast as it is taken. The session's clock stands still, so every pass
++//! re-decodes at the same places, however fast the machine is.
++
++use tinyasr::{DEFAULT_BEAM, Event, Models, Options, Session, Transcription, Word};
++
++#[cfg(unix)]
++fn cpu_ms() -> f64 {
++    #[repr(C)]
++    struct Timespec {
++        s: core::ffi::c_long,
++        ns: core::ffi::c_long,
++    }
++    unsafe extern "C" {
++        fn clock_gettime(id: i32, t: *mut Timespec) -> i32;
++    }
++    const PROCESS_CPU: i32 = if cfg!(target_vendor = "apple") { 12 } else { 2 };
++    let mut t = Timespec { s: 0, ns: 0 };
++    // SAFETY: t is a timespec of a 64-bit system.
++    unsafe { clock_gettime(PROCESS_CPU, &mut t) };
++    t.s as f64 * 1e3 + t.ns as f64 / 1e6
++}
++
++#[cfg(not(unix))]
++fn cpu_ms() -> f64 {
++    0.0
++}
++
++/// (cycles, instructions) of this process so far.
++#[cfg(target_os = "macos")]
++fn counters() -> (u64, u64) {
++    unsafe extern "C" {
++        fn proc_pid_rusage(pid: i32, flavor: i32, buf: *mut u64) -> i32;
++    }
++    // rusage_info_v4 (<sys/resource.h>): a 16-byte uuid, then u64 fields; ri_instructions is the 30th, ri_cycles the 31st
++    let mut b = [0u64; 64];
++    // SAFETY: the buffer is larger than rusage_info_v4 (296 bytes).
++    let r = unsafe { proc_pid_rusage(std::process::id() as i32, 4, b.as_mut_ptr()) };
++    if r == 0 { (b[2 + 30], b[2 + 29]) } else { (0, 0) }
++}
++
++#[cfg(not(target_os = "macos"))]
++fn counters() -> (u64, u64) {
++    (0, 0)
++}
++
++fn main() {
++    let a: Vec<String> = std::env::args().skip(1).collect();
++    let [mode, model, vad, wav, lang, threads, passes] = &a[..] else {
++        eprintln!("compare <live|full> <model.tzf> <silero_vad.onnx> <16 kHz mono 16-bit .wav> <language> <threads> <passes>");
++        std::process::exit(2);
++    };
++    let audio: Vec<f32> = std::fs::read(wav).expect("wav")[44..].chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).collect();
++    let (c0, t0) = (cpu_ms(), std::time::Instant::now());
++    let mut models = Models::load_file(model, vad).expect("model");
++    println!("load\t{:.2}\t{:.2}", cpu_ms() - c0, t0.elapsed().as_secs_f64() * 1e3);
++    models.set_threads(threads.parse().expect("threads"));
++    for _ in 0..passes.parse::<usize>().expect("passes") {
++        let (c0, k0, t0) = (cpu_ms(), counters(), std::time::Instant::now());
++        let mut words: Vec<Word> = Vec::new();
++        let mut shown = 0u64; // a hash of everything a live session reported, in order
++        if mode == "live" {
++            let mut s = Session::new(&models, lang, Options { clock: Some(Box::new(|| 0.0)), ..Default::default() }).expect("session");
++            let mut take = |events: Vec<Event>| {
++                for e in events {
++                    format!("{e:?}").bytes().for_each(|b| shown = (shown ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
++                    if let Event::Commit(w) = e {
++                        words.extend(w);
++                    }
++                }
++            };
++            audio.chunks(1600).for_each(|x| take(s.push(x)));
++            take(s.finish());
++        } else {
++            let mut t = Transcription::new(&models, lang, DEFAULT_BEAM).expect("transcription");
++            t.push(&audio);
++            t.finish();
++            words.extend(t.by_ref().flatten());
++        }
++        let (c1, k1) = (cpu_ms(), counters());
++        let text: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
++        println!("{:.2}\t{:.2}\t{:.1}\t{:.1}\t{}", c1 - c0, t0.elapsed().as_secs_f64() * 1e3, (k1.0 - k0.0) as f64 / 1e6, (k1.1 - k0.1) as f64 / 1e6, text.join(" "));
++        if std::env::var_os("SHOWN").is_some() {
++            println!("shown {shown:016x}");
++        }
++    }
++}
+diff --git a/src/cores.rs b/src/cores.rs
+new file mode 100644
+index 0000000..c42f38e
+--- /dev/null
++++ b/src/cores.rs
+@@ -0,0 +1,95 @@
++//! What the system knows about cores: how many fast ones there are, and (Apple) the quality-of-service class that decides
++//! which kind of core a thread gets.
++
++/// The number of fast cores: the Apple performance cores, or on Linux and Android the cores with at least half the
++/// capacity of the fastest one (a phone's prime and big cores, not its little ones). None where the system does not
++/// say. More threads than this ([`crate::Models::set_threads`]) put work on slow cores, which the fast ones then wait for.
++pub fn fast_cores() -> Option<usize> {
++    imp::fast_cores()
++}
++
++#[cfg(target_vendor = "apple")]
++#[allow(unsafe_code)]
++mod imp {
++    unsafe extern "C" {
++        fn sysctlbyname(name: *const core::ffi::c_char, old: *mut core::ffi::c_void, oldlen: *mut usize, new: *const core::ffi::c_void, newlen: usize) -> i32;
++        fn qos_class_self() -> u32;
++        fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
++    }
++
++    pub fn fast_cores() -> Option<usize> {
++        let mut v = 0i32;
++        let mut n = size_of::<i32>();
++        // SAFETY: v holds n bytes; sysctlbyname writes at most n.
++        let r = unsafe { sysctlbyname(c"hw.perflevel0.logicalcpu".as_ptr(), (&raw mut v).cast(), &mut n, core::ptr::null(), 0) };
++        (r == 0 && v > 0).then_some(v as usize)
++    }
++
++    /// This thread's quality-of-service class (0: none).
++    pub fn qos() -> u32 {
++        // SAFETY: no arguments; reads the calling thread's own state.
++        unsafe { qos_class_self() }
++    }
++
++    /// Gives this thread the class `qos` said of another one.
++    pub fn set_qos(class: u32) {
++        if class != 0 {
++            // SAFETY: changes the calling thread alone; a class it does not take is an error code, and changes nothing.
++            unsafe { pthread_set_qos_class_self_np(class, 0) };
++        }
++    }
++}
++
++#[cfg(any(target_os = "linux", target_os = "android"))]
++mod imp {
++    pub fn fast_cores() -> Option<usize> {
++        let all = |file: &str| -> Vec<u64> {
++            (0..256)
++                .map_while(|c| std::path::Path::new(&format!("/sys/devices/system/cpu/cpu{c}")).exists().then_some(c))
++                .filter_map(|c| std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{c}/{file}")).ok()?.trim().parse().ok())
++                .collect()
++        };
++        super::fast(&all("cpu_capacity")).or_else(|| super::fast(&all("cpufreq/cpuinfo_max_freq")))
++    }
++}
++
++#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
++mod imp {
++    pub fn fast_cores() -> Option<usize> {
++        None
++    }
++}
++
++#[cfg(not(target_vendor = "apple"))]
++mod no_qos {
++    pub fn qos() -> u32 {
++        0
++    }
++    pub fn set_qos(_: u32) {}
++}
++
++#[cfg(target_vendor = "apple")]
++pub(crate) use imp::{qos, set_qos};
++#[cfg(not(target_vendor = "apple"))]
++pub(crate) use no_qos::{qos, set_qos};
++
++/// How many of `speeds` are at least half the highest.
++#[cfg_attr(not(any(target_os = "linux", target_os = "android", test)), allow(dead_code))]
++fn fast(speeds: &[u64]) -> Option<usize> {
++    let max = *speeds.iter().max()?;
++    (max > 0).then(|| speeds.iter().filter(|&&s| 2 * s >= max).count())
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn fast_cores() {
++        use super::fast;
++        assert_eq!(fast(&[]), None);
++        assert_eq!(fast(&[1024; 4]), Some(4));
++        assert_eq!(fast(&[250, 250, 250, 250, 780, 780, 780, 1024]), Some(4));
++        // whatever this machine says, asking never fails
++        assert!(super::fast_cores().is_none_or(|n| n > 0));
++        super::set_qos(super::qos());
++    }
++}
+diff --git a/src/kernels.rs b/src/kernels.rs
+index 3d3684f..5afe7ef 100644
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -1344,6 +1344,12 @@ pub fn tanh(x: f32) -> f32 {
+ 
+ // ---------------------------------------------------------------------------------------------- integer weights
+ //
++#[path = "pack.rs"]
++mod pack;
++#[cfg(all(target_arch = "aarch64", feature = "std"))]
++#[path = "sme.rs"]
++mod sme;
++
+ // `Quant`: weights as int4 (two per byte, as in the file) or int8 codes with one f32 scale per `group` weights of a row,
+ // repacked at load into panels of 8 output rows that every integer kernel reads directly:
+ //
+@@ -1390,8 +1396,8 @@ const RPMAX: usize = 4;
+ /// Lanes of a 2 x 2 result block (row offset, output offset), the `smmla` order: every pair-layout kernel hands it back.
+ const MMLA_LANES: [(usize, usize); 4] = [(0, 0), (0, 1), (1, 0), (1, 1)];
+ 
+-/// The integer kernel of this CPU. std builds: TINYASR_KERNEL=f32|scalar|neon|dot|i8mm forces one (for tests;
+-/// one the CPU lacks is ignored); INT8_DOT=0 is TINYASR_KERNEL=f32.
++/// The integer kernel of this CPU. std builds: TINYASR_KERNEL=f32|scalar|neon|dot|i8mm|sme2 forces one (for tests;
++/// one the CPU lacks is ignored; sme2: `sdot` for what is too small for the matrix unit); INT8_DOT=0 is TINYASR_KERNEL=f32.
+ pub fn path() -> Path {
+     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+     return Path::Wasm;
+@@ -1410,6 +1416,7 @@ pub fn path() -> Path {
+                 Ok("neon") => return Path::Neon,
+                 Ok("dot") if dot => return Path::Dot,
+                 Ok("i8mm") if mmla && dot => return Path::Mmla,
++                Ok("sme2") if dot && sme::usable() => return Path::Dot,
+                 _ => {}
+             }
+             // On Apple Silicon, sdot matches smmla's peak int8 MACs/cycle without row-pair interleaving or m=1 waste.
+@@ -1555,6 +1562,11 @@ enum Lay {
+     Dot4,
+ }
+ 
++/// The layout of the path that multiplies on this CPU.
++fn layout() -> Lay {
++    if path() == Path::Dot { Lay::Dot4 } else { Lay::Pair }
++}
++
+ impl Lay {
+     /// Outputs per panel.
+     fn width(self) -> usize {
+@@ -1583,8 +1595,7 @@ impl Quant {
+     /// From codes (int8 values, or int4 in -8..=7) and the scale of each (row, group); `group` divides k and is a
+     /// multiple of 16.
+     pub fn new(n: usize, k: usize, group: usize, int4: bool, code: impl Fn(usize, usize) -> i8, scale: impl Fn(usize, usize) -> f32) -> Quant {
+-        let lay = if path() == Path::Dot { Lay::Dot4 } else { Lay::Pair };
+-        Quant::with_layout(n, k, group, int4, lay, code, scale)
++        Quant::with_layout(n, k, group, int4, layout(), code, scale)
+     }
+ 
+     /// `lay`: the layout of the path that will multiply it.
+@@ -2032,8 +2043,18 @@ impl Quant {
+ 
+     /// `rows` activation rows (`q`, `sa`) x output panels jp0..jp1 into `out` (row r, column j at r * stride + j - c0).
+     #[allow(clippy::too_many_arguments)]
+-    #[inline(never)]
+     fn block4(&self, q: &[i8], sa: &[f32], rows: usize, jp0: usize, jp1: usize, bias: &[f32], out: &mut [f32], c0: usize, stride: usize) {
++        #[cfg(all(target_arch = "aarch64", feature = "std"))]
++        if sme::on() && sme::block4(self, q, sa, rows, jp0, jp1, bias, out, c0, stride) {
++            return;
++        }
++        self.block4_neon(q, sa, rows, jp0, jp1, bias, out, c0, stride);
++    }
++
++    /// `block4` on the `sdot` kernels (portable elsewhere).
++    #[allow(clippy::too_many_arguments)]
++    #[inline(never)]
++    fn block4_neon(&self, q: &[i8], sa: &[f32], rows: usize, jp0: usize, jp1: usize, bias: &[f32], out: &mut [f32], c0: usize, stride: usize) {
+         let (n, k, g) = (self.n, self.k, self.group);
+         let ng = k / g;
+         let pb = self.panel_bytes();
+diff --git a/src/lib.rs b/src/lib.rs
+index 1928d30..0da6fd1 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -44,6 +44,8 @@ extern crate alloc;
+ 
+ mod compat;
+ mod context;
++#[cfg(feature = "std")]
++mod cores;
+ mod fbank;
+ mod kernels;
+ pub mod lid;
+@@ -68,6 +70,8 @@ use alloc::string::String;
+ use alloc::vec::Vec;
+ 
+ pub use context::DEFAULT_CONTEXT_SCORE;
++#[cfg(feature = "std")]
++pub use cores::fast_cores;
+ pub use file::Transcription;
+ pub use session::Session;
+ pub use vad::{Vad, VadState};
+@@ -201,7 +205,8 @@ impl Models {
+ 
+     /// Run the bigger steps on up to `threads` threads (1, the default: only the calling one). The extra threads
+     /// start on first use, from the thread that calls in, and inherit its CPU affinity (Linux, Android): pin that
+-    /// thread to the cores you want them on. Results are the same for any number of threads.
++    /// thread to the cores you want them on. On Apple systems they work at the quality of service of the thread that
++    /// calls in. A good number is at most [`fast_cores`]. Results are the same for any number of threads.
+     #[cfg(feature = "std")]
+     pub fn set_threads(&mut self, threads: usize) {
+         self.exec = (threads > 1).then(|| alloc::sync::Arc::new(par::Exec::Pool(par::Pool::new(threads))));
+diff --git a/src/model.rs b/src/model.rs
+index d9b2588..20901c4 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -128,8 +128,17 @@ impl Data<'_> {
+                 let k: usize = dims[1..].iter().product();
+                 let mut out = Vec::with_capacity(n * k);
+                 for r in 0..n {
+-                    for c in 0..k {
+-                        out.push(q.value(r, c));
++                    // a group at a time: one scale, and (int4) whole bytes
++                    for c0 in (0..k).step_by(q.group) {
++                        let (s, len, i) = (q.scale(r, c0), q.group.min(k - c0), r * q.row + c0);
++                        if q.bits == 8 {
++                            out.extend(q.raw[i..i + len].iter().map(|&b| b as i8 as f32 * s));
++                        } else if i % 2 == 0 && len % 2 == 0 {
++                            let nib = |v: u8| (v as i32 - 8) as f32 * s;
++                            out.extend(q.raw[i / 2..(i + len) / 2].iter().flat_map(|&b| [nib(b & 15), nib(b >> 4)]));
++                        } else {
++                            out.extend((c0..c0 + len).map(|c| q.value(r, c)));
++                        }
+                     }
+                 }
+                 out
+@@ -453,7 +462,7 @@ impl<'a> Tensors<'a> {
+         let w = match data {
+             // integer weights stay integer (int4 packed two per byte) when the groups tile the row in steps of 16
+             Data::Int(q) if q.row == kk && q.group % 16 == 0 => {
+-                Weight::Int(Quant::new(rows, kk, q.group, q.bits == 4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group)))
++                Weight::Int(Quant::from_file(rows, kk, q.group, q.bits == 4, &q.raw, &q.scale))
+             }
+             data => Weight::F32(Packed::from_rows(&data.f32(&d), rows, kk)),
+         };
+@@ -1634,7 +1643,7 @@ impl Model {
+         }
+         let dec_emb = match demb {
+             Data::Int(q) if q.per_row(dec_dim) => Emb::I8 {
+-                q: (0..dd[0] * dec_dim).map(|i| q.code(i / dec_dim, i % dec_dim)).collect(),
++                q: q.raw[..dd[0] * dec_dim].iter().map(|&b| b as i8).collect(), // `per_row`: int8, no padding
+                 s: (0..dd[0]).map(|r| q.scale(r, 0)).collect(),
+                 d: dec_dim,
+             },
+diff --git a/src/pack.rs b/src/pack.rs
+new file mode 100644
+index 0000000..5f01dd7
+--- /dev/null
++++ b/src/pack.rs
+@@ -0,0 +1,100 @@
++//! Integer weights from the model file into the panels of the integer kernels (`Quant`), whole words at a time. The same
++//! bytes as `Quant::with_layout` makes one weight at a time, which took longer than recognizing a few seconds of speech.
++
++use super::{Lay, Quant};
++use alloc::vec;
++
++/// 8 int4 codes as in the file (4 bytes, the low nibble first, offset by 8) -> 4 bytes: byte i holds code i in its low
++/// nibble and code i + 4 in its high one, two's complement.
++#[inline(always)]
++fn nibbles8(b: [u8; 4]) -> [u8; 4] {
++    let w = u32::from_le_bytes(b) ^ 0x8888_8888; // offset 8 -> two's complement
++    let (even, odd) = (w & 0x0f0f_0f0f, (w >> 4) & 0x0f0f_0f0f); // codes 0, 2, 4, 6 and 1, 3, 5, 7
++    let pair = |v: u32| (v | (v >> 12)) & 0xffff; // codes (0, 4) and (2, 6) each in a byte
++    let apart = |v: u32| (v | (v << 8)) & 0x00ff_00ff;
++    (apart(pair(even)) | (apart(pair(odd)) << 8)).to_le_bytes()
++}
++
++/// 16 int4 codes as in the file -> 8 bytes: byte i holds code i in its low nibble and code i + 8 in its high one.
++#[inline(always)]
++fn nibbles16(b: [u8; 8]) -> [u8; 8] {
++    let w = u64::from_le_bytes(b) ^ 0x8888_8888_8888_8888;
++    let (even, odd) = (w & 0x0f0f_0f0f_0f0f_0f0f, (w >> 4) & 0x0f0f_0f0f_0f0f_0f0f);
++    let pair = |v: u64| (v | (v >> 28)) & 0xffff_ffff;
++    let apart = |v: u64| {
++        let v = (v | (v << 16)) & 0x0000_ffff_0000_ffff;
++        (v | (v << 8)) & 0x00ff_00ff_00ff_00ff
++    };
++    (apart(pair(even)) | (apart(pair(odd)) << 8)).to_le_bytes()
++}
++
++/// One output's codes (`src`, N bytes a step) into its lane of a panel: bytes `lane .. lane + N` of every `step`.
++#[inline(always)]
++fn lane<const N: usize>(dst: &mut [u8], step: usize, lane: usize, src: &[u8], f: impl Fn([u8; N]) -> [u8; N]) {
++    for (d, s) in dst.chunks_exact_mut(step).zip(src.chunks_exact(N)) {
++        d[lane..lane + N].copy_from_slice(&f(s.try_into().unwrap()));
++    }
++}
++
++impl Quant {
++    /// `Quant::new` from the codes as the file has them, n rows of k (`raw`: int8, or int4 offset by 8, two per byte, the
++    /// low nibble first), and their scales (n x k / group).
++    pub fn from_file(n: usize, k: usize, group: usize, int4: bool, raw: &[u8], scale: &[f32]) -> Quant {
++        Quant::from_file_as(n, k, group, int4, super::layout(), raw, scale)
++    }
++
++    pub(super) fn from_file_as(n: usize, k: usize, group: usize, int4: bool, lay: Lay, raw: &[u8], scale: &[f32]) -> Quant {
++        assert!(n > 0 && group > 0 && group % 16 == 0 && k % group == 0);
++        const WD: usize = 8; // outputs per panel, in both layouts
++        let row = if int4 { k / 2 } else { k };
++        let (ng, np, pb) = (k / group, n.div_ceil(WD), row * WD);
++        assert!(lay.width() == WD && raw.len() >= n * row && scale.len() >= n * ng);
++        let mut w = vec![0u8; np * pb];
++        let mut s = vec![0f32; np * ng * WD];
++        let by = if int4 { 1.0 / 16.0 } else { 1.0 }; // exact
++        for j in 0..n {
++            let (jp, o) = (j / WD, j % WD);
++            let (panel, src) = (&mut w[jp * pb..(jp + 1) * pb], &raw[j * row..(j + 1) * row]);
++            match (lay, int4) {
++                (Lay::Dot4, true) => lane(panel, 32, 4 * o, src, nibbles8),
++                (Lay::Dot4, false) => lane::<4>(panel, 32, 4 * o, src, |b| b),
++                (Lay::Pair, true) => lane(panel, 64, 8 * o, src, nibbles16),
++                (Lay::Pair, false) => lane::<8>(panel, 64, 8 * o, src, |b| b),
++            }
++            for (c, v) in scale[j * ng..(j + 1) * ng].iter().enumerate() {
++                s[(jp * ng + c) * WD + o] = v * by;
++            }
++        }
++        Quant { n, k, group, int4, lay, w, s }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn same_as_one_weight_at_a_time() {
++        let mut seed = 7u32;
++        let mut rnd = move || {
++            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++            seed >> 16
++        };
++        for (n, k, group) in [(1, 16, 16), (7, 64, 32), (8, 96, 96), (21, 192, 64), (40, 32, 16)] {
++            for int4 in [true, false] {
++                let row = if int4 { k / 2 } else { k };
++                let raw: Vec<u8> = (0..n * row).map(|_| rnd() as u8).collect();
++                let scale: Vec<f32> = (0..n * k / group).map(|_| rnd() as f32 / 9e4).collect();
++                let code = |j: usize, kk: usize| {
++                    let i = j * k + kk;
++                    if int4 { (raw[i / 2] >> (i % 2 * 4) & 15) as i8 - 8 } else { raw[i] as i8 }
++                };
++                for lay in [Lay::Dot4, Lay::Pair] {
++                    let a = Quant::from_file_as(n, k, group, int4, lay, &raw, &scale);
++                    let b = Quant::with_layout(n, k, group, int4, lay, code, |j, c| scale[j * (k / group) + c]);
++                    assert!(a.w == b.w && a.s == b.s, "{n} x {k}, groups of {group}, int4 {int4}, {lay:?}");
++                }
++            }
++        }
++    }
++}
+diff --git a/src/par.rs b/src/par.rs
+index d76c87d..fd8e1d2 100644
+--- a/src/par.rs
++++ b/src/par.rs
+@@ -26,7 +26,7 @@ pub fn block_rows(rows: usize, max: usize) -> usize {
+ #[cfg(feature = "std")]
+ mod imp {
+     use std::cell::RefCell;
+-    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
++    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+     use std::sync::{Arc, Condvar, Mutex};
+ 
+     /// A thread waiting for the next step (or for the others to finish one) spins a while, then sleeps.
+@@ -237,6 +237,9 @@ mod imp {
+         wake_ns: AtomicU64,
+         // waits spin for wake_ns (`timed_spin`, decided when the workers start)
+         timed: AtomicBool,
++        // the caller's quality-of-service class (Apple; 0 elsewhere): the workers take it over, or the system may run them
++        // on slower cores than the caller, which then waits for them
++        qos: AtomicU32,
+     }
+ 
+     #[derive(Default)]
+@@ -277,6 +280,7 @@ mod imp {
+                     posted: AtomicU64::new(0),
+                     wake_ns: AtomicU64::new(WAKE0),
+                     timed: AtomicBool::new(cfg!(target_arch = "x86_64")),
++                    qos: AtomicU32::new(0),
+                 }),
+                 started: AtomicBool::new(false),
+                 workers: Mutex::new(Vec::new()),
+@@ -298,6 +302,7 @@ mod imp {
+             if !self.started.load(Ordering::Acquire) {
+                 self.start();
+             }
++            self.sh.qos.store(crate::cores::qos(), Ordering::Relaxed); // before the lock that hands out the job
+             let next = AtomicUsize::new(0);
+             // SAFETY: only the lifetime is erased. Workers use `f` and `next` only between taking the job (under the
+             // lock, `active += 1`) and reporting back (`active -= 1`); `Finish` (below; it also runs when unwinding)
+@@ -371,6 +376,7 @@ mod imp {
+     #[allow(unsafe_code)]
+     fn worker(sh: &Shared) {
+         let mut seen = 0;
++        let mut qos = 0;
+         loop {
+             spin_for(sh.wake_ns.load(Ordering::Relaxed), sh.timed.load(Ordering::Relaxed), || sh.epoch.load(Ordering::Acquire) != seen);
+             let job = {
+@@ -398,6 +404,11 @@ mod imp {
+                     slept = true;
+                 }
+             };
++            let q = sh.qos.load(Ordering::Relaxed);
++            if q != qos {
++                crate::cores::set_qos(q);
++                qos = q;
++            }
+             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                 // SAFETY: the job is valid until this worker reports back below (`Pool::run`).
+                 let (f, next) = unsafe { (&*job.f, &*job.next) };
+diff --git a/src/sme.rs b/src/sme.rs
+new file mode 100644
+index 0000000..b3ee73a
+--- /dev/null
++++ b/src/sme.rs
+@@ -0,0 +1,487 @@
++//! `Quant` in the `sdot` layout on SME2 (Apple M4 and A18 on, some 2026 Android phones): the outer products of 4 k of 16
++//! activation rows and 16 outputs in one instruction, on the matrix unit. The integer sums are exact and the scales go
++//! through the same fused multiply-adds as in `neon::dot4`: the same bits.
++//!
++//! Only on request (TINYASR_KERNEL=sme2) until it has been measured on such a chip: the cores of a cluster share one
++//! matrix unit, so what it gains there cannot be told from instruction counts.
++//!
++//! The matrix register ZA (64-byte vectors: 4 tiles of 16 x 16 values, vector 4 r + t is row r of tile t) holds two
++//! blocks of 16 x 16 results at a time: tiles 0 and 1 sum integers, tiles 2 and 3 the scaled results. Two blocks are 32
++//! rows x 16 outputs, or 16 rows x 32 outputs.
++
++use super::Quant;
++use alloc::vec::Vec;
++use std::sync::OnceLock;
++
++/// Whether this CPU has SME2 with 64-byte vectors, and the system lets programs use it.
++#[allow(unsafe_code)]
++pub fn usable() -> bool {
++    static U: OnceLock<bool> = OnceLock::new();
++    *U.get_or_init(|| {
++        #[cfg(target_vendor = "apple")]
++        let has = {
++            unsafe extern "C" {
++                fn sysctlbyname(name: *const core::ffi::c_char, old: *mut core::ffi::c_void, oldlen: *mut usize, new: *const core::ffi::c_void, newlen: usize) -> i32;
++            }
++            let mut v = 0i32;
++            let mut n = size_of::<i32>();
++            // SAFETY: v holds n bytes; sysctlbyname writes at most n.
++            let r = unsafe { sysctlbyname(c"hw.optional.arm.FEAT_SME2".as_ptr(), (&raw mut v).cast(), &mut n, core::ptr::null(), 0) };
++            r == 0 && v == 1
++        };
++        #[cfg(any(target_os = "linux", target_os = "android"))]
++        let has = {
++            unsafe extern "C" {
++                fn getauxval(t: core::ffi::c_ulong) -> core::ffi::c_ulong;
++            }
++            // SAFETY: getauxval only reads the auxiliary vector (AT_HWCAP2; HWCAP2_SME2).
++            unsafe { getauxval(26) & (1 << 37) != 0 }
++        };
++        #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
++        let has = false;
++        has && {
++            let bytes: u64;
++            // SAFETY: the CPU has SME (above): RDSVL, the length of a streaming vector, works in any mode.
++            unsafe { core::arch::asm!(".arch_extension sme", "rdsvl {}, #1", out(reg) bytes, options(pure, nomem, nostack)) };
++            bytes == 64
++        }
++    })
++}
++
++/// Whether to multiply on it: asked for and usable.
++pub fn on() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| super::path() == super::Path::Dot && std::env::var("TINYASR_KERNEL").is_ok_and(|v| v == "sme2") && usable())
++}
++
++/// Whether ZA is free: not in use by this thread, nor holding what a caller (some other library's SME code) still
++/// expects to find there (the procedure call standard's lazy saving: TPIDR2_EL0 is then not 0).
++#[allow(unsafe_code)]
++fn free() -> bool {
++    let (svcr, tpidr2): (u64, u64);
++    // SAFETY: called when `usable`: both registers (SVCR, TPIDR2_EL0) can be read.
++    unsafe { core::arch::asm!("mrs {}, S3_3_C4_C2_2", "mrs {}, S3_3_C13_C0_5", out(reg) svcr, out(reg) tpidr2, options(nomem, nostack)) };
++    svcr & 3 == 0 && tpidr2 == 0
++}
++
++/// Two blocks of 16 x 16 results: block i is activations `a[i]` x outputs `w[i]`. A panel of the layout has 8 outputs, so
++/// every 16 outputs come from two, the second one's addresses 32 bytes early (it is loaded into the upper half of a vector).
++#[repr(C)]
++struct Two {
++    a: [*const i8; 2],    // 16 rows: for every 4 k, 16 x 4 codes
++    x: [*const f32; 2],   // their scales: for every group, 16
++    w: [[*const u8; 2]; 2],
++    s: [[*const f32; 2]; 2], // the outputs' scales: for every group, 8 in each
++    bias: [*const f32; 2],
++    out: [*mut f32; 2],
++}
++
++/// Rows of `q` (k codes each, a multiple of 16 rows) as `Two::a`, and of `sa` as `Two::x`.
++#[allow(unsafe_code)]
++fn interleave(q: &[i8], sa: &[f32], k: usize, ng: usize) -> (Vec<i8>, Vec<f32>) {
++    use core::arch::aarch64::*;
++    let (mut a, mut x) = (crate::pool::any_i8(q.len()), crate::pool::any(sa.len()));
++    assert!(k % 16 == 0 && q.len() % (16 * k) == 0 && sa.len() == q.len() / k * ng);
++    for (a, q) in a.chunks_exact_mut(16 * k).zip(q.chunks_exact(16 * k)) {
++        for (r, q) in q.chunks_exact(4 * k).enumerate() {
++            for p in (0..k).step_by(16) {
++                // SAFETY: q holds 4 rows of k codes and a 16 k, p + 16 <= k: 16 codes of each row, and the 4 places of
++                // these 4 rows in the steps p / 4 .. p / 4 + 4 (64 bytes each).
++                unsafe {
++                    let row = |i: usize| vreinterpretq_s32_s8(vld1q_s8(q.as_ptr().add(i * k + p)));
++                    let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
++                    let (a0, a1) = (vreinterpretq_s64_s32(vtrn1q_s32(r0, r1)), vreinterpretq_s64_s32(vtrn1q_s32(r2, r3)));
++                    let (b0, b1) = (vreinterpretq_s64_s32(vtrn2q_s32(r0, r1)), vreinterpretq_s64_s32(vtrn2q_s32(r2, r3)));
++                    let to = a.as_mut_ptr().add(16 * p + 16 * r);
++                    for (i, v) in [vtrn1q_s64(a0, a1), vtrn1q_s64(b0, b1), vtrn2q_s64(a0, a1), vtrn2q_s64(b0, b1)].into_iter().enumerate() {
++                        vst1q_s8(to.add(64 * i), vreinterpretq_s8_s64(v));
++                    }
++                }
++            }
++        }
++    }
++    for (x, sa) in x.chunks_exact_mut(16 * ng).zip(sa.chunks_exact(16 * ng)) {
++        for (r, sa) in sa.chunks_exact(ng).enumerate() {
++            for (c, v) in sa.iter().enumerate() {
++                x[c * 16 + r] = *v;
++            }
++        }
++    }
++    (a, x)
++}
++
++/// `Quant::block4` for as many rows and panels as fit; the others go to the plain kernel. False: ZA is taken, nothing done.
++#[allow(unsafe_code, clippy::too_many_arguments)]
++pub fn block4(m: &Quant, q: &[i8], sa: &[f32], rows: usize, jp0: usize, jp1: usize, bias: &[f32], out: &mut [f32], c0: usize, stride: usize) -> bool {
++    let (k, g) = (m.k, m.group);
++    let (ng, pb) = (k / g, m.panel_bytes());
++    if rows < 16 || !free() {
++        return false;
++    }
++    let r16 = rows / 16 * 16;
++    let whole = jp1.min(m.n / 8); // panels of 8 outputs
++    assert!(jp0 <= jp1 && k % g == 0 && g % 16 == 0 && q.len() >= rows * k && sa.len() >= rows * ng);
++    assert!(m.w.len() >= whole * pb && m.s.len() >= whole * ng * 8 && bias.len() >= whole * 8);
++    assert!(whole <= jp0 || (jp0 * 8 >= c0 && (rows - 1) * stride + whole * 8 - c0 <= out.len()));
++    let (a, x) = interleave(&q[..r16 * k], &sa[..r16 * ng], k, ng);
++    let op = out.as_mut_ptr();
++    // 16 rows from r on, 16 outputs from panel jp on
++    let block = |r: usize, jp: usize| {
++        debug_assert!(r + 16 <= r16 && jp + 2 <= whole);
++        // SAFETY: inside a, x, m.w, m.s, bias and out (asserted above); the addresses 32 bytes early are not read as such
++        // (`wrapping_sub`).
++        unsafe {
++            (
++                a.as_ptr().add(r * k),
++                x.as_ptr().add(r * ng),
++                [m.w.as_ptr().add(jp * pb), m.w.as_ptr().add((jp + 1) * pb).wrapping_sub(32)],
++                [m.s.as_ptr().add(jp * ng * 8), m.s.as_ptr().add((jp + 1) * ng * 8).wrapping_sub(8)],
++                bias.as_ptr().add(jp * 8),
++                op.add(r * stride + jp * 8 - c0),
++            )
++        }
++    };
++    let two = |(r, jp): (usize, usize), (r2, jp2): (usize, usize)| {
++        let (b, c) = (block(r, jp), block(r2, jp2));
++        Two { a: [b.0, c.0], x: [b.1, c.1], w: [b.2, c.2], s: [b.3, c.3], bias: [b.4, c.4], out: [b.5, c.5] }
++    };
++    let r32 = rows / 32 * 32;
++    let (mut tall, mut wide) = (Vec::new(), Vec::new()); // 32 rows x 16 outputs; 16 rows x 32 outputs
++    let mut end = [jp0; 2]; // the first panel not in them
++    for r in (0..r32).step_by(32) {
++        end[0] = jp0;
++        while end[0] + 2 <= whole {
++            tall.push(two((r, end[0]), (r + 16, end[0])));
++            end[0] += 2;
++        }
++    }
++    if r16 > r32 {
++        while end[1] + 4 <= whole {
++            wide.push(two((r32, end[1]), (r32, end[1] + 2)));
++            end[1] += 4;
++        }
++    }
++    // SAFETY: SME2 with 64-byte vectors (`on`), ZA is free; every block lies inside its slices (`block`), whose results
++    // no other holds.
++    unsafe {
++        match m.int4 {
++            true => {
++                run::<true, false>(&tall, ng, g, stride);
++                run::<true, true>(&wide, ng, g, stride);
++            }
++            false => {
++                run::<false, false>(&tall, ng, g, stride);
++                run::<false, true>(&wide, ng, g, stride);
++            }
++        }
++    }
++    crate::pool::give_i8(a);
++    crate::pool::give(x);
++    // the rest: narrow or odd panels of these rows, then the last rows
++    for (r0, r1, jp) in [(0, r32, end[0]), (r32, r16, end[1]), (r16, rows, jp0)] {
++        if r0 < r1 && jp < jp1 {
++            m.block4_neon(&q[r0 * k..], &sa[r0 * ng..], r1 - r0, jp, jp1, bias, &mut out[r0 * stride..], c0, stride);
++        }
++    }
++    true
++}
++
++/// Computes the blocks of `all`, all with the same shape: 32 rows x 16 outputs (w[0] = w[1]), or `WIDE` 16 rows x 32
++/// outputs (a[0] = a[1]).
++///
++/// Safety: SME2 with 64-byte vectors, ZA free; the addresses as `Two` says, for ng groups of g (a multiple of 16) and 16
++/// rows of results `stride` apart.
++#[allow(unsafe_code)]
++unsafe fn run<const INT4: bool, const WIDE: bool>(all: &[Two], ng: usize, g: usize, stride: usize) {
++    if all.is_empty() || ng == 0 {
++        return;
++    }
++    // Registers: x0 the current `Two`; x1, x2 a; x3, x4 and x5, x6 w; x7, x17 x; x13, x14 and x15, x16 s; w8 = 0 and
++    // w9 = 8 pick vectors of ZA; x10 groups, x11 steps of 16 k left; x12 = 32, then the row to store.
++    // p0 and pn8 (for several registers) all, p1 the lower and p2 the upper 32 bytes.
++    macro_rules! go {
++        ($($step:expr),+) => {
++            // SAFETY: the caller's. Streaming mode clears every vector and predicate register on the way in and out: all
++            // are given up here; it ends before the block does, with ZA off.
++            unsafe {
++                core::arch::asm!(
++                    ".arch_extension sme2",
++                    "smstart",
++                    "ptrue p0.b",
++                    "ptrue p1.b, vl32",
++                    "not p2.b, p0/z, p1.b",
++                    "ptrue pn8.b",
++                    "mov w8, #0",
++                    "mov w9, #8",
++                    "2:",
++                    "ldp x1, x2, [x0]",
++                    "ldp x7, x17, [x0, #16]",
++                    "ldp x3, x4, [x0, #32]",
++                    "ldp x5, x6, [x0, #48]",
++                    "ldp x13, x14, [x0, #64]",
++                    "ldp x15, x16, [x0, #80]",
++                    "mov x10, {ng}",
++                    "zero {{za}}",
++                    // one group: the integer sums
++                    "3:",
++                    "mov x11, {steps}",
++                    "mov x12, #32",
++                    "4:",
++                    $($step,)+
++                    "subs x11, x11, #1",
++                    "b.ne 4b",
++                    // the scales of the outputs (z12, z13) and of the rows (z14, z15)
++                    "ld1w {{z12.s}}, p1/z, [x13]",
++                    "ld1w {{z8.s}}, p2/z, [x14]",
++                    "ld1w {{z13.s}}, p1/z, [x15]",
++                    "ld1w {{z9.s}}, p2/z, [x16]",
++                    "orr z12.d, z12.d, z8.d",
++                    "orr z13.d, z13.d, z9.d",
++                    "add x13, x13, #32",
++                    "add x14, x14, #32",
++                    "add x15, x15, #32",
++                    "add x16, x16, #32",
++                    "ld1w {{z14.s}}, p0/z, [x7]",
++                    "ld1w {{z15.s}}, p0/z, [x17]",
++                    "add x7, x7, #64",
++                    "add x17, x17, #64",
++                    // each tile: the sums as floats (4 rows a register group) in z16-z31, its place taken by the
++                    // products of the scales (rounded once, as `vmulq_n_f32` does), then results += sums * products
++                    "mova {{z16.d-z19.d}}, za.d[w8, 0, vgx4]",
++                    "mova {{z20.d-z23.d}}, za.d[w8, 4, vgx4]",
++                    "mova {{z24.d-z27.d}}, za.d[w9, 0, vgx4]",
++                    "mova {{z28.d-z31.d}}, za.d[w9, 4, vgx4]",
++                    "scvtf {{z16.s-z19.s}}, {{z16.s-z19.s}}",
++                    "scvtf {{z20.s-z23.s}}, {{z20.s-z23.s}}",
++                    "scvtf {{z24.s-z27.s}}, {{z24.s-z27.s}}",
++                    "scvtf {{z28.s-z31.s}}, {{z28.s-z31.s}}",
++                    "zero {{za0.s}}",
++                    "fmopa za0.s, p0/m, p0/m, z14.s, z12.s",
++                    "mova {{z0.d-z3.d}}, za.d[w8, 0, vgx4]",
++                    "mova {{z4.d-z7.d}}, za.d[w8, 4, vgx4]",
++                    "fmla za.s[w8, 2, vgx4], {{z16.s-z19.s}}, {{z0.s-z3.s}}",
++                    "fmla za.s[w8, 6, vgx4], {{z20.s-z23.s}}, {{z4.s-z7.s}}",
++                    "mova {{z0.d-z3.d}}, za.d[w9, 0, vgx4]",
++                    "mova {{z4.d-z7.d}}, za.d[w9, 4, vgx4]",
++                    "fmla za.s[w9, 2, vgx4], {{z24.s-z27.s}}, {{z0.s-z3.s}}",
++                    "fmla za.s[w9, 6, vgx4], {{z28.s-z31.s}}, {{z4.s-z7.s}}",
++                    "mova {{z16.d-z19.d}}, za.d[w8, 1, vgx4]",
++                    "mova {{z20.d-z23.d}}, za.d[w8, 5, vgx4]",
++                    "mova {{z24.d-z27.d}}, za.d[w9, 1, vgx4]",
++                    "mova {{z28.d-z31.d}}, za.d[w9, 5, vgx4]",
++                    "scvtf {{z16.s-z19.s}}, {{z16.s-z19.s}}",
++                    "scvtf {{z20.s-z23.s}}, {{z20.s-z23.s}}",
++                    "scvtf {{z24.s-z27.s}}, {{z24.s-z27.s}}",
++                    "scvtf {{z28.s-z31.s}}, {{z28.s-z31.s}}",
++                    "zero {{za1.s}}",
++                    "fmopa za1.s, p0/m, p0/m, z15.s, z13.s",
++                    "mova {{z0.d-z3.d}}, za.d[w8, 1, vgx4]",
++                    "mova {{z4.d-z7.d}}, za.d[w8, 5, vgx4]",
++                    "fmla za.s[w8, 3, vgx4], {{z16.s-z19.s}}, {{z0.s-z3.s}}",
++                    "fmla za.s[w8, 7, vgx4], {{z20.s-z23.s}}, {{z4.s-z7.s}}",
++                    "mova {{z0.d-z3.d}}, za.d[w9, 1, vgx4]",
++                    "mova {{z4.d-z7.d}}, za.d[w9, 5, vgx4]",
++                    "fmla za.s[w9, 3, vgx4], {{z24.s-z27.s}}, {{z0.s-z3.s}}",
++                    "fmla za.s[w9, 7, vgx4], {{z28.s-z31.s}}, {{z4.s-z7.s}}",
++                    "zero {{za0.s, za1.s}}",
++                    "subs x10, x10, #1",
++                    "b.ne 3b",
++                    // + bias, row by row into out
++                    "ldp x1, x2, [x0, #96]",
++                    "ldp x3, x4, [x0, #112]",
++                    "ld1w {{z0.s}}, p0/z, [x1]",
++                    "ld1w {{z4.s}}, p0/z, [x2]",
++                    "mov w12, #0",
++                    "5:",
++                    "mova z1.s, p0/m, za2h.s[w12, 0]",
++                    "mova z5.s, p0/m, za3h.s[w12, 0]",
++                    "fadd z1.s, z1.s, z0.s",
++                    "fadd z5.s, z5.s, z4.s",
++                    "st1w {{z1.s}}, p0, [x3]",
++                    "st1w {{z5.s}}, p0, [x4]",
++                    "add x3, x3, {stride}, lsl #2",
++                    "add x4, x4, {stride}, lsl #2",
++                    "add w12, w12, #1",
++                    "cmp w12, #16",
++                    "b.ne 5b",
++                    "add x0, x0, #128",
++                    "cmp x0, {end}",
++                    "b.ne 2b",
++                    "smstop",
++                    ng = in(reg) ng,
++                    steps = in(reg) g / 16,
++                    stride = in(reg) stride,
++                    end = in(reg) all.as_ptr_range().end,
++                    inout("x0") all.as_ptr() => _,
++                    out("x1") _, out("x2") _, out("x3") _, out("x4") _, out("x5") _, out("x6") _, out("x7") _, out("x8") _,
++                    out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x13") _, out("x14") _, out("x15") _,
++                    out("x16") _, out("x17") _,
++                    out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
++                    out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
++                    out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
++                    out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
++                    out("p0") _, out("p1") _, out("p2") _, out("p3") _, out("p4") _, out("p5") _, out("p6") _, out("p7") _,
++                    out("p8") _, out("p9") _, out("p10") _, out("p11") _, out("p12") _, out("p13") _, out("p14") _, out("p15") _,
++                    out("ffr") _,
++                    options(nostack),
++                )
++            }
++        };
++    }
++    const { assert!(size_of::<Two>() == 128) };
++    // 16 k. The weights of 16 outputs: 32 bytes from each panel, for 8 k (int4: the low nibbles the first 4 k, the high
++    // ones the next, times 16) or for 4 k (int8).
++    macro_rules! load {
++        ($z:literal, $t:literal, $lo:literal, $hi:literal, $at:literal) => {
++            concat!(
++                "ld1b {{z", $z, ".b}}, p1/z, [", $lo, $at, "]\n",
++                "ld1b {{z", $t, ".b}}, p2/z, [", $hi, $at, "]\n",
++                "orr z", $z, ".d, z", $z, ".d, z", $t, ".d"
++            )
++        };
++    }
++    macro_rules! nibbles {
++        ($z:literal, $hi:literal) => {
++            concat!("movprfx z", $hi, ", z", $z, "\nand z", $hi, ".b, z", $hi, ".b, #0xf0\nlsl z", $z, ".b, z", $z, ".b, #4")
++        };
++    }
++    match (INT4, WIDE) {
++        (true, false) => go!(
++            "ld1b {{z0.b-z3.b}}, pn8/z, [x1]",
++            "ld1b {{z4.b-z7.b}}, pn8/z, [x2]",
++            load!("16", "20", "x3", "x4", ""),
++            load!("18", "21", "x3", "x4", ", x12"),
++            nibbles!("16", "17"),
++            nibbles!("18", "19"),
++            "smopa za0.s, p0/m, p0/m, z0.b, z16.b",
++            "smopa za1.s, p0/m, p0/m, z4.b, z16.b",
++            "smopa za0.s, p0/m, p0/m, z1.b, z17.b",
++            "smopa za1.s, p0/m, p0/m, z5.b, z17.b",
++            "smopa za0.s, p0/m, p0/m, z2.b, z18.b",
++            "smopa za1.s, p0/m, p0/m, z6.b, z18.b",
++            "smopa za0.s, p0/m, p0/m, z3.b, z19.b",
++            "smopa za1.s, p0/m, p0/m, z7.b, z19.b",
++            "add x1, x1, #256",
++            "add x2, x2, #256",
++            "add x3, x3, #64",
++            "add x4, x4, #64"
++        ),
++        (true, true) => go!(
++            "ld1b {{z0.b-z3.b}}, pn8/z, [x1]",
++            load!("16", "20", "x3", "x4", ""),
++            load!("18", "21", "x3", "x4", ", x12"),
++            load!("24", "22", "x5", "x6", ""),
++            load!("26", "23", "x5", "x6", ", x12"),
++            nibbles!("16", "17"),
++            nibbles!("18", "19"),
++            nibbles!("24", "25"),
++            nibbles!("26", "27"),
++            "smopa za0.s, p0/m, p0/m, z0.b, z16.b",
++            "smopa za1.s, p0/m, p0/m, z0.b, z24.b",
++            "smopa za0.s, p0/m, p0/m, z1.b, z17.b",
++            "smopa za1.s, p0/m, p0/m, z1.b, z25.b",
++            "smopa za0.s, p0/m, p0/m, z2.b, z18.b",
++            "smopa za1.s, p0/m, p0/m, z2.b, z26.b",
++            "smopa za0.s, p0/m, p0/m, z3.b, z19.b",
++            "smopa za1.s, p0/m, p0/m, z3.b, z27.b",
++            "add x1, x1, #256",
++            "add x3, x3, #64",
++            "add x4, x4, #64",
++            "add x5, x5, #64",
++            "add x6, x6, #64"
++        ),
++        (false, false) => go!(
++            "ld1b {{z0.b-z3.b}}, pn8/z, [x1]",
++            "ld1b {{z4.b-z7.b}}, pn8/z, [x2]",
++            load!("16", "20", "x3", "x4", ""),
++            load!("17", "21", "x3", "x4", ", x12"),
++            "add x3, x3, #64",
++            "add x4, x4, #64",
++            load!("18", "20", "x3", "x4", ""),
++            load!("19", "21", "x3", "x4", ", x12"),
++            "smopa za0.s, p0/m, p0/m, z0.b, z16.b",
++            "smopa za1.s, p0/m, p0/m, z4.b, z16.b",
++            "smopa za0.s, p0/m, p0/m, z1.b, z17.b",
++            "smopa za1.s, p0/m, p0/m, z5.b, z17.b",
++            "smopa za0.s, p0/m, p0/m, z2.b, z18.b",
++            "smopa za1.s, p0/m, p0/m, z6.b, z18.b",
++            "smopa za0.s, p0/m, p0/m, z3.b, z19.b",
++            "smopa za1.s, p0/m, p0/m, z7.b, z19.b",
++            "add x1, x1, #256",
++            "add x2, x2, #256",
++            "add x3, x3, #64",
++            "add x4, x4, #64"
++        ),
++        (false, true) => go!(
++            "ld1b {{z0.b-z3.b}}, pn8/z, [x1]",
++            load!("16", "20", "x3", "x4", ""),
++            load!("17", "21", "x3", "x4", ", x12"),
++            load!("24", "22", "x5", "x6", ""),
++            load!("25", "23", "x5", "x6", ", x12"),
++            "add x3, x3, #64",
++            "add x4, x4, #64",
++            "add x5, x5, #64",
++            "add x6, x6, #64",
++            load!("18", "20", "x3", "x4", ""),
++            load!("19", "21", "x3", "x4", ", x12"),
++            load!("26", "22", "x5", "x6", ""),
++            load!("27", "23", "x5", "x6", ", x12"),
++            "smopa za0.s, p0/m, p0/m, z0.b, z16.b",
++            "smopa za1.s, p0/m, p0/m, z0.b, z24.b",
++            "smopa za0.s, p0/m, p0/m, z1.b, z17.b",
++            "smopa za1.s, p0/m, p0/m, z1.b, z25.b",
++            "smopa za0.s, p0/m, p0/m, z2.b, z18.b",
++            "smopa za1.s, p0/m, p0/m, z2.b, z26.b",
++            "smopa za0.s, p0/m, p0/m, z3.b, z19.b",
++            "smopa za1.s, p0/m, p0/m, z3.b, z27.b",
++            "add x1, x1, #256",
++            "add x3, x3, #64",
++            "add x4, x4, #64",
++            "add x5, x5, #64",
++            "add x6, x6, #64"
++        ),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::kernels::Lay;
++
++    #[test]
++    fn same_bits_as_neon() {
++        if !usable() {
++            std::println!("no SME2 with 64-byte vectors here: nothing tested");
++            return;
++        }
++        let mut seed = 11u32;
++        let mut rnd = move || {
++            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++            (seed >> 16) as i32
++        };
++        for (n, k, g) in [(16, 16, 16), (24, 64, 64), (8, 64, 32), (32, 128, 64), (61, 192, 64), (129, 384, 64), (50, 128, 128)] {
++            for int4 in [true, false] {
++                let row = if int4 { k / 2 } else { k };
++                let raw: Vec<u8> = (0..n * row).map(|_| rnd() as u8).collect();
++                let scale: Vec<f32> = (0..n * k / g).map(|_| rnd() as f32 / 9e6).collect();
++                let m = Quant::from_file_as(n, k, g, int4, Lay::Dot4, &raw, &scale);
++                let bias: Vec<f32> = (0..n.div_ceil(8) * 8).map(|_| rnd() as f32 / 1e4 - 3.0).collect();
++                for rows in [1, 15, 16, 17, 32, 40, 48, 63, 100] {
++                    let a: Vec<f32> = (0..rows * k).map(|_| rnd() as f32 / 1e4 - 3.3).collect();
++                    let (q, sa) = crate::kernels::pack_rows(&a, rows, k, g);
++                    let np = n.div_ceil(8);
++                    for (jp0, jp1) in [(0, np), (np / 2, np), (0, np.div_ceil(2))] {
++                        let (c0, stride) = (jp0 * 8, (jp1 - jp0) * 8 + 3);
++                        let (mut x, mut y) = (vec![7f32; rows * stride], vec![7f32; rows * stride]);
++                        m.block4_neon(&q, &sa, rows, jp0, jp1, &bias, &mut x, c0, stride);
++                        assert_eq!(block4(&m, &q, &sa, rows, jp0, jp1, &bias, &mut y, c0, stride), rows >= 16);
++                        if rows >= 16 {
++                            let same = x.iter().zip(&y).all(|(x, y)| x.to_bits() == y.to_bits());
++                            assert!(same, "{rows} x {k} x {n}, groups of {g}, int4 {int4}, panels {jp0}..{jp1}");
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
