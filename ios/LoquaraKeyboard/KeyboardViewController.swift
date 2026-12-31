@@ -54,6 +54,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         super.viewWillAppear(animated)
         model.needsGlobe = needsInputModeSwitchKey
         model.hasFullAccess = hasFullAccess
+        if hasFullAccess { KeyboardAccess.leaveWord() }
         router.onAppear()
         model.watch()
         onTextChange()
