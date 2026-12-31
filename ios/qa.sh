@@ -14,10 +14,10 @@ $S spawn $UDID defaults write "$P" vocabulary -array "Łódź" "TinyASR"; $S spa
 set +e
 xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -retry-tests-on-failure -test-iterations 2 -only-testing:QATests/QATests/test1Onboarding -only-testing:QATests/QATests/test2Record -only-testing:QATests/QATests/test6EnableKeyboard -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r.xcresult 2>&1 | tee $O/xcodebuild.txt | grep -E "Test Case|error:|QA:|Executed|\*\* "
 # TEMPORARY
-xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -test-iterations 6 -only-testing:QATests/QATests/test7DictateFromTheKeyboard -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r7.xcresult 2>&1 | tee $O/seven.txt | grep -E "Test Case|error:|QA:"
+for TRY in 1 2 3; do sleep 20; grep -q "Test Case" $O/seven.txt 2>/dev/null && break; rm -rf $O/r7.xcresult; xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -test-iterations 6 -only-testing:QATests/QATests/test7DictateFromTheKeyboard -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r7.xcresult 2>&1 | tee $O/seven.txt | grep -E "Test Case|error:|QA:"; done
 xcrun xcresulttool export attachments --path $O/r7.xcresult --output-path $O/shots7; rm -rf $O/r7.xcresult
-$S spawn $UDID log show --last 40m --info --predicate '(eventMessage CONTAINS "LoquaraKeyboard" OR eventMessage CONTAINS "io.loquara.mobile.keyboard") AND NOT process BEGINSWITH "Loquara"' --style compact > $O/system.txt 2>/dev/null
-$S spawn $UDID log show --last 40m --info --predicate 'process == "LoquaraKeyboard"' --style compact 2>/dev/null | cut -c1-400 | tail -60000 > $O/keyboard.txt
+$S spawn $UDID log show --last 75m --info --predicate '(eventMessage CONTAINS "LoquaraKeyboard" OR eventMessage CONTAINS "io.loquara.mobile.keyboard") AND NOT process BEGINSWITH "Loquara"' --style compact > $O/system.txt 2>/dev/null
+$S spawn $UDID log show --last 75m --info --predicate 'process == "LoquaraKeyboard"' --style compact 2>/dev/null | cut -c1-400 | tail -60000 > $O/keyboard.txt
 ls -la ~/Library/Logs/DiagnosticReports | tee $O/reports.txt; find ~/Library/Logs/CrashReporter ~/Library/Logs/DiagnosticReports -iname '*.ips' -mmin -90 -exec cp {} $O/ \;
 # Once: does the page hear anything in an app?
 false && TEST_RUNNER_LOQUARA_LOOPBACK=1 xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build -only-testing:LoquaraKeyboardTests/WebCaptureControl 2>&1 | tee $O/control.txt | grep -E "Test Case|error:|QA:|\*\* "
