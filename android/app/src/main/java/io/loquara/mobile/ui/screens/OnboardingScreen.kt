@@ -259,7 +259,7 @@ private fun KeyboardStep(onNext: () -> Unit) {
         if (isOn) {
             CapsuleButton(stringResource(R.string.common_continue), onClick = onNext)
         } else {
-            CapsuleButton(stringResource(R.string.anywhere_android_keyboard_enable)) { openKeyboardSettings(context) }
+            CapsuleButton(stringResource(R.string.common_open_settings)) { openKeyboardSettings(context) }
             TextAction(stringResource(R.string.onboarding_later), Modifier.fillMaxWidth(), onNext)
         }
     }
