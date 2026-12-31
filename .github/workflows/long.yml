@@ -22,6 +22,7 @@ jobs:
           - { mode: killed, minutes: 60 }
           - { mode: limit, minutes: 360 }
           - { mode: call, minutes: 2 }
+          - { mode: full, minutes: 5 }
           - { mode: real, minutes: 125 }
     steps:
       - uses: actions/checkout@v4

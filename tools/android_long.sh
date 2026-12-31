@@ -6,6 +6,7 @@
 #   tools/android_long.sh killed 60   ends the process after so many minutes and opens the app again
 #   tools/android_long.sh limit 360   waits until the recording ends by itself
 #   tools/android_long.sh real 125    at the pace of a real microphone, in the background, with the screen locked
+#   tools/android_long.sh full 5      with a disk that is full after so many minutes, down to the last byte
 #   tools/android_long.sh call 3      with a phone call in between
 set -u
 mode=$1
@@ -111,6 +112,24 @@ case $mode in
     tell FINISH
     wait_for_note "" 720 || fail "no note"
     echo "note: ready $(($(date +%s) - ended)) s after the end" | tee -a "$log"
+    sleep 3
+    ;;
+  full)
+    while [ "$(recorded)" -lt "$minutes" ]; do sleep 2; done
+    before=$(pid)
+    adb shell dd if=/dev/zero of=/data/local/tmp/fill bs=1M > /dev/null 2>&1
+    echo "full: $(on_phone "df -k /data" | tail -1), $(bytes) bytes of sound" | tee -a "$log"
+    # Two more minutes of sound fit in the memory.
+    sleep 60
+    adb exec-out screencap -p > long/$mode-ended.png
+    adb logcat -d | grep -E "Loquara *:" | grep -v "^	" | tail -20 | tee -a "$log"
+    [ "$(pid)" = "$before" ] || fail "the app was closed"
+    echo "full: $(note), recordings: $(on_phone "ls $data/files/recordings" | tr '\n' ' ')" | tee -a "$log"
+    adb shell rm /data/local/tmp/fill
+    adb shell input keyevent HOME
+    sleep 65
+    adb shell am start -n $app/.MainActivity > /dev/null
+    wait_for_note "" 120 || fail "no note"
     sleep 3
     ;;
   limit)
