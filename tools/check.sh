@@ -105,10 +105,13 @@ memory() {
 }
 
 # Real speech with the memory (address) or the threads (thread) watched, also inside TinyASR.
+# One test asks how soon the text comes, and here everything is slow.
 sanitize() {
-    RUSTFLAGS="-Zsanitizer=$1" RUSTDOCFLAGS="-Zsanitizer=$1" CARGO_TARGET_DIR="target/$1" \
+    # With names in the reports
+    CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+        RUSTFLAGS="-Zsanitizer=$1" RUSTDOCFLAGS="-Zsanitizer=$1" CARGO_TARGET_DIR="target/$1" \
         cargo "+$NIGHTLY" test --locked -Zbuild-std --target x86_64-unknown-linux-gnu --release -p loquara-core \
-        --lib --test real_model -- --include-ignored
+        --lib --test real_model -- --include-ignored --skip shows_text_before_it_is_final
 }
 
 races() {
