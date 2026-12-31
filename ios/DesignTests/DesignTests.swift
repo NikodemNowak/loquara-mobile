@@ -121,7 +121,7 @@ final class DesignTests: XCTestCase {
         open("Dalej", "onboarding_2")
         let next = button("Pobierz").exists ? "Pobierz" : "Dalej"
         open(next, "onboarding_3")
-        button("Zezwól na mikrofon").tap()
+        button("Dalej").tap()
         wait(1.5)
         if springboard.alerts.firstMatch.exists {
             springboard.alerts.buttons.element(boundBy: 1).tap()

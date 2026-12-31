@@ -4,13 +4,19 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
 
     private var isDictating: Bool { state.phase != .idle }
-    private var isOnboarded: Bool { app.settings.value.onboarded }
+    private var isIntroduced: Bool { app.introduction.step == nil }
+    /// The last step of the introduction shows a dictation itself, except for the keyboard.
+    private var hidesIntroduction: Bool {
+        isDictating && (app.introduction.step != .trial || startedFromKeyboard)
+    }
 
     var body: some View {
         // Dictation can start from anywhere, even before the introduction is over.
         ZStack {
-            if isOnboarded || isDictating { screens }
-            if !isOnboarded { OnboardingView().opacity(isDictating ? 0 : 1).accessibilityHidden(isDictating) }
+            if isIntroduced || hidesIntroduction { screens }
+            if !isIntroduced {
+                OnboardingView().opacity(hidesIntroduction ? 0 : 1).accessibilityHidden(hidesIntroduction)
+            }
         }
         .foregroundStyle(Theme.text)
         .tint(Theme.text)

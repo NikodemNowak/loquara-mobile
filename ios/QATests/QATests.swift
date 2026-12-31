@@ -33,11 +33,11 @@ final class QATests: XCTestCase {
         if need(german, "German") { german.tap() }
         print("QA: \(download.label)")
         if need(download, "download") { download.tap() }
-        sleep(1); snap("03_microphone"); tap("Allow microphone"); sleep(2); snap("04_keyboard")
+        sleep(2); snap("04_keyboard")
         // iOS closes the app when its switches change in Settings.
         app.terminate(); app.launch(); sleep(2)
         XCTAssertTrue(app.buttons["Later"].exists, "the introduction began anew"); snap("04_keyboard_again")
-        tap("Later"); sleep(1); snap("04_standby"); tap("Yes, for 5 minutes"); sleep(1); snap("04_button"); tap("Done")
+        tap("Later"); sleep(1); snap("04_button"); tap("Continue"); sleep(1); snap("04_trial"); tap("Later")
         sleep(1); snap("05_notes_downloading")
         XCTAssertTrue(app.staticTexts["old note one"].exists, "old notes not imported")
         let preparing = app.staticTexts["Your language is still downloading."]

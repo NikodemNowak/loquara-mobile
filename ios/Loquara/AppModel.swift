@@ -1,3 +1,4 @@
+import AVFAudio
 import Observation
 import UIKit
 import os
@@ -18,6 +19,7 @@ final class AppModel {
     let packs: LanguagePacks
     let dictation: Dictation
     let recording: DictationController
+    let introduction: Introduction
 
     var path: [Screen] = []
 
@@ -26,6 +28,7 @@ final class AppModel {
 
     private let state = SharedState.group
     private var observers: [NSObjectProtocol] = []
+    private var connection: Connection?
 
     private init() {
         let folder = URL.applicationSupportDirectory
@@ -54,8 +57,16 @@ final class AppModel {
             activity: LiveActivity(),
             trustsURLs: { !AppGroup.isAvailable && !KeyboardAccess.wasSeen }
         )
+        introduction = Introduction(settings: settings) { step in
+            switch step {
+            case .microphone: AVAudioApplication.shared.recordPermission != .granted
+            case .button: ActionButton.isThere || ControlSteps.areAvailable
+            default: true
+            }
+        }
         informKeyboard()
         observeSystem()
+        connection = Connection { [weak self] in _ = self?.packs.onConnected() }
         takeKeyboardNotes()
         recoverRecordings()
     }
@@ -79,9 +90,23 @@ final class AppModel {
 
     /// Also continues downloads that were interrupted when the app was closed.
     func downloadMissing() {
-        guard settings.value.onboarded else { return }
+        if introduction.allowsDownloads { finishInBackground(packs.downloadMissing()) }
+    }
+
+    func download(_ languages: [String]) {
+        finishInBackground(packs.add(languages))
+    }
+
+    /// Also when the user leaves it early. What they are saying in its last step is not wanted then.
+    func finishIntroduction() {
+        if dictation.state.phase == .recording || recording.isStarting { recording.discard() }
+        path = []
+        introduction.finish()
+        downloadMissing()
+    }
+
+    private func finishInBackground(_ downloads: Task<Void, Never>) {
         let time = BackgroundTask("download")
-        let downloads = packs.downloadMissing()
         Task {
             await downloads.value
             time.end()

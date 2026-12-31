@@ -13,7 +13,7 @@ struct AnywhereView: View {
             }
             GroupTitle("anywhere_ios_action_button")
             ActionButtonSteps()
-            if #available(iOS 18, *) {
+            if ControlSteps.areAvailable {
                 GroupTitle("anywhere_ios_control")
                 ControlSteps()
             }
@@ -22,17 +22,24 @@ struct AnywhereView: View {
 }
 
 struct ActionButtonSteps: View {
+    /// For those who may not have the button.
+    var namesModels = true
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Step(number: 1, text: localized("anywhere_ios_action_button_open"))
             Step(number: 2, text: localized("anywhere_ios_action_button_shortcut"))
             Step(number: 3, text: localized("anywhere_ios_action_button_choose"))
-            Caption(localized("anywhere_ios_action_button_models")).padding(.top, 4)
+            if namesModels { Caption(localized("anywhere_ios_action_button_models")).padding(.top, 4) }
         }
     }
 }
 
 struct ControlSteps: View {
+    static var areAvailable: Bool {
+        if #available(iOS 18, *) { true } else { false }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Step(number: 1, text: localized("anywhere_ios_control_open"))

@@ -54,6 +54,16 @@ final class LanguagePacks {
         return nil
     }
 
+    func firstDownload(of codes: [String]) -> Download? {
+        codes.lazy.compactMap { [self] in download(of: $0) }.first
+    }
+
+    /// Goes on with what a lost connection stopped.
+    @discardableResult
+    func onConnected() -> Task<Void, Never>? {
+        downloads.values.contains(.failed(.network)) ? downloadMissing() : nil
+    }
+
     @discardableResult
     func add(_ codes: [String]) -> Task<Void, Never> {
         settings.update { codes.reduce($0) { settings, code in settings.withLanguage(code) } }

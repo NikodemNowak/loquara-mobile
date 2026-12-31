@@ -1,44 +1,58 @@
 import SwiftUI
 
+/// Leads through everything that matters. The languages download meanwhile.
 struct OnboardingView: View {
-    private enum Stage: String {
-        case welcome, languages, microphone, keyboard, standby, button
-    }
-
     @Environment(AppModel.self) private var app
-    /// Kept, because iOS closes the app when the user changes its switches in Settings.
-    @AppStorage("onboardingStage") private var stage = Stage.welcome
     @State private var keyboardSetup = KeyboardSetup()
     @State private var selected: [String] = []
     /// They stay on top of the list even when they are taken out, so that no row jumps away from the finger.
     @State private var suggested: [String] = []
     @State private var query = ""
 
+    private var step: Introduction.Step { app.introduction.step ?? .welcome }
+
     var body: some View {
-        Group {
-            switch stage {
-            case .welcome: welcome
-            case .languages: languages
-            case .microphone: microphone
-            case .keyboard: keyboard
-            case .standby: standby
-            case .button: button
+        VStack(spacing: 0) {
+            OnboardingBar(step: step, onBack: back)
+            Group {
+                switch step {
+                case .welcome: welcome
+                case .languages: languages
+                case .microphone: microphone
+                case .keyboard: keyboard
+                case .button: button
+                case .trial: TrialView()
+                }
             }
+            .transition(.opacity)
         }
-        .transition(.opacity)
-        .animation(.easeInOut(duration: 0.25), value: stage)
+        .animation(.easeInOut(duration: 0.25), value: step)
+        .onChange(of: step) { AccessibilityNotification.ScreenChanged().post() }
+    }
+
+    private func next() { app.introduction.next() }
+
+    private func back() {
+        // What was said in the trial is not wanted any more.
+        if app.dictation.state.phase == .recording || app.recording.isStarting { app.recording.discard() }
+        app.introduction.back()
     }
 
     private var welcome: some View {
-        OnboardingPage(title: "onboarding_title", text: "onboarding_body", hasMark: true) {
+        OnboardingPage(title: localized("onboarding_title"), text: localized("onboarding_body"), hasMark: true) {
             EmptyView()
         } button: {
-            Button(localized("common_continue")) { stage = .languages }
+            Button(localized("common_continue"), action: next)
         }
     }
 
+    // MARK: - Languages
+
     private var languages: some View {
-        OnboardingPage(title: "onboarding_languages_title", text: "onboarding_languages_body") {
+        OnboardingPage(
+            title: localized("onboarding_languages_title"),
+            text: localized("onboarding_languages_body")
+        ) {
             SearchField(prompt: "languages_search", query: $query)
             LazyVStack(spacing: 0) {
                 ForEach(app.packs.catalogue.languages(matching: query, first: suggested)) {
@@ -46,98 +60,181 @@ struct OnboardingView: View {
                 }
             }
         } button: {
-            Button(downloadTitle, action: download).disabled(selected.isEmpty)
-        }
-        .onAppear {
-            guard suggested.isEmpty else { return }
-            // Languages kept from an older version come first.
-            let kept = app.settings.value.languages
-            selected = kept + app.packs.catalogue.suggested().filter { !kept.contains($0) }
-            suggested = selected
-        }
-    }
-
-    private var microphone: some View {
-        OnboardingPage(title: "onboarding_microphone_title", text: "onboarding_microphone_body") {
-            EmptyView()
-        } button: {
-            Button(localized("onboarding_microphone_button")) {
-                Task {
-                    await app.recording.requestMicrophone()
-                    stage = .keyboard
-                }
-            }
-        }
-    }
-
-    private var keyboard: some View {
-        OnboardingPage(
-            title: keyboardSetup.isOn ? "onboarding_ios_keyboard_try_title" : "onboarding_keyboard_title",
-            text: keyboardSetup.isOn ? "onboarding_ios_keyboard_try_body" : "onboarding_ios_keyboard_body"
-        ) {
-            KeyboardGuide(setup: $keyboardSetup, focuses: true)
-        } button: {
             VStack(spacing: 4) {
-                if keyboardSetup.isDone {
-                    Button(localized("common_continue")) { stage = .standby }
-                } else {
-                    if !keyboardSetup.isOn { KeyboardSettingsButton() }
-                    Button(localized("onboarding_later")) { stage = .standby }
-                        .buttonStyle(PressedStyle())
-                        .font(Theme.labelFont)
-                        .frame(minHeight: Theme.minimumTarget)
-                }
+                Button(downloadTitle, action: download).disabled(selected.isEmpty)
+                if downloadBytes > 0 { QuietButton("onboarding_later", action: next) }
             }
         }
+        .onAppear(perform: suggest)
     }
 
-    private var standby: some View {
-        OnboardingPage(title: "onboarding_ios_standby_title", text: "onboarding_ios_standby_body") {
-            EmptyView()
-        } button: {
-            VStack(spacing: 4) {
-                Button(localized("onboarding_ios_standby_yes")) { standBy(minutes: 5) }
-                Button(localized("onboarding_ios_standby_no")) { standBy(minutes: 0) }
-                    .buttonStyle(PressedStyle())
-                    .font(Theme.labelFont)
-                    .frame(minHeight: Theme.minimumTarget)
-            }
-        }
+    private func suggest() {
+        guard suggested.isEmpty else { return }
+        // Languages kept from an older version come first.
+        let kept = app.settings.value.languages
+        suggested = kept + app.packs.catalogue.suggested().filter { !kept.contains($0) }
+        // Whoever has chosen already does not want the others.
+        selected = app.introduction.allowsDownloads && !kept.isEmpty ? kept : suggested
     }
 
-    private func standBy(minutes: Int) {
-        app.settings.update { $0.with(\.standbyMinutes, minutes) }
-        stage = .button
-    }
-
-    private var button: some View {
-        OnboardingPage(title: "onboarding_ios_button_title", text: "onboarding_ios_button_body") {
-            GroupTitle("anywhere_ios_action_button")
-            ActionButtonSteps()
-            if #available(iOS 18, *) {
-                GroupTitle("anywhere_ios_control")
-                ControlSteps()
-            }
-        } button: {
-            Button(localized("record_finish")) { app.settings.update { $0.with(\.onboarded, true) } }
-        }
+    private var downloadBytes: Int64 {
+        app.packs.catalogue.downloadBytes(for: selected, installed: app.packs.installed ?? [])
     }
 
     private var downloadTitle: String {
-        let bytes = app.packs.catalogue.downloadBytes(for: selected, installed: app.packs.installed ?? [])
-        return bytes > 0 ? localized("onboarding_download", bytes.formattedSize) : localized("common_continue")
+        downloadBytes > 0
+            ? localized("onboarding_download", downloadBytes.formattedSize) : localized("common_continue")
     }
 
     private func download() {
         for code in app.settings.value.languages where !selected.contains(code) {
             app.packs.remove(code)
         }
-        app.packs.add(selected)
-        stage = .microphone
+        app.introduction.onLanguagesChosen()
+        app.download(selected)
+        next()
+    }
+
+    // MARK: - Microphone
+
+    private var microphone: some View {
+        OnboardingPage(
+            title: localized("onboarding_microphone_title"),
+            text: localized("onboarding_microphone_body")
+        ) {
+            EmptyView()
+        } button: {
+            Button(localized("common_continue")) {
+                Task {
+                    // Whoever refuses goes on too, and the trial tells how to change it.
+                    await app.recording.requestMicrophone()
+                    if step == .microphone { next() }
+                }
+            }
+        }
+    }
+
+    // MARK: - Keyboard
+
+    private var keyboard: some View {
+        OnboardingPage(title: localized(keyboardTitle), text: localized(keyboardText)) {
+            KeyboardGuide(setup: $keyboardSetup, focuses: true)
+            if keyboardSetup.isOn, Self.offeredMinutes.contains(app.settings.value.standbyMinutes) {
+                SwitchRow(
+                    title: localized("onboarding_ios_standby_title"),
+                    detail: localized("onboarding_ios_standby_body"),
+                    isOn: standsBy
+                )
+                .padding(.top, 20)
+            }
+        } button: {
+            if keyboardSetup.isOn {
+                Button(localized("common_continue"), action: next)
+            } else {
+                VStack(spacing: 4) {
+                    KeyboardSettingsButton()
+                    QuietButton("onboarding_later", action: next)
+                }
+            }
+        }
+    }
+
+    private var keyboardTitle: String {
+        keyboardSetup.isOn ? "onboarding_ios_keyboard_try_title" : "onboarding_keyboard_title"
+    }
+
+    private var keyboardText: String {
+        guard keyboardSetup.isOn else { return "onboarding_ios_keyboard_body" }
+        let isReady = app.settings.value.activeLanguages.contains { app.packs.isReady($0) }
+        return isReady ? "onboarding_ios_keyboard_try_body" : "onboarding_ios_keyboard_wait_body"
+    }
+
+    /// Whoever chose another time in the settings is not asked.
+    private static let offeredMinutes = [0, 5]
+
+    private var standsBy: Binding<Bool> {
+        Binding(
+            get: { app.settings.value.standbyMinutes > 0 },
+            set: { isOn in app.settings.update { $0.with(\.standbyMinutes, isOn ? 5 : 0) } }
+        )
+    }
+
+    // MARK: - Button
+
+    /// Only what this phone has. The settings show everything.
+    private var button: some View {
+        OnboardingPage(
+            title: localized("onboarding_ios_button_title"),
+            text: localized(ActionButton.isThere ? "onboarding_ios_button_body" : "onboarding_ios_control_body")
+        ) {
+            if ActionButton.isThere { ActionButtonSteps(namesModels: false) } else { ControlSteps() }
+        } button: {
+            Button(localized("common_continue"), action: next)
+        }
     }
 }
 
-private struct OnboardingPage<Content: View, Main: View>: View {
+/// The way back, and how far the download is. Always as tall, so that nothing below it moves.
+private struct OnboardingBar: View {
+    @Environment(AppModel.self) private var app
+    let step: Introduction.Step
+    let onBack: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.spacing) {
+            if step != .welcome {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: Theme.minimumTarget, height: Theme.minimumTarget, alignment: .leading)
+                }
+                .buttonStyle(PressedStyle())
+                .accessibilityLabel(localized("common_back"))
+            }
+            Spacer(minLength: 0)
+            // The trial shows more of it.
+            if step != .trial, let download { status(download) }
+        }
+        .padding(.horizontal, Theme.margin)
+        .frame(height: 52)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .frame(maxWidth: Theme.readableWidth)
+    }
+
+    private var download: Download? { app.packs.firstDownload(of: app.settings.value.languages) }
+
+    private func status(_ download: Download) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Text(text(download))
+                .font(Theme.captionFont)
+                .monospacedDigit()
+                .foregroundStyle(Theme.secondaryText)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+            if case .running = download {
+                Theme.line
+                    .overlay(alignment: .leading) {
+                        Theme.text.scaleEffect(x: download.fraction, anchor: .leading)
+                    }
+                    .frame(width: 120, height: 1.5)
+                    .animation(.linear(duration: 0.3), value: download.fraction)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func text(_ download: Download) -> String {
+        switch download {
+        case .waiting: localized("languages_waiting")
+        case .running: localized("languages_downloading", String(Int(download.fraction * 100)))
+        case .failed(let failure): failure.message
+        }
+    }
+}
+
+/// One step: a thought, what belongs to it, and what to do at the bottom.
+struct OnboardingPage<Content: View, Main: View>: View {
     let title: String
     let text: String
     var hasMark = false
@@ -155,11 +252,11 @@ private struct OnboardingPage<Content: View, Main: View>: View {
                         .padding(.bottom, 32)
                         .accessibilityHidden(true)
                 }
-                Text(localized(title))
+                Text(title)
                     .font(Theme.titleFont)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 12)
-                Text(localized(text))
+                Text(text)
                     .font(Theme.bodyFont)
                     .lineSpacing(3)
                     .foregroundStyle(Theme.secondaryText)
@@ -168,7 +265,7 @@ private struct OnboardingPage<Content: View, Main: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Theme.margin)
-            .padding(.top, 48)
+            .padding(.top, 12)
             .padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -182,6 +279,26 @@ private struct OnboardingPage<Content: View, Main: View>: View {
                 .background(BottomFade(height: 30))
         }
         .frame(maxWidth: Theme.readableWidth)
+    }
+}
+
+/// Below the main button.
+struct QuietButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(localized(title))
+                .font(Theme.labelFont)
+                .frame(minWidth: 120, minHeight: Theme.minimumTarget)
+        }
+        .buttonStyle(PressedStyle())
     }
 }
 
