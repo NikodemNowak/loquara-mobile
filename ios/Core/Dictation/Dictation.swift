@@ -252,7 +252,10 @@ final class Dictation {
     func recover(from folders: [RecordingFolder]) async {
         guard state.phase == .idle, take == nil, recovered == nil else { return }
         defer { shared.orders.forgetOld(except: Set(folders.flatMap(\.ids)), now: clock()) }
-        for recording in folders.flatMap({ $0.leftovers(now: clock()) }) {
+        // Without the App Group both folders are the same one, and nobody wants the same note twice.
+        var seen = Set<UUID>()
+        let leftovers = folders.flatMap { $0.leftovers(now: clock()) }.filter { seen.insert($0.id).inserted }
+        for recording in leftovers {
             let languages = await packs.usableLanguages()
             guard state.phase == .idle, take == nil else { return }
             if isUnwanted(recording) {
