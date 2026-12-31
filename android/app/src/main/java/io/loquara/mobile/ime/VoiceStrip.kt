@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,14 +82,15 @@ private fun DictateCapsule(phase: Phase, modifier: Modifier, onClick: () -> Unit
             }
             .height(CAPSULE)
             .pressable(enabled = phase != Phase.Transcribing, onClick = onClick)
-            .semantics { contentDescription = label }
+            // Not beside the words below: a reader would get the label as a separate node that never changes.
+            .clearAndSetSemantics { contentDescription = label }
             .alpha(if (phase == Phase.Transcribing) 0.4f else 1f)
             .background(look.text, CircleShape),
         Alignment.Center
     ) {
         Row(
             // Gone before the button gets too narrow for it.
-            Modifier.fillMaxHeight().graphicsLayer { alpha = 1 - 2 * round }.clearAndSetSemantics {},
+            Modifier.fillMaxHeight().graphicsLayer { alpha = 1 - 2 * round },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(Icons.Rounded.Mic, null, Modifier.size(24.dp), tint = look.background)
