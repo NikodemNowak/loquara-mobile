@@ -102,33 +102,65 @@ jobs:
 
   look:
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ios-core
         with:
           spec: look.yml
-      - name: Pictures
+      - name: Build
+        timeout-minutes: 15
+        working-directory: ios
+        run: |
+          xcodebuild build-for-testing -quiet -project Loquara.xcodeproj -scheme Look \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+      - name: Simulator
+        timeout-minutes: 10
         run: |
           mkdir -p /tmp/pictures
           IPHONE=$(xcrun simctl list devices available | grep -E 'iPhone 1[5-9] Pro|iPhone Air' | grep -m1 -oE '[0-9A-F-]{36}')
-          xcrun simctl boot $IPHONE || true
-          xcrun simctl bootstatus $IPHONE -b
+          echo "IPHONE=$IPHONE" >> $GITHUB_ENV
+          xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl spawn $IPHONE defaults write -g AppleLanguages -array pl-PL
           xcrun simctl spawn $IPHONE defaults write -g AppleLocale pl_PL
-          xcrun simctl shutdown $IPHONE; xcrun simctl boot $IPHONE; xcrun simctl bootstatus $IPHONE -b
-          cd ios
-          xcodebuild build-for-testing -quiet -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
-            -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
-          export TEST_RUNNER_PICTURES=/tmp/pictures
+          xcrun simctl shutdown $IPHONE
+          xcrun simctl bootstatus $IPHONE -b > /dev/null
+          xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
+      - name: App and island
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          shot() { xcrun simctl io $IPHONE screenshot /tmp/pictures/$1.png; }
+          start() { xcrun simctl launch --terminate-running-process $IPHONE io.loquara.mobile -demo $1 -AppleLanguages "(pl)" -AppleLocale pl_PL; }
           for LOOK in light dark; do
             xcrun simctl ui $IPHONE appearance $LOOK
-            export TEST_RUNNER_LOOK=$LOOK
-            TESTS="-only-testing:LookTests/LookTests/testApp"
-            [ $LOOK = dark ] && TESTS="-only-testing:LookTests -only-testing:LoquaraKeyboardTests/DiscardLook"
-            xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
-              -derivedDataPath build $TESTS || true
+            start discarded; sleep 3; shot $LOOK-app-1-speaking; sleep 4; shot $LOOK-app-2-discarded
           done
+          start activityDiscarded; sleep 4
+          xcrun simctl launch $IPHONE com.apple.Preferences; sleep 4; shot island-discarded
+          start activityOpen; sleep 3
+          xcrun simctl launch $IPHONE com.apple.Preferences
+          for N in 1 2 3 4 5 6 7 8 9; do sleep 0.7; shot open-$N; done
+      - name: Keyboard
+        timeout-minutes: 8
+        continue-on-error: true
+        working-directory: ios
+        env:
+          TEST_RUNNER_PICTURES: /tmp/pictures
+        run: |
+          xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+            -derivedDataPath build -only-testing:LoquaraKeyboardTests/DiscardLook
+      - name: Activity
+        timeout-minutes: 12
+        continue-on-error: true
+        working-directory: ios
+        env:
+          TEST_RUNNER_PICTURES: /tmp/pictures
+          TEST_RUNNER_LOOK: dark
+        run: |
+          xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+            -derivedDataPath build -only-testing:LookTests/LookTests/testActivity
       - uses: actions/upload-artifact@v4
         if: always()
         with:
