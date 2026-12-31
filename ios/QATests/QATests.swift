@@ -86,7 +86,8 @@ final class QATests: XCTestCase {
         back(); sleep(1); app.swipeUp(); sleep(1); snap("38_settings_bottom")
     }
 
-    func test4ForeignURLDoesNotRecord() {
+    /// After the keyboard was used: before that, copies without the App Group trust any URL.
+    func testBForeignURLDoesNotRecord() {
         app.launch(); sleep(2)
         XCUIDevice.shared.system.open(URL(string: "loquara://record/start")!); sleep(3)
         let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")

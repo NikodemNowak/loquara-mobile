@@ -52,7 +52,7 @@ final class AppModel {
             microphone: Microphone(),
             shared: state,
             activity: LiveActivity(),
-            trustsURLs: !AppGroup.isAvailable
+            trustsURLs: { !AppGroup.isAvailable && !KeyboardAccess.wasSeen }
         )
         informKeyboard()
         observeSystem()

@@ -8,8 +8,8 @@ SKIP=""
 if [ "$LINK" = keychain ]; then
   [ -z "$G" ] || echo "::warning::the App Group is still there"
   G="$($S get_app_container $UDID $A data)/Library/Application Support"
-  # Old settings lie in the App Group, and here any URL may start the microphone.
-  SKIP="-skip-testing:QATests/QATests/test3Screens -skip-testing:QATests/QATests/test4ForeignURLDoesNotRecord"
+  # Old settings lie in the App Group.
+  SKIP="-skip-testing:QATests/QATests/test3Screens"
 fi
 mkdir -p "$G/Loquara" "$G/models/tinyasr-pl"; echo x > "$G/models/tinyasr-pl/model.tzf"
 NOW=$(( $(date +%s) - 978307200 ))

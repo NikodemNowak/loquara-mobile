@@ -359,7 +359,7 @@ final class DictationControllerTests: XCTestCase {
             microphone: microphone,
             shared: shared,
             activity: nil,
-            trustsURLs: true,
+            trustsURLs: { true },
             isActive: { true }
         )
         await controller.open(AppURL.start)?.value

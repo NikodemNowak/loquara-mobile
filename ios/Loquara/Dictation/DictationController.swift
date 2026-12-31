@@ -24,8 +24,8 @@ final class DictationController {
     private let shared: SharedState
     private let activity: LiveActivity?
     /// Whether a URL may start the microphone without a mark of the keyboard. Only for copies signed without the
-    /// App Group, whose keyboard may have no other way to reach the app.
-    private let trustsURLs: Bool
+    /// App Group, and only until their keyboard has reached the app in another way.
+    private let trustsURLs: @MainActor () -> Bool
     private let isActive: @MainActor () -> Bool
     private let clock: () -> Date
     /// The user gave up while the dictation was starting.
@@ -44,7 +44,7 @@ final class DictationController {
         microphone: AudioCapture,
         shared: SharedState,
         activity: LiveActivity?,
-        trustsURLs: Bool = false,
+        trustsURLs: @escaping @MainActor () -> Bool = { false },
         isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         clock: @escaping () -> Date = { .now }
     ) {
@@ -126,7 +126,7 @@ final class DictationController {
             // Without the keyboard's mark the URL only opens the app.
             let marked = shared.keyboardRequest.take()
             Diary.note("app: opened by a URL, marked \(marked != nil)")
-            guard let request = marked ?? (trustsURLs ? SharedState.Start(id: UUID(), target: TextTarget()) : nil)
+            guard let request = marked ?? (trustsURLs() ? SharedState.Start(id: UUID(), target: TextTarget()) : nil)
             else { return nil }
             // A keyboard that does not see the running dictation can only ask for another one.
             if marked == nil, dictation.state.phase == .recording { return finish() }
