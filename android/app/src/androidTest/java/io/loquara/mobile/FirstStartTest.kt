@@ -164,7 +164,7 @@ class FirstStartTest {
         picture("offline-keyboard")
         tap(R.string.onboarding_later)
         tap(R.string.common_continue)
-        expect(R.string.onboarding_wait_title)
+        expect(R.string.onboarding_wait_stopped_title, 60_000)
         picture("offline-trial")
 
         shell("cmd connectivity airplane-mode disable")

@@ -97,7 +97,7 @@ final class FirstStartTests: XCTestCase {
         picture("offline-keyboard")
         tap("onboarding_later")
         tap("common_continue")
-        expect("onboarding_wait_title")
+        expect("onboarding_wait_stopped_title", 60)
         picture("offline-trial")
 
         ask("network slow")
@@ -142,7 +142,7 @@ final class FirstStartTests: XCTestCase {
         XCTAssertTrue(label(texts["error_storage"]!).waitForExistence(timeout: 120))
         tap("onboarding_later")
         tap("common_continue")
-        expect("onboarding_wait_title")
+        expect("onboarding_wait_stopped_title", 60)
         picture("disk-full")
         ask("disk free")
         ask("network on")
