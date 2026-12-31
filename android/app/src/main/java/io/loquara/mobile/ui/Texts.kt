@@ -6,6 +6,7 @@ import android.text.format.Formatter
 import androidx.annotation.StringRes
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationError
+import io.loquara.mobile.dictation.Ending
 import io.loquara.mobile.settings.MicrophoneChoice
 import io.loquara.mobile.settings.TextStyle
 import io.loquara.mobile.speech.DownloadFailure
@@ -25,6 +26,14 @@ val DictationError.message: Int
         DictationError.LanguageNotReady -> R.string.languages_preparing
         DictationError.NoSpeech -> R.string.error_no_speech
         DictationError.RecognitionFailed -> R.string.error_recognition
+    }
+
+@get:StringRes
+val Ending.message: Int
+    get() = when (this) {
+        Ending.LimitReached -> R.string.ending_limit
+        Ending.DiskFull -> R.string.ending_disk_full
+        Ending.MicrophoneLost -> R.string.ending_microphone_lost
     }
 
 @get:StringRes

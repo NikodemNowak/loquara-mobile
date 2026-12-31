@@ -96,6 +96,7 @@ fun SettingsScreen(app: LoquaraApp, navigator: Navigator) {
         ConfirmDeletion(onClose = { isConfirming = false }) {
             app.dictation.pending.clear()
             app.notes.deleteAll()
+            app.dictation.forgetRecordings()
         }
     }
 }

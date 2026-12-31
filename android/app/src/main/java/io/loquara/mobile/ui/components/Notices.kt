@@ -50,6 +50,8 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
             }
         }
 
+        state.ending != null -> PassingNotice(app, stringResource(state.ending.message))
+
         deleted != null -> {
             LaunchedEffect(deleted) {
                 delay(UNDO_MS)
@@ -63,6 +65,10 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
                 )
             }
         }
+
+        state.hasRescued -> PassingNotice(app, stringResource(R.string.record_rescued))
+
+        state.isRescuing -> Notice(stringResource(R.string.record_rescuing)) {}
 
         download != null -> Column(
             Modifier.fillMaxWidth().padding(horizontal = Theme.margin),
@@ -80,19 +86,25 @@ private fun ErrorNotice(app: LoquaraApp, error: DictationError, onAddLanguage: (
     Notice(stringResource(error.message)) {
         when (error) {
             DictationError.MicrophoneDenied -> TextAction(stringResource(R.string.common_open_settings)) {
-                app.dictation.dismissError()
+                app.dictation.dismiss()
                 openAppSettings(context)
             }
 
             DictationError.NoLanguage -> TextAction(stringResource(R.string.languages_title)) {
-                app.dictation.dismissError()
+                app.dictation.dismiss()
                 onAddLanguage()
             }
 
             else -> Unit
         }
-        IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::dismissError)
+        IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::dismiss)
     }
+}
+
+/** Stays until the user has seen it. */
+@Composable
+private fun PassingNotice(app: LoquaraApp, text: String) = Notice(text) {
+    IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::dismiss)
 }
 
 @Composable
@@ -100,7 +112,9 @@ private fun Notice(text: String, actions: @Composable () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = Theme.margin, end = Theme.margin - 14.dp)
+            // A long one stands above the soft edge of the page.
+            .bottomFade(28.dp)
+            .padding(start = Theme.margin, top = 28.dp, end = Theme.margin - 14.dp)
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

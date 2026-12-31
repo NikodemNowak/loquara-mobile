@@ -93,8 +93,9 @@ fun LoquaraUi(app: LoquaraApp, shouldDictate: Boolean, onDictateHandled: () -> U
         if (settings.onboarded) dictate()
     }
     LaunchedEffect(dictation) { spoken.follow(dictation) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { app.rescue() }
     LaunchedEffect(isBusy) {
-        if (!isBusy) return@LaunchedEffect
+        if (!isBusy) return@LaunchedEffect app.rescue()
         navigator.home()
         actions.forgetDeleted()
     }

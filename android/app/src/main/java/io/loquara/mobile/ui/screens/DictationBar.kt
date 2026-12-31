@@ -32,6 +32,7 @@ import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.DictationState
 import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.notes.Note
 import io.loquara.mobile.ui.components.DictateButton
 import io.loquara.mobile.ui.components.IconAction
 import io.loquara.mobile.ui.components.LanguageMenu
@@ -70,7 +71,7 @@ fun DictationBar(
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "bar"
         ) { isBusy ->
-            if (isBusy) Running(state) else Resting(app, state.lastNote?.id, onSearch, onSettings)
+            if (isBusy) Running(state) else Resting(app, state.lastNote, onSearch, onSettings)
         }
         // Not in the middle: after a note is copied, Android shows its clipboard preview there.
         DictateButton(state.phase, size = BUTTON) {
@@ -81,9 +82,11 @@ fun DictationBar(
 
 /** @param note the one made last */
 @Composable
-private fun Resting(app: LoquaraApp, note: Long?, onSearch: () -> Unit, onSettings: () -> Unit) {
-    var isCopied by remember(note) { mutableStateOf(note != null && app.settings.settings.value.copyNotes) }
-    LaunchedEffect(note) {
+private fun Resting(app: LoquaraApp, note: Note?, onSearch: () -> Unit, onSettings: () -> Unit) {
+    var isCopied by remember(note?.id) {
+        mutableStateOf(note != null && app.settings.settings.value.copyNotes && LoquaraApp.fits(note.text))
+    }
+    LaunchedEffect(note?.id) {
         delay(COPIED_MS)
         isCopied = false
     }
