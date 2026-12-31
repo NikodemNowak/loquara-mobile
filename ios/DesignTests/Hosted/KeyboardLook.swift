@@ -47,7 +47,10 @@ final class KeyboardLook: XCTestCase {
                 recognition: RecognitionGuard(defaults: shared.defaults, build: "1", availableMemory: { nil }),
                 copy: { _ in }
             )
-            dictation.onText = { SharedState.group.lastNote = $0 }
+            dictation.onText = { text, _ in
+                SharedState.group.lastNote = text
+                return true
+            }
             let model = KeyboardModel(settings: settings, dictation: dictation, shared: shared)
             model.hasFullAccess = true
             model.needsGlobe = false

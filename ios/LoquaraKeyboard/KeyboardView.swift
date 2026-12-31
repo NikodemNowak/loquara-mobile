@@ -117,7 +117,9 @@ private struct KeyboardStrip: View {
             isErrorSeen = false
             isChoosingStyle = false
             isExplaining = false
-            result = old == .transcribing && new == .idle && status.error == nil ? SharedState.group.lastNote : nil
+            let shared = SharedState.group
+            let hasCome = old == .transcribing && new == .idle && status.error == nil && !shared.pending.isWaiting()
+            result = hasCome ? shared.lastNote : nil
         }
         .task(id: result) {
             guard result != nil else { return }

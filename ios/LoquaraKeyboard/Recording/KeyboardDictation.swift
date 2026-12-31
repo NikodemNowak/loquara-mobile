@@ -10,9 +10,9 @@ final class KeyboardDictation {
     private(set) var levels: [Float] = []
     private(set) var isStarting = false
 
-    /// What was said, once, if the user finished here and the keyboard did not leave since. Otherwise the
-    /// text becomes a `PendingText`.
-    @ObservationIgnored var onText: (String) -> Void = { _ in }
+    /// What was said, once, if the user finished here and the keyboard did not leave since, with the field in which
+    /// they did. False if the text has no place there any more, so that it becomes a `PendingText`.
+    @ObservationIgnored var onText: (String, UUID?) -> Bool = { _, _ in false }
     /// The microphone does not work here, so the app has to record.
     @ObservationIgnored var onUnavailable: () -> Void = {}
     /// The dictation is no slip, so nobody wants an earlier one back.
@@ -116,10 +116,11 @@ final class KeyboardDictation {
         }
     }
 
-    /// `isTapped` when the user wants the text right here.
+    /// `isTapped` when the user wants the text right here, in `document`.
     @discardableResult
-    func finish(isTapped: Bool) -> Task<Void, Never>? {
+    func finish(isTapped: Bool, in document: UUID? = nil) -> Task<Void, Never>? {
         guard status.phase == .recording, let take else { return nil }
+        if let document { self.document = document }
         status.phase = .transcribing
         status.advice = nil
         listening = nil
@@ -356,9 +357,7 @@ final class KeyboardDictation {
         shared.lastLanguage = transcript.language
         if settings.value.copyNotes { copy(text) }
         status = DictationStatus()
-        if isTapped, !isDismissed {
-            onText(text)
-        } else {
+        if !isTapped || isDismissed || !onText(text, document) {
             shared.pending.offer(text, to: TextTarget(document: document), now: clock())
             // This keyboard or its successor may be on the screen again.
             DarwinNotification.stateChanged.post()

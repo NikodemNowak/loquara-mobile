@@ -36,7 +36,10 @@ final class KeyboardDictationTests: XCTestCase {
             timeToRestore: { [unowned self] in timeToRestore },
             clock: { Date(timeIntervalSince1970: 5) }
         )
-        dictation.onText = { [unowned self] in inserted.append($0) }
+        dictation.onText = { [unowned self] text, _ in
+            inserted.append(text)
+            return true
+        }
         dictation.onUnavailable = { [unowned self] in appRequests += 1 }
         return dictation
     }
