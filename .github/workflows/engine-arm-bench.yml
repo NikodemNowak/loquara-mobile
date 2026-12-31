@@ -71,10 +71,13 @@ jobs:
           rm -r old/models
           cp -R old new
           (cd new && git apply ../bench/bench/engine.patch)
+          cp -R new threads
+          (cd threads && git apply ../bench/bench/threads.patch)
           mkdir -p old/examples
           cp new/examples/compare.rs old/examples/
           (cd old && cargo build --release --example compare)
           (cd new && cargo build --release --example compare)
+          (cd threads && cargo build --release --example compare)
       - name: Kernel tests
         working-directory: new
         run: |
@@ -84,6 +87,9 @@ jobs:
           done
       - name: Compare
         run: node bench/bench/arm.mjs old/target/release/examples/compare new/target/release/examples/compare data 10
+      - name: Threads
+        if: ${{ !cancelled() }}
+        run: node bench/bench/threads.mjs threads/target/release/examples/compare data 10
       - uses: actions/upload-artifact@v4
         if: always()
         with:

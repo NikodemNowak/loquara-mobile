@@ -1,4 +1,5 @@
-// Runs two builds of examples/compare.rs in turns and prints tables of what they cost; fails if any output differs.
+// Runs two builds of examples/compare.rs in turns and prints tables of what they cost. Fails if a text differs anywhere,
+// or the events of a live session between the builds or numbers of threads (kernels round differently in the last bits).
 // node arm.mjs <old binary> <new binary> <folder of models and recordings> <rounds>
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,7 +32,7 @@ function run(bin, c) {
   const lines = execFileSync(bin, args, { encoding: "utf8", env }).trim().split("\n");
   if (lines.length !== 5) throw new Error(`unexpected output: ${lines.join(" | ")}`);
   const [cpu, wall, cycles, instructions, text] = lines[3].split("\t");
-  const outputs = [lines[1].split("\t")[4] + lines[2], text + lines[4]];
+  const outputs = [[lines[1].split("\t")[4], lines[2]], [text, lines[4]]];
   return { load: Number(lines[0].split("\t")[2]), cpu: +cpu, wall: +wall, cycles: +cycles, instructions: +instructions, text, outputs };
 }
 
@@ -44,7 +45,7 @@ const show = (v) => `${median(v).toFixed(1)} (${Math.min(...v).toFixed(1)}–${M
 const change = (a, b) => `${((median(b) / median(a) - 1) * 100).toFixed(1)}%`;
 
 const results = [];
-const seen = new Map(); // what a recording gave the first time, per mode
+const seen = new Map(); // what a recording gave the first time: the text, and the events per kernel
 const wrong = new Set();
 /** Runs the variants of one case in turns, every other round in the opposite order. */
 function turns(c, variants) {
@@ -55,9 +56,13 @@ function turns(c, variants) {
     for (const i of order) {
       const got = run(variants[i].bin, { ...c, ...variants[i] });
       runs[i].push(got);
-      const key = `${c.lang} ${c.mode}`;
-      if (!seen.has(key)) seen.set(key, got.outputs[0]);
-      if (got.outputs.some((o) => o !== seen.get(key))) wrong.add(`${key}, ${c.threads} threads, ${variants[i].name}: ${got.outputs.join(" / ")}`);
+      const kernel = variants[i].kernel ?? "default";
+      for (const [text, events] of got.outputs) {
+        for (const [key, value] of [[c.lang, text], [`${c.lang} ${c.mode}, ${kernel} kernel`, events]]) {
+          if (!seen.has(key)) seen.set(key, value);
+          if (value !== seen.get(key)) wrong.add(`${key}, ${c.threads} threads, ${variants[i].name}: ${value}`);
+        }
+      }
     }
   }
   variants.forEach((v, i) => results.push({ ...c, variant: v.name, runs: runs[i] }));
@@ -107,12 +112,18 @@ for (let threads = 1; threads <= Math.min(4, cores); threads++) {
   variants.forEach((v, i) => print(`| ${v.name} | ${threads} | ${show(wall[i])} | ${show(cpu[i])} | ${count(cycles[i])} | ${count(instructions[i])} |`));
 }
 
+// each kernel gives what it gave in the old revision
+for (const kernel of kernels.filter((k) => k !== "sme2")) {
+  const r = run(oldBin, { lang: "pl", mode: "live", threads: 1, kernel });
+  if (r.outputs[0][1] !== seen.get(`pl live, ${kernel} kernel`)) wrong.add(`${kernel} kernel, old revision: ${r.outputs[0].join(" ")}`);
+}
+
 print();
-print("### Text");
+print("### Output");
 print();
-for (const [key, text] of seen) print(`- ${key}: ${text.replace("shown ", " — events ")}`);
+for (const [key, value] of seen) if (!value.endsWith("0000000000000000")) print(`- ${key}: ${value}`);
 print();
-print(wrong.size ? `**Different output:**\n${[...wrong].map((w) => `- ${w}`).join("\n")}` : "Every run gave the same text and the same live events.");
+print(wrong.size ? `**Different output:**\n${[...wrong].map((w) => `- ${w}`).join("\n")}` : "Every run gave the same text, and each kernel the same live events in both revisions and with any number of threads.");
 
 writeFileSync("arm.md", `${out.join("\n")}\n`);
 writeFileSync("arm.json", JSON.stringify({ chip, cores, features, rounds, results }));

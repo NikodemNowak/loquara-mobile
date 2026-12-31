@@ -1,0 +1,75 @@
+diff --git a/src/kernels.rs b/src/kernels.rs
+index 5afe7ef..8abe927 100644
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -1706,7 +1706,7 @@ impl Quant {
+         const MBP: usize = 16; // row pairs per cache block (32 rows: 16 KiB of activations at k = 512)
+         let mbp = crate::par::block_rows(2 * pairs, 2 * MBP) / 2;
+         let threads = crate::par::threads();
+-        if threads > 1 && pairs.div_ceil(mbp) < 2 * threads && np >= 2 * threads && work >= crate::par::MIN_WORK {
++        if threads > 1 && pairs.div_ceil(mbp) < 2 * threads && np >= 2 * threads && work >= crate::par::min_work() {
+             // few rows (streaming chunks, decoding): groups of output panels instead, one task each, into their own
+             // columns
+             let act = if wide { pack_act16(a, m / 2, k, g) } else { pack_act(a, m, k, g) };
+@@ -1801,7 +1801,7 @@ impl Quant {
+         const MBX: usize = 32; // rows per cache block
+         let mb = crate::par::block_rows(m, MBX);
+         let threads = crate::par::threads();
+-        if threads > 1 && m.div_ceil(mb) < 2 * threads && np >= 2 * threads && work >= crate::par::MIN_WORK {
++        if threads > 1 && m.div_ceil(mb) < 2 * threads && np >= 2 * threads && work >= crate::par::min_work() {
+             let act = ActX::new(a, m, k, g);
+             let pg = np.div_ceil(4 * threads);
+             assert!(out.len() >= m * n);
+@@ -2003,7 +2003,7 @@ impl Quant {
+         let work = m * n * k;
+         let mb = crate::par::block_rows(m, 32);
+         let threads = crate::par::threads();
+-        if threads > 1 && m.div_ceil(mb) < 2 * threads && np >= 2 * threads && work >= crate::par::MIN_WORK {
++        if threads > 1 && m.div_ceil(mb) < 2 * threads && np >= 2 * threads && work >= crate::par::min_work() {
+             let (q, sa) = if wide { pack_rows16(a, m / 2, k, g) } else { pack_rows(a, m, k, g) };
+             let pg = np.div_ceil(4 * threads);
+             let parts = crate::par::map(np.div_ceil(pg), work, |grp| {
+diff --git a/src/par.rs b/src/par.rs
+index fd8e1d2..cb39d17 100644
+--- a/src/par.rs
++++ b/src/par.rs
+@@ -13,6 +13,12 @@ pub use imp::*;
+ /// spinning workers costs ~1-2 us, waking sleeping ones 5-20.
+ pub const MIN_WORK: usize = 1 << 19;
+ 
++/// For the experiment: MIN_WORK as a power of two from the environment.
++pub fn min_work() -> usize {
++    static W: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
++    *W.get_or_init(|| std::env::var("BENCH_MIN_WORK").ok().and_then(|v| v.parse::<u32>().ok()).map_or(MIN_WORK, |b| 1 << b))
++}
++
+ /// Rows per task for `rows` rows: `max` on one thread; with more, about 4 tasks per thread (whole multiples of 8 rows,
+ /// at least 16) so they balance. How rows are grouped never changes a result.
+ pub fn block_rows(rows: usize, max: usize) -> usize {
+@@ -74,7 +80,7 @@ mod imp {
+     /// Whether waits spin for the measured wake-up time (`spin_for`) for threads started from this one: always on
+     /// x86-64; elsewhere when all the cores this thread may run on share one clock.
+     fn timed_spin() -> bool {
+-        cfg!(target_arch = "x86_64") || one_clock()
++        cfg!(target_arch = "x86_64") || one_clock() || std::env::var_os("BENCH_TIMED").is_some()
+     }
+ 
+     /// Linux, Android: the cores this thread may run on (its affinity) all belong to one cpufreq policy. False when
+@@ -189,7 +195,7 @@ mod imp {
+     /// f(i, chunk i) for the chunks of `out` (`len` values each, the last one shorter), in parallel when the current
+     /// executor has threads and the step (`work` in all) is worth it.
+     pub fn chunks_mut<T: Send>(out: &mut [T], len: usize, work: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+-        if work < super::MIN_WORK || out.len() <= len || threads() < 2 {
++        if work < super::min_work() || out.len() <= len || threads() < 2 {
+             out.chunks_mut(len.max(1)).enumerate().for_each(|(i, c)| f(i, c));
+             return;
+         }
+@@ -201,7 +207,7 @@ mod imp {
+     /// [f(0), .., f(n - 1)], in parallel when the current executor has threads and the step (`work` in all) is
+     /// worth it.
+     pub fn map<T: Send>(n: usize, work: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+-        if work < super::MIN_WORK || n < 2 || threads() < 2 {
++        if work < super::min_work() || n < 2 || threads() < 2 {
+             return (0..n).map(f).collect();
+         }
+         let slots: Vec<Mutex<Option<T>>> = (0..n).map(|_| Mutex::new(None)).collect();
