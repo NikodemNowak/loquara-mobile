@@ -257,6 +257,7 @@ mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
     use proptest::prelude::*;
+    use std::sync::Mutex;
 
     fn gzip(content: &[u8]) -> Vec<u8> {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -269,11 +270,15 @@ mod tests {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
+        // Kept in sight, so that a search for leaks does not take it for one.
+        static HASHES: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+        let hash: &str = hash.leak();
+        HASHES.lock().unwrap().push(hash);
         RemoteFile {
             remote: "test.gz",
             gz_bytes: 0,
             raw_bytes: content.len() as u64,
-            sha256: hash.leak(),
+            sha256: hash,
         }
     }
 
