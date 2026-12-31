@@ -151,6 +151,37 @@ class DiscardingTest {
     }
 
     @Test
+    fun `a slip does not end the time to restore`() {
+        dictate(6_000)
+        send("DISCARD")
+        pass(7_000)
+        dictate(2_000)
+        assertFalse(state.canRestore)
+        send("DISCARD")
+        assertEquals(DictationState(canRestore = true), state)
+        assertEquals(listOf(app.getString(R.string.record_restore)), buttons)
+        pass(7_900)
+        assertTrue(isRunning)
+        send("RESTORE")
+        waitUntil { state.phase == Phase.Idle }
+        assertEquals(listOf("Hello."), notes)
+    }
+
+    @Test
+    fun `a slip that becomes a note does not end the time to restore`() {
+        dictate(6_000)
+        send("DISCARD")
+        dictate(2_000)
+        send("FINISH")
+        waitUntil { state.canRestore }
+        assertEquals("Hello.", state.lastNote?.text)
+        send("RESTORE")
+        waitUntil { state.phase == Phase.Idle }
+        assertEquals(listOf("Hello.", "Hello."), notes)
+        waitUntil { !isRunning }
+    }
+
+    @Test
     fun `the last word is still heard after the tap`() {
         dictate(1_000)
         waitUntil { app.fakeCore.streamedSamples > 0 }

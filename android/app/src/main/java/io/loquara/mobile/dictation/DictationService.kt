@@ -73,7 +73,6 @@ class DictationService : Service() {
     private fun start() {
         // Every startForegroundService() must be answered with startForeground(), even when busy.
         if (!enterForeground() || dictation.state.value.phase != Phase.Idle) return
-        forgetDiscarded()
         val source = try {
             openAudioSource(this, app.settings.settings.value.microphone)
         } catch (e: IllegalStateException) {
@@ -93,12 +92,14 @@ class DictationService : Service() {
             onEnd = { end -> main.post { onRecorderEnd(end) } }
         ).also { it.start() }
         audio.requestAudioFocus(focus)
+        keepDiscardedMeanwhile()
         thread(name = "loquara-prepare") { dictation.prepare() }
     }
 
     private fun onMicrophoneUnavailable(cause: Exception) {
         Log.e(TAG, "The microphone is not available", cause)
         dictation.fail(DictationError.MicrophoneFailed)
+        offerAgain()
     }
 
     private fun onRecorderEnd(end: Recorder.End) = when (end) {
@@ -106,7 +107,7 @@ class DictationService : Service() {
         Recorder.End.SourceFailed -> {
             // After the tap on "Done", what was recorded until then is still good.
             if (discardRecording() != null) dictation.fail(DictationError.MicrophoneFailed)
-            leaveIfIdle()
+            offerAgain()
         }
     }
 
@@ -114,6 +115,7 @@ class DictationService : Service() {
     private fun finish(tailMs: Long = 0) {
         val live = liveText
         val stopped = release() ?: return
+        main.removeCallbacks(onNobodyRestored)
         dictation.onTranscribing()
         transcribe(stopped, live, tailMs)
     }
@@ -127,7 +129,7 @@ class DictationService : Service() {
             // Stopping may take a moment, which the text need not wait for.
             thread(name = "loquara-close") { live?.close() }
             dictation.transcribe(samples)
-            main.post(::leaveIfIdle)
+            main.post(::offerAgain)
         }
     }
 
@@ -136,14 +138,30 @@ class DictationService : Service() {
         val stopped = discardRecording() ?: return
         val canRestore = Discarding.canRestore(recordedMs)
         dictation.onDiscarded(canRestore)
-        if (!canRestore) return leaveIfIdle()
+        if (canRestore) discarded = stopped
+        offerAgain()
+    }
+
+    /** The next dictation may be a slip, so it does not end the time to restore until it is worth something itself. */
+    private fun keepDiscardedMeanwhile() {
+        if (discarded == null) return
+        main.removeCallbacks(onNobodyRestored)
+        main.postDelayed(onNobodyRestored, Discarding.WORTH_RESTORING_MS)
+    }
+
+    /** Gives the user all of the time to restore what they threw away, if there is something. */
+    private fun offerAgain() {
+        if (dictation.state.value.phase != Phase.Idle) return
+        if (discarded == null) return leaveIfIdle()
+        dictation.onOffered()
+        main.removeCallbacks(onNobodyRestored)
         // The service stays for as long, so that Android does not end the app meanwhile.
-        discarded = stopped
         main.postDelayed(onNobodyRestored, Discarding.timeToRestore(this))
         show(discardedNotification())
     }
 
     private fun restore() {
+        if (dictation.state.value.phase != Phase.Idle) return
         val wanted = discarded ?: return
         stopWaiting()
         dictation.onRestored()

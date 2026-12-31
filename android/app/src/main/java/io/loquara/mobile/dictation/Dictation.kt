@@ -73,8 +73,10 @@ class Dictation(
     @Volatile
     private var live: LiveText? = null
 
-    /** As it was when the user threw it away. */
-    private var discarded = DictationState()
+    /** What the user threw away, as it was then. */
+    private class Discarded(val state: DictationState, val levels: List<Float>, val target: String?)
+
+    private var discarded: Discarded? = null
 
     /** Text for the keyboard to insert. */
     val pending = PendingText()
@@ -94,19 +96,29 @@ class Dictation(
     }
 
     fun onDiscarded(canRestore: Boolean = false) {
-        discarded = if (canRestore) current.value else DictationState()
+        if (canRestore) discarded = Discarded(current.value, synchronized(levels) { levels.toList() }, pending.target)
         current.value = DictationState(canRestore = canRestore)
     }
 
+    /** The user may want it back after all: what they did next is over. */
+    fun onOffered() = current.update { it.copy(canRestore = true) }
+
     /** From here on it goes the way of any finished dictation. */
     fun onRestored() {
-        current.value = discarded
+        val restored = discarded ?: return
+        discarded = null
+        synchronized(levels) {
+            levels.clear()
+            levels += restored.levels
+        }
+        pending.expect(restored.target)
+        current.value = restored.state
         onTranscribing()
     }
 
     /** Nobody wanted it back. */
     fun onGone() {
-        discarded = DictationState()
+        discarded = null
         current.update { it.copy(canRestore = false) }
     }
 
@@ -129,7 +141,7 @@ class Dictation(
     }
 
     fun fail(error: DictationError) {
-        current.value = DictationState(error = error)
+        current.update { DictationState(error = error, canRestore = it.canRestore) }
     }
 
     fun dismissError() = current.update { it.copy(error = null) }

@@ -6,7 +6,10 @@ package io.loquara.mobile.dictation
  */
 class PendingText {
     private var id = 0L
-    private var target: String? = null
+
+    /** What the text is meant for. */
+    var target: String? = null
+        private set
     private var text: String? = null
     private var offeredAt = 0L
 
