@@ -123,3 +123,44 @@ static float loudness(device const float *levels, int count, float position) {
     half4 arriving = onPage(mix(trail, lit, letter * half(smoothstep(0.0, 0.1, age))), page);
     return mix(arriving, half4(ink.rgb, 1.0h) * letter, half(smoothstep(end - 0.15, end, time)));
 }
+
+/// The light that leaves the bottom edge behind a finger: white at the finger, its colours open further back.
+/// `head`: how far it has come. `state`: how high it has risen and how bright it is, from 0 to 1.
+[[stitchable]] half4 edgeWave(
+    float2 position, half4 color, float4 bounds, float time, float head, float2 state, float edge,
+    float scale, half4 page, device const float *levels, int count
+) {
+    if (state.y < 0.004) return half4(0.0h);
+    const int bands = 24;
+    const float line = 4.5, glow = 11.0;
+    float width = bounds.z, x = position.x - bounds.x;
+    float above = bounds.y + bounds.w - edge - position.y;
+    // Fades before the view ends.
+    float shade = saturate(1.0 - (above + edge) / bounds.w);
+    half3 light = half3(0.35h, 0.51h, 0.86h) * half(0.3 * shade * shade * min(1.0, head / width));
+
+    // Here and a point further right, for the slope.
+    float2 at = float2(x, x + 1.0) / width, back = head / width - at;
+    if (back.x > 0.0 && above < 150.0) {
+        float2 split = smoothstep(float2(0.0), float2(0.7), back);
+        float2 risen = smoothstep(float2(0.0), float2(0.42), back) * state.x;
+        float2 loud = float2(loudness(levels, count, back.x * 0.8), loudness(levels, count, back.y * 0.8));
+        float2 base = risen * 64.0, swing = risen * 40.0 * (0.4 + 0.6 * loud);
+        float band = 1.0 / float(bands), previous = 0.0;
+        half3 sum = half3(0.0h);
+        for (int i = -1; i < bands; i++) {
+            float c = (float(i) + 0.5) * band - 0.5;
+            float2 height = base + swing * (sin(at * 7.2 - time * 4.4 + c * split * 3.4)
+                + 0.3 * sin(at * 12.0 - time * 6.1 + c * split * 4.2));
+            float slope = height.y - height.x, upright = rsqrt(1.0 + slope * slope);
+            float away = abs(above - height.x) * upright;
+            float soft = max(0.75 / scale + 0.25, abs(height.x - previous) * upright * 1.3);
+            previous = height.x;
+            if (i < 0) continue;
+            half body = half(1.0 - smoothstep(line - soft, line + soft, away)) * 2.0h;
+            sum += tint((half(i) + 0.5h) * half(band)) * (body + 0.12h * half(exp(-away / glow)));
+        }
+        light += sum * half(band * smoothstep(0.0, 8.0, head - x));
+    }
+    return onPage(light * half(state.y), page);
+}

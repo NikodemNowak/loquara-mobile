@@ -5,6 +5,8 @@ struct HomeView: View {
     /// From the centre of the button up to the centre of the wave, and the room the wave needs.
     private static let waveRise: CGFloat = 146
     private static let waveHeight: CGFloat = 268
+    /// Makes room for the light at the bottom edge.
+    private static let returnRise: CGFloat = 104
 
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -19,9 +21,13 @@ struct HomeView: View {
 
     let state: DictationState
     let levels: [Float]
+    /// The user should go back to the app they came from.
+    let startedFromKeyboard: Bool
 
     private var isOn: Bool { state.phase == .recording || app.recording.isStarting }
     private var isBusy: Bool { isOn || state.phase == .transcribing }
+    /// Until the first words come, the screen shows only the way back.
+    private var isReturning: Bool { startedFromKeyboard && isOn && spoken.isEmpty && !state.isPaused }
 
     var body: some View {
         GeometryReader { area in
@@ -49,6 +55,7 @@ struct HomeView: View {
         }
         .overlay(alignment: .bottom) { bottom }
         .background(Theme.background.ignoresSafeArea())
+        .modifier(ReturnGuide(isShown: isReturning, levels: levels))
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isOn) { if isOn { begin() } }
         .onChange(of: state) { follow() }
@@ -61,6 +68,13 @@ struct HomeView: View {
     private func content(width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 0).id("top")
+            if isReturning {
+                Text(localized("keyboard_ios_return"))
+                    .font(Font(Theme.speechFont(typeSize) as CTFont))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+                    .onAppear { AccessibilityNotification.Announcement(localized("keyboard_ios_return")).post() }
+            }
             if !isSearching { words(width: width) }
             // Keeps the newest words above the wave.
             Color.clear.frame(height: isBusy ? Self.waveRise + Self.waveHeight / 2 + 20 : 0).id("words")
@@ -97,22 +111,25 @@ struct HomeView: View {
                 .frame(height: 230)
                 .opacity(isBusy ? 0 : 1)
 
-            LiveWave(levels: levels, isOn: isOn, isPaused: state.isPaused)
+            LiveWave(levels: levels, isOn: isOn && !isReturning, isPaused: state.isPaused)
                 .frame(height: Self.waveHeight)
                 .padding(.bottom, DictationBar.buttonCentre + Self.waveRise - Self.waveHeight / 2)
 
             VStack(spacing: Theme.spacing) {
                 if isBusy {
-                    DictationHint(state: state, startedFromKeyboard: app.recording.startedFromKeyboard)
+                    DictationHint(state: state)
+                        .opacity(isReturning ? 0 : 1)
                         .padding(.bottom, Self.waveRise + 54)
                 } else {
                     Notices(error: state.error)
                 }
                 DictationBar(state: state, isOn: isOn, isBusy: isBusy) { isSearching = true }
+                    .padding(.bottom, isReturning ? Self.returnRise : 0)
             }
             .frame(maxWidth: Theme.readableWidth)
         }
         .animation(.easeInOut(duration: 0.25), value: isBusy)
+        .animation(.smooth(duration: 0.5), value: isReturning)
         // The search keyboard covers the bar instead of pushing it up.
         .ignoresSafeArea(.keyboard)
         .opacity(isSearching ? 0 : 1)
@@ -170,7 +187,6 @@ private struct DictationHint: View {
 
     private var text: String? {
         if state.isPaused { return localized("record_paused") }
-        if let advice = state.advice { return advice.message }
-        return startedFromKeyboard ? localized("keyboard_ios_return") : nil
+        return state.advice?.message
     }
 }

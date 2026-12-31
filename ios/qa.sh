@@ -31,6 +31,9 @@ shot() { $S terminate $UDID $A; $S launch $UDID $A "${@:2}"; sleep 4; $S io $UDI
 $S ui $UDID appearance dark; shot 90_dark
 $S ui $UDID appearance light; shot 91_polish -AppleLanguages "(pl)"
 $S ui $UDID content_size accessibility-extra-large; shot 92_large -AppleLanguages "(pl)"
+$S ui $UDID content_size large; $S ui $UDID appearance dark
+$S terminate $UDID $A; $S io $UDID recordVideo --codec h264 --force $O/return.mp4 & V=$!; sleep 2; $S launch $UDID $A -demo return -AppleLanguages "(pl)"; sleep 20; kill -INT $V; wait $V
+$S ui $UDID appearance light; $S terminate $UDID $A; $S launch $UDID $A -demo return; sleep 4; for N in 1 2 3 4 5; do $S io $UDID screenshot $O/93_return_$N.png; sleep 0.3; done
 $S spawn $UDID log show --last 40m --predicate 'subsystem == "io.loquara.mobile"' --style compact | tee $O/own.txt
 $S spawn $UDID log show --last 40m --predicate 'process CONTAINS "Loquara"' --style compact 2>/dev/null | grep -v xctest | grep -iE "io.loquara|avfaudio|fault|exception" | tail -120 > $O/log.txt
 $S spawn $UDID log show --last 40m --predicate '(process CONTAINS[c] "shortcuts" OR process CONTAINS "linkd" OR process CONTAINS "siriactionsd" OR process == "SpringBoard") AND eventMessage CONTAINS "loquara"' --style compact 2>/dev/null | tail -400 > $O/intent.txt

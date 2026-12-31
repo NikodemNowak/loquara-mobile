@@ -26,7 +26,7 @@ struct RootView: View {
     private var screens: some View {
         @Bindable var app = app
         return NavigationStack(path: $app.path) {
-            HomeView(state: state, levels: levels)
+            HomeView(state: state, levels: levels, startedFromKeyboard: startedFromKeyboard)
                 .navigationDestination(for: Screen.self) { screen in
                     switch screen {
                     case .note(let id): NoteView(id: id)
@@ -42,8 +42,12 @@ struct RootView: View {
     #if DEBUG
         private var state: DictationState { Demo.shared?.state ?? app.dictation.state }
         private var levels: [Float] { Demo.shared?.levels ?? app.dictation.levels }
+        private var startedFromKeyboard: Bool {
+            Demo.shared?.isReturning ?? app.recording.startedFromKeyboard
+        }
     #else
         private var state: DictationState { app.dictation.state }
         private var levels: [Float] { app.dictation.levels }
+        private var startedFromKeyboard: Bool { app.recording.startedFromKeyboard }
     #endif
 }

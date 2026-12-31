@@ -97,7 +97,7 @@
 "keyboard_enter" = "New line";
 "keyboard_switch" = "Previous keyboard";
 "keyboard_ios_full_access" = "Allow full access for Loquara in Settings to dictate here.";
-"keyboard_ios_return" = "Go back to your app and speak.";
+"keyboard_ios_return" = "Recording. Go back to your app and speak.";
 "keyboard_ios_next" = "Next keyboard";
 "keyboard_ios_paste" = "Paste";
 "keyboard_ios_style" = "Text style";

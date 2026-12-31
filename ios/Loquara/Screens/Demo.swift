@@ -3,7 +3,7 @@
     import Foundation
     import Observation
 
-    /// Prepared states for screenshots: `-demo notes`, `recording`, `play`, `advice`, `paused`,
+    /// Prepared states for screenshots: `-demo notes`, `recording`, `return`, `play`, `advice`, `paused`,
     /// `onboarding`, `activity` or `activity` with a later state as in `activityPaused`.
     @MainActor
     @Observable
@@ -12,6 +12,7 @@
 
         private(set) var state = DictationState()
         private(set) var levels: [Float] = []
+        private(set) var isReturning = false
 
         private static let isPolish = Bundle.main.preferredLocalizations.first == "pl"
         private static let phrases =
@@ -59,7 +60,8 @@
             let start = Date.now
             state = DictationState(phase: .recording, startedAt: start)
             if name.hasPrefix("activity") { return await showActivity(name) }
-            var arrivals = Array(zip([2.0, 3.8, 5.6], Self.phrases))
+            isReturning = name == "return"
+            var arrivals = Array(zip(isReturning ? [12, 14, 16] : [2.0, 3.8, 5.6], Self.phrases))
             while name != "play" || -start.timeIntervalSinceNow < 7.4 {
                 let time = -start.timeIntervalSinceNow
                 levels.append(time < 5.8 || name != "play" ? Self.loudness(time) : 0)
