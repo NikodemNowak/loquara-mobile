@@ -30,6 +30,7 @@ pub fn enable() {
 pub fn trim() {
     let free = std::mem::take(&mut blocks().free);
     for ((size, address), ()) in free {
+        // SAFETY: a free block comes from `map` and nobody uses it any more.
         unsafe { libc::munmap(ptr::with_exposed_provenance_mut(address), size) };
     }
 }
@@ -92,6 +93,7 @@ unsafe impl GlobalAlloc for Allocator {
         {
             return block;
         }
+        // SAFETY: the caller keeps the rules of `GlobalAlloc`, which are those of `System` too.
         unsafe { System.alloc(layout) }
     }
 
@@ -100,10 +102,12 @@ unsafe impl GlobalAlloc for Allocator {
             && let Some((block, is_new)) = self.take(layout.size())
         {
             if !is_new {
+                // SAFETY: the block is at least this big and belongs to nobody else.
                 unsafe { ptr::write_bytes(block, 0, layout.size()) };
             }
             return block;
         }
+        // SAFETY: the caller keeps the rules of `GlobalAlloc`, which are those of `System` too.
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -115,14 +119,18 @@ unsafe impl GlobalAlloc for Allocator {
                 return;
             }
         }
+        // SAFETY: the block is not one of ours, so it comes from `System`.
         unsafe { System.dealloc(block, layout) }
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let is_mapped = is_big(layout.size()) && blocks().is_used(block);
         if !is_mapped && !is_big(new_size) {
+            // SAFETY: as above, and it stays there.
             return unsafe { System.realloc(block, layout, new_size) };
         }
+        // SAFETY: the new block is another one, both hold what is copied, and the caller promises that
+        // the new size suits the alignment.
         unsafe {
             let moved = self.alloc(Layout::from_size_align_unchecked(new_size, layout.align()));
             if !moved.is_null() {
@@ -139,6 +147,7 @@ fn map(size: usize) -> Option<*mut u8> {
     let template = std::env::temp_dir().join("loquara-XXXXXX");
     let mut path = template.into_os_string().into_encoded_bytes();
     path.push(0);
+    // SAFETY: the path ends with a zero, the file is open until the end, and what is mapped is new.
     unsafe {
         let file = libc::mkstemp(path.as_mut_ptr().cast());
         if file < 0 {
