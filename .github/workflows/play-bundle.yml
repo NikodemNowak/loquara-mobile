@@ -7,35 +7,63 @@ permissions:
   contents: read
 
 jobs:
-  bundle:
+  # Runs the build tools and their dependencies, so it never sees the upload key.
+  build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/android-core
         with:
           abi: arm64-v8a
-      - name: Build the signed bundle
+      - name: Build the bundle
         working-directory: android
+        run: |
+          export LOQUARA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
+          ./gradlew bundleRelease --no-daemon
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-bundle
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 1
+
+  # Has the upload key, so it runs nothing but the JDK's own tools.
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: google-play
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-bundle
+      - name: Remove the debug signature
+        run: |
+          mv app-release.aab Loquara.aab
+          zip -q -d Loquara.aab 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' META-INF/MANIFEST.MF || test $? -eq 12
+      - name: Sign with the upload key
         env:
           KEYSTORE_BASE64: ${{ secrets.LOQUARA_KEYSTORE_BASE64 }}
-          LOQUARA_KEYSTORE_PASSWORD: ${{ secrets.LOQUARA_KEYSTORE_PASSWORD }}
-          LOQUARA_KEY_ALIAS: upload
+          KEYSTORE_PASSWORD: ${{ secrets.LOQUARA_KEYSTORE_PASSWORD }}
         run: |
           test -n "$KEYSTORE_BASE64" || { echo "The LOQUARA_KEYSTORE_BASE64 secret is missing"; exit 1; }
-          export LOQUARA_KEYSTORE="$RUNNER_TEMP/upload.jks"
-          export LOQUARA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
-          trap 'rm -f "$LOQUARA_KEYSTORE"' EXIT
-          (umask 077 && base64 --decode <<< "$KEYSTORE_BASE64" > "$LOQUARA_KEYSTORE")
-          ./gradlew bundleRelease --no-daemon
+          keystore="$RUNNER_TEMP/upload.jks"
+          trap 'rm -f "$keystore"' EXIT
+          (umask 077 && base64 --decode <<< "$KEYSTORE_BASE64" > "$keystore")
+          jarsigner -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 Loquara.aab upload
       - name: Refuse a debug-signed bundle
         run: |
-          certificate=$(keytool -printcert -jarfile android/app/build/outputs/bundle/release/app-release.aab)
+          jarsigner -verify Loquara.aab | grep -q 'jar verified'
+          certificate=$(keytool -printcert -jarfile Loquara.aab)
           echo "$certificate"
           grep -q 'SHA256:' <<< "$certificate"
           ! grep -q 'CN=Android Debug' <<< "$certificate"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Loquara-Google-Play
-          path: android/app/build/outputs/bundle/release/app-release.aab
+          path: Loquara.aab
           if-no-files-found: error
           retention-days: 7
