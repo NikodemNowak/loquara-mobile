@@ -3,7 +3,9 @@ package io.loquara.mobile.dictation
 import io.loquara.mobile.FakeSpeechCore
 import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.StreamUpdate
+import io.loquara.mobile.speech.Transcript
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,6 +31,20 @@ class LiveTextTest {
             reported
         )
         live.close()
+        assertEquals(0, core.openStreams)
+    }
+
+    @Test
+    fun `knows the whole text unless it failed`() {
+        core.transcript = Transcript("One. Two.", "en")
+        live.hear(ShortArray(4))
+        assertEquals(core.transcript, live.finish())
+        assertEquals(0, core.openStreams)
+        assertNull("only once", live.finish())
+        val broken = LiveText({ core.openStream(listOf("en"), emptyList()) }) { _, _, _, _ -> }
+        broken.hear(ShortArray(4))
+        core.recognitionFails = true
+        assertNull(broken.finish())
         assertEquals(0, core.openStreams)
     }
 

@@ -42,6 +42,8 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     /** What the next pushes of sound bring. */
     val updates = ArrayDeque<StreamUpdate>()
     var openStreams = 0
+    var finishedStreams = 0
+    var transcribed = 0
 
     override fun catalogue() = testCatalogue
 
@@ -72,6 +74,12 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
                 return updates.removeFirstOrNull() ?: StreamUpdate(emptyList(), "", null)
             }
 
+            override fun finish(): Transcript {
+                check(!recognitionFails) { "broken model" }
+                finishedStreams++
+                return transcript
+            }
+
             override fun close() {
                 openStreams--
             }
@@ -80,6 +88,7 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
 
     override fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript {
         check(!recognitionFails) { "broken model" }
+        transcribed++
         heardLanguages = languages
         heardVocabulary = vocabulary
         return transcript

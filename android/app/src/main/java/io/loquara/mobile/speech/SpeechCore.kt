@@ -24,6 +24,9 @@ interface SpeechStream : AutoCloseable {
     /** Takes 16 kHz mono samples and does not wait for their recognition. */
     fun push(samples: FloatArray): StreamUpdate
 
+    /** Blocks until the rest is recognized and returns the whole text. Only [close] may follow. */
+    fun finish(): Transcript
+
     /** Blocks until the recognition has stopped. */
     override fun close()
 }

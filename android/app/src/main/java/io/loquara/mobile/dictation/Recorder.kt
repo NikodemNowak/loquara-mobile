@@ -34,6 +34,9 @@ class Recorder(
         thread.join()
     }
 
+    /** Only after [halt]. */
+    val durationMs get() = chunks.sumOf { it.size } * 1000L / Dictation.SAMPLE_RATE
+
     /** Blocks for a moment. Returns what was recorded, from -1 to 1. */
     fun stop(): FloatArray {
         halt()

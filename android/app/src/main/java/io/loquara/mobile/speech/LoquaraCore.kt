@@ -34,11 +34,8 @@ class LoquaraCore(root: File) : SpeechCore {
 
     override fun unload() = nativeUnload(handle)
 
-    override fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript {
-        val json = nativeTranscribe(handle, samples, languages.toLines(), vocabulary.toLines())
-        val result = JSONObject(json.decodeToString())
-        return Transcript(result.getString("text"), result.getString("language"))
-    }
+    override fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript =
+        transcript(nativeTranscribe(handle, samples, languages.toLines(), vocabulary.toLines()))
 
     override fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream =
         Stream(nativeStreamStart(handle, languages.toLines(), vocabulary.toLines()))
@@ -53,6 +50,11 @@ class LoquaraCore(root: File) : SpeechCore {
                 tentative = update.getString("tentative"),
                 advice = ADVICE[update.optString("advice")]
             )
+        }
+
+        override fun finish(): Transcript {
+            check(handle != 0L) { "The stream is over" }
+            return transcript(nativeStreamFinish(handle))
         }
 
         override fun close() {
@@ -76,6 +78,11 @@ class LoquaraCore(root: File) : SpeechCore {
             "tooNoisy" to SoundAdvice.TooNoisy,
             "tooLoud" to SoundAdvice.TooLoud
         )
+
+        fun transcript(json: ByteArray): Transcript {
+            val result = JSONObject(json.decodeToString())
+            return Transcript(result.getString("text"), result.getString("language"))
+        }
 
         init {
             System.loadLibrary("loquara_core")
@@ -106,6 +113,8 @@ class LoquaraCore(root: File) : SpeechCore {
         @JvmStatic external fun nativeStreamStart(handle: Long, languages: ByteArray, vocabulary: ByteArray): Long
 
         @JvmStatic external fun nativeStreamPush(stream: Long, samples: FloatArray): ByteArray
+
+        @JvmStatic external fun nativeStreamFinish(stream: Long): ByteArray
 
         @JvmStatic external fun nativeStreamFree(stream: Long)
     }

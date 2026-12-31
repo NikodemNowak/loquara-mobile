@@ -8,6 +8,7 @@ import io.loquara.mobile.speech.LanguagePacks
 import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.SpeechCore
 import io.loquara.mobile.speech.SpeechStream
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +74,10 @@ class Dictation(
     @Volatile
     private var live: LiveText? = null
 
+    /** What [live] listens for. */
+    @Volatile
+    private var liveLanguages = emptyList<String>()
+
     /** As it was when the user threw it away. */
     private var discarded = DictationState()
 
@@ -114,6 +119,7 @@ class Dictation(
 
     private fun openStream(): SpeechStream {
         val languages = packs.usableLanguages()
+        liveLanguages = languages
         // Most people go on in the language they spoke last.
         val last = notes.notes.value?.firstOrNull()?.language
         return core.openStream(languages.sortedBy { it != last }, settings.settings.value.vocabulary)
@@ -153,11 +159,21 @@ class Dictation(
     }
 
     /** Turns [samples] (16 kHz mono) into a note. Blocks. */
-    fun transcribe(samples: FloatArray) {
+    fun transcribe(samples: FloatArray) = finish(null, samples.size * 1000L / SAMPLE_RATE) { samples }
+
+    /**
+     * Turns a recording into a note. Blocks. In one language [live] already knows nearly all of its text. Among
+     * several it has to settle on one after a few seconds, and all [samples] tell the right one more often.
+     */
+    fun finish(live: LiveText?, durationMs: Long, samples: () -> FloatArray) {
         val languages = packs.usableLanguages()
+        val isKnown = languages.size == 1 && languages == liveLanguages
+        val known = if (isKnown) live?.finish() else null
+        // Stopping may take a moment, which the text need not wait for.
+        if (!isKnown) thread(name = "loquara-close") { live?.close() }
         if (languages.isEmpty()) return fail(DictationError.NoLanguage)
         val transcript = try {
-            core.transcribe(samples, languages, settings.settings.value.vocabulary)
+            known ?: core.transcribe(samples(), languages, settings.settings.value.vocabulary)
         } catch (_: IllegalStateException) {
             return fail(DictationError.RecognitionFailed)
         }
@@ -168,7 +184,7 @@ class Dictation(
                 id = 0,
                 text = text,
                 createdAt = clock(),
-                durationMs = samples.size * 1000L / SAMPLE_RATE,
+                durationMs = durationMs,
                 language = transcript.language,
                 trace = VoiceTrace.of(synchronized(levels) { levels.toList() })
             )
