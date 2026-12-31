@@ -35,6 +35,7 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     var duringDownload: () -> Unit = {}
     var transcript = Transcript("", "")
     var recognitionFails = false
+    var duringRecognition: () -> Unit = {}
     var heardLanguages: List<String>? = null
     var heardVocabulary: List<String>? = null
     val downloaded = mutableListOf<String>()
@@ -79,6 +80,7 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
             }
 
             override fun finish(): Transcript {
+                duringRecognition()
                 check(!recognitionFails) { "broken model" }
                 return transcript
             }

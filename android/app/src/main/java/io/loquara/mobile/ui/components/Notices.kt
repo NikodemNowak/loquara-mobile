@@ -71,7 +71,7 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
         state.isRescuing -> Notice(stringResource(R.string.record_rescuing)) {}
 
         download != null -> Column(
-            Modifier.fillMaxWidth().padding(horizontal = Theme.margin),
+            Modifier.fillMaxWidth().padding(horizontal = Theme.margin).padding(bottom = 16.dp),
             Arrangement.spacedBy(8.dp)
         ) {
             Text(stringResource(R.string.languages_preparing), style = Theme.caption)
@@ -114,7 +114,7 @@ private fun Notice(text: String, actions: @Composable () -> Unit) {
             .fillMaxWidth()
             // A long one stands above the soft edge of the page.
             .bottomFade(28.dp)
-            .padding(start = Theme.margin, top = 28.dp, end = Theme.margin - 14.dp)
+            .padding(start = Theme.margin, top = 28.dp, end = Theme.margin - 14.dp, bottom = 16.dp)
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

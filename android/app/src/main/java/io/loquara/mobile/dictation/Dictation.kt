@@ -100,6 +100,17 @@ class Dictation(
     private var rescued: Take? = null
     private val isRescuing = AtomicBoolean()
 
+    /** Guards the moment in which a note is saved, so that none appears after everything was deleted. */
+    private val saving = Any()
+
+    /** Grows with every time that everything is deleted. */
+    @Volatile
+    private var deletions = 0
+
+    /** As many as there were when the recording ended that is being transcribed. */
+    @Volatile
+    private var deletionsBefore = 0
+
     /** For how many minutes of sound there is room. */
     val minutesLeft: Int get() = recordings.minutesLeft
 
@@ -155,8 +166,9 @@ class Dictation(
         current.update { it.copy(canRestore = false) }
     }
 
-    fun onTranscribing() = current.update {
-        it.copy(phase = Phase.Transcribing, advice = null, isPaused = false, minutesLeft = null)
+    fun onTranscribing() {
+        deletionsBefore = deletions
+        current.update { it.copy(phase = Phase.Transcribing, advice = null, isPaused = false, minutesLeft = null) }
     }
 
     /** @param language the one spoken so far, if any */
@@ -193,8 +205,9 @@ class Dictation(
     /** Turns the complete recording of [take] into a note. Blocks. */
     fun transcribe(take: Take, ending: Ending? = null) {
         val recording = take.recording
+        val before = deletionsBefore
         if (packs.usableLanguages().isEmpty()) {
-            recording.close()
+            leave(recording, before)
             return fail(DictationError.NoLanguage)
         }
         val transcript = try {
@@ -202,7 +215,7 @@ class Dictation(
         } catch (e: IllegalStateException) {
             Log.e("Loquara", "No text from a recording", e)
             recording.onTry(clock())
-            recording.close()
+            leave(recording, before)
             return fail(DictationError.RecognitionFailed)
         }
         val text = transcript.text.trim()
@@ -210,26 +223,30 @@ class Dictation(
             recording.delete()
             return fail(DictationError.NoSpeech)
         }
-        val note = add(recording, transcript, clock(), levels)
+        val note = add(recording, transcript, clock(), levels, before)
+        if (note == null) {
+            current.value = DictationState()
+            return
+        }
         if (settings.settings.value.copyNotes) copy(text)
         pending.offer(note.id, text, clock())
         current.value = DictationState(lastNote = note, ending = ending)
     }
 
-    private fun add(recording: Recording, transcript: Transcript, createdAt: Long, levels: Levels): Note {
-        val note = notes.add(
-            Note(
-                id = 0,
-                text = transcript.text.trim(),
-                createdAt = createdAt,
-                durationMs = recording.durationMs,
-                language = transcript.language,
-                trace = VoiceTrace.of(levels.toList())
-            )
+    /** Returns null when everything was deleted since there were [before] deletions. */
+    private fun add(recording: Recording, transcript: Transcript, createdAt: Long, levels: Levels, before: Int): Note? {
+        val note = Note(
+            id = 0,
+            text = transcript.text.trim(),
+            createdAt = createdAt,
+            durationMs = recording.durationMs,
+            language = transcript.language,
+            trace = VoiceTrace.of(levels.toList())
         )
+        val saved = synchronized(saving) { if (deletions == before) notes.add(note) else null }
         // Not a moment earlier.
         recording.delete()
-        return note
+        return saved
     }
 
     /** Finishes the text of recordings that were cut off, until the user dictates again. Blocks. */
@@ -245,6 +262,7 @@ class Dictation(
     }
 
     private fun rescue(recording: Recording) {
+        val before = deletions
         recording.onTry(clock())
         val take = Take(recording, ::openStream) { _, _, _, _ -> }
         rescued = take
@@ -254,20 +272,24 @@ class Dictation(
         try {
             val transcript = take.finish()
             if (transcript.text.isBlank()) return recording.delete()
-            add(recording, transcript, recording.endedAt, levelsOf(recording))
+            add(recording, transcript, recording.endedAt, levelsOf(recording), before) ?: return
             current.update { if (it.phase == Phase.Idle) it.copy(hasRescued = true) else it }
         } catch (_: CancellationException) {
             recording.forgetTry()
-            recording.close()
+            leave(recording, before)
         } catch (e: IllegalStateException) {
             Log.e("Loquara", "No text from a recording that was cut off", e)
-            recording.close()
+            leave(recording, before)
             current.update { if (it.phase == Phase.Idle) it.copy(error = DictationError.RecognitionFailed) else it }
         } finally {
             rescued = null
             current.update { it.copy(isRescuing = false) }
         }
     }
+
+    /** For the next time, unless it was to be deleted with everything else. */
+    private fun leave(recording: Recording, before: Int) =
+        if (deletions == before) recording.close() else recording.delete()
 
     private fun levelsOf(recording: Recording): Levels {
         val (levels, piece) = Levels() to ShortArray(SAMPLE_RATE / 10)
@@ -280,8 +302,19 @@ class Dictation(
         }
     }
 
-    /** Deletes the sound of all recordings that are not a note yet. */
-    fun forgetRecordings() = recordings.clear()
+    /**
+     * Deletes all notes and what would become one. Only a dictation in which the user still speaks stays; one that
+     * is being transcribed ends without a note.
+     */
+    fun deleteAll() {
+        pending.clear()
+        synchronized(saving) {
+            deletions++
+            notes.deleteAll()
+        }
+        rescued?.cancel()
+        recordings.clear()
+    }
 
     companion object {
         const val SAMPLE_RATE = 16_000

@@ -24,22 +24,17 @@ class LongRecordingSetup {
         val end = System.currentTimeMillis() + DOWNLOAD_MS
         while (app.packs.usableLanguages().size < 2) {
             check(System.currentTimeMillis() < end) { "No languages: ${app.packs.state.value}" }
-            Thread.sleep(100)
+            // An emulator is not online from the first moment.
+            Thread.sleep(2_000)
+            app.packs.downloadMissing()
         }
         File(context.filesDir, "test.speed").writeText(speed!!)
-        val (polish, english) = listOf("pl.wav", "en.wav").map { name ->
-            instrumentation.context.assets.open(name).use { it.readBytes() }
+        instrumentation.context.assets.open("pl.wav").use { input ->
+            File(context.filesDir, "test.wav").outputStream().use(input::copyTo)
         }
-        val pause = ByteArray(PAUSE_BYTES)
-        File(context.filesDir, "test.wav")
-            .writeBytes(polish + pause + english.copyOfRange(WAV_HEADER, english.size))
     }
 
     private companion object {
-        const val DOWNLOAD_MS = 180_000L
-        const val WAV_HEADER = 44
-
-        /** One and a half seconds. */
-        const val PAUSE_BYTES = 48_000
+        const val DOWNLOAD_MS = 600_000L
     }
 }

@@ -81,7 +81,7 @@ val WAVE_HEIGHT = 268.dp
 private val WAVE_RISE = 146.dp
 
 /** Three rows. */
-private val HINT_HEIGHT = 60.dp
+private val HINT_HEIGHT = 76.dp
 
 private val TOP_AND_SIDES = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
 
@@ -266,11 +266,10 @@ private fun Bottom(
         )
         Column(
             Modifier.navigationBarsPadding().widthIn(max = Theme.readableWidth),
-            Arrangement.spacedBy(16.dp),
-            Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (isBusy) {
-                Hint(hint(state), Modifier.padding(bottom = WAVE_RISE + 54.dp))
+                Hint(hint(state), Modifier.padding(bottom = WAVE_RISE + 70.dp))
             } else {
                 Notices(app, actions, state) { navigator.open(Screen.Languages) }
             }

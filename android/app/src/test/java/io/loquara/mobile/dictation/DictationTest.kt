@@ -146,6 +146,40 @@ class DictationTest {
     }
 
     @Test
+    fun `nothing comes back after everything was deleted`() {
+        core.transcript = Transcript("Too late.", "en")
+        core.duringRecognition = dictation::deleteAll
+        val finished = record()
+        dictation.onTranscribing()
+        dictation.transcribe(finished)
+        assertEquals(DictationState(), dictation.state.value)
+
+        record().recording.close()
+        dictation.onInterrupted()
+        dictation.rescue()
+        core.duringRecognition = {
+            dictation.deleteAll()
+            core.recognitionFails = true
+        }
+        record().recording.close()
+        dictation.onInterrupted()
+        dictation.rescue()
+        assertEquals(emptyList<Any>(), notes.notes.value)
+        assertEquals(emptyList<String>(), copied)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `a dictation that still runs survives deleting the others`() {
+        core.transcript = Transcript("Hi.", "en")
+        val take = record()
+        dictation.deleteAll()
+        dictation.onTranscribing()
+        dictation.transcribe(take)
+        assertEquals("Hi.", notes.notes.value!!.single().text)
+    }
+
+    @Test
     fun `a new dictation comes first`() {
         core.transcript = Transcript("Old.", "en")
         record().recording.close()
