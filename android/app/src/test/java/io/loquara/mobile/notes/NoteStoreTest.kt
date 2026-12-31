@@ -1,6 +1,7 @@
 package io.loquara.mobile.notes
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +44,28 @@ class NoteStoreTest {
         assertEquals(notes.reversed(), store.notes.value)
         assertEquals(notes.reversed(), open().notes.value)
         store.deleteAll()
+        assertEquals(emptyList<Note>(), open().notes.value)
+    }
+
+    @Test
+    fun `a full disk keeps no notes that were all deleted, and hides none that are still there`() {
+        val store = open()
+        val note = store.add(Note(id = 0, text = "a", createdAt = 1))
+        store.close()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = context.getDatabasePath("notes.db").path
+        SQLiteDatabase.openDatabase(file, null, SQLiteDatabase.OPEN_READWRITE).use {
+            for (change in listOf("DELETE", "UPDATE")) {
+                it.execSQL("CREATE TRIGGER f$change BEFORE $change ON notes BEGIN SELECT RAISE(FAIL, 'full'); END")
+            }
+        }
+        val full = open()
+        full.delete(note.id)
+        assertEquals("it is still there", listOf(note), full.notes.value)
+        full.setText(note.id, "typed")
+        assertEquals("what was typed stays", "typed", full.notes.value?.single()?.text)
+        full.deleteAll()
+        assertEquals(emptyList<Note>(), full.notes.value)
         assertEquals(emptyList<Note>(), open().notes.value)
     }
 }

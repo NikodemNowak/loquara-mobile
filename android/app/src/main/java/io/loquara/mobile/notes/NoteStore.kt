@@ -14,7 +14,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Notes in a private database, newest first. [scope] must not run on the main thread. */
-class NoteStore(context: Context, private val scope: CoroutineScope, name: String? = "notes.db") : AutoCloseable {
+class NoteStore(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val name: String? = "notes.db"
+) : AutoCloseable {
     private val database = Database(context, name)
     private val current = MutableStateFlow<List<Note>?>(null)
 
@@ -52,18 +56,44 @@ class NoteStore(context: Context, private val scope: CoroutineScope, name: Strin
         { insertOrThrow(TABLE, null, note.toValues().apply { put("id", note.id) }) }
     )
 
-    fun deleteAll() = change({ emptyList() }, { delete(TABLE, null, null) })
+    fun deleteAll() = change({ emptyList() }) {
+        try {
+            delete(TABLE, null, null)
+        } catch (e: SQLiteException) {
+            // A full disk must not keep what the user deleted. This needs no room.
+            Log.w("Loquara", "The notes are deleted with their file", e)
+            database.close()
+            if (name == null || !context.deleteDatabase(name)) throw e
+        }
+    }
 
     /** The screen changes at once, the database follows in order. */
     private fun change(inMemory: (List<Note>) -> List<Note>, onDisk: SQLiteDatabase.() -> Unit) {
         current.update { it?.let(inMemory) }
         scope.launch {
-            try {
-                synchronized(this@NoteStore) { database.writableDatabase.onDisk() }
-            } catch (e: SQLiteException) {
-                // Such as a full disk. It only matters after a restart.
-                Log.e("Loquara", "A change to the notes is not saved", e)
+            synchronized(this@NoteStore) {
+                try {
+                    database.writableDatabase.onDisk()
+                } catch (e: SQLiteException) {
+                    // Such as a full disk.
+                    Log.e("Loquara", "A change to the notes is not saved", e)
+                    showUndeleted()
+                }
             }
+        }
+    }
+
+    /** The screen must not claim that a note is gone when it is not. What was typed stays on it. */
+    private fun showUndeleted() {
+        val saved = try {
+            load()
+        } catch (e: SQLiteException) {
+            Log.e("Loquara", "The notes cannot be read", e)
+            return
+        }
+        current.update { shown ->
+            val ids = shown.orEmpty().mapTo(HashSet()) { it.id }
+            (shown.orEmpty() + saved.filterNot { it.id in ids }).sortedByDescending { it.createdAt }
         }
     }
 
@@ -72,7 +102,10 @@ class NoteStore(context: Context, private val scope: CoroutineScope, name: Strin
 
     @Synchronized
     private fun ensureLoaded() {
-        if (current.value != null) return
+        if (current.value == null) current.value = load()
+    }
+
+    private fun load(): List<Note> {
         val loaded = mutableListOf<Note>()
         database.readableDatabase.query(TABLE, null, null, null, null, null, "created_at DESC, id DESC").use { row ->
             while (row.moveToNext()) {
@@ -86,7 +119,7 @@ class NoteStore(context: Context, private val scope: CoroutineScope, name: Strin
                 )
             }
         }
-        current.value = loaded
+        return loaded
     }
 
     private fun Note.toValues() = ContentValues().apply {
