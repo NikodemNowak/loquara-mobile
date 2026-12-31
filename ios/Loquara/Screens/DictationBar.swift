@@ -32,12 +32,9 @@ struct DictationBar: View {
         .padding(.bottom, Self.bottom)
         // The bar keeps one row, so very large text would not fit.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .task(id: state.lastNote?.id) {
-            guard state.lastNote != nil, app.settings.value.copyNotes else {
-                isCopied = false
-                return
-            }
-            isCopied = true
+        .task(id: state.isCopied ? state.lastNote?.id : nil) {
+            isCopied = state.isCopied
+            guard isCopied else { return }
             try? await Task.sleep(for: .seconds(2.6))
             if !Task.isCancelled { isCopied = false }
         }

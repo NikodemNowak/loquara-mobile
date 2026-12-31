@@ -25,6 +25,8 @@ final class KeyboardDictation {
     private let inbox: NoteInbox
     private let recordings: RecordingFolder
     private let copy: (String) -> Void
+    /// How long this keyboard or its successor may take to insert the text.
+    private let copyPatience: Duration
     private let recognition: RecognitionGuard
     private let maxSamples: Int
     /// How long the first sound may take before the app records instead.
@@ -58,6 +60,7 @@ final class KeyboardDictation {
         recordings: RecordingFolder,
         recognition: RecognitionGuard,
         copy: @escaping (String) -> Void,
+        copyPatience: Duration = .seconds(1),
         maxSamples: Int = Take.maxSamples,
         patience: Duration = .seconds(3),
         tail: Duration = .milliseconds(250),
@@ -72,6 +75,7 @@ final class KeyboardDictation {
         self.recordings = recordings
         self.recognition = recognition
         self.copy = copy
+        self.copyPatience = copyPatience
         self.maxSamples = maxSamples
         self.patience = patience
         self.tail = tail
@@ -134,7 +138,7 @@ final class KeyboardDictation {
                 await listening.value
                 endRecording()
             }
-            await finish(take, isTapped: isTapped)
+            await deliver(take, isTapped: isTapped)
         }
         self.finishing = finishing
         return finishing
@@ -185,7 +189,7 @@ final class KeyboardDictation {
         recognition.begin()
         take.restore()
         status = DictationStatus(phase: .transcribing)
-        let finishing = Task { await finish(take, isTapped: true) }
+        let finishing = Task { await deliver(take, isTapped: true) }
         self.finishing = finishing
         return finishing
     }
@@ -329,8 +333,13 @@ final class KeyboardDictation {
         }
     }
 
+    private func deliver(_ take: Take, isTapped: Bool) async {
+        await finish(take, isTapped: isTapped)
+        offerDiscarded()
+        await copyIfWaiting()
+    }
+
     private func finish(_ take: Take, isTapped: Bool) async {
-        defer { offerDiscarded() }
         let finishedAt = clock()
         let transcript = try? await take.finish()
         MemoryUse.log("after recognition")
@@ -355,7 +364,6 @@ final class KeyboardDictation {
         )
         shared.lastNote = text
         shared.lastLanguage = transcript.language
-        if settings.value.copyNotes { copy(text) }
         status = DictationStatus()
         if !isTapped || isDismissed || !onText(text, document) {
             shared.pending.offer(text, to: TextTarget(document: document), now: clock())
@@ -367,6 +375,14 @@ final class KeyboardDictation {
             shared.lastNote = nil
             shared.pending.forgetOffer()
         }
+    }
+
+    /// Text that did not get into its field goes to the clipboard after all.
+    private func copyIfWaiting() async {
+        guard settings.value.copyNotes, shared.pending.isWaiting(now: clock()) else { return }
+        // Off the screen iOS may suspend the keyboard at any time.
+        if !isDismissed { try? await Task.sleep(for: copyPatience) }
+        if let text = shared.pending.waiting(now: clock()) { copy(text) }
     }
 
     private func fail(_ error: DictationError) {

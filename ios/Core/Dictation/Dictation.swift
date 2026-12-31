@@ -19,6 +19,8 @@ struct DictationState: Equatable {
     var error: DictationError?
     /// The note made by the last dictation.
     var lastNote: Note?
+    /// It went to the clipboard by itself.
+    var isCopied = false
     /// Long enough to be brought back if it is discarded now.
     var isWorthRestoring = false
     /// The dictation `id` was discarded and can be brought back until then.
@@ -62,6 +64,8 @@ final class Dictation {
     private let signal: LiveSignal
     private let recordings: RecordingFolder
     private let copy: (String) -> Void
+    /// How long the keyboard may take to insert the text.
+    private let patience: Duration
     private let clock: () -> Date
 
     /// Apart from downloads, which would keep recognition waiting.
@@ -93,6 +97,7 @@ final class Dictation {
         signal: LiveSignal,
         recordings: RecordingFolder,
         copy: @escaping (String) -> Void,
+        patience: Duration = .seconds(1),
         clock: @escaping () -> Date = { .now }
     ) {
         self.core = core
@@ -103,6 +108,7 @@ final class Dictation {
         self.signal = signal
         self.recordings = recordings
         self.copy = copy
+        self.patience = patience
         self.clock = clock
         // If iOS killed the app while it was recording, the keyboard would show that forever.
         shared.status = DictationStatus()
@@ -257,7 +263,7 @@ final class Dictation {
             return
         }
         shared.lastLanguage = transcript.language
-        if settings.value.copyNotes { copy(text) }
+        let isCopied = shared.pending.expected == nil && copyByItself(text)
         let note = save(
             Note(
                 text: text,
@@ -269,7 +275,25 @@ final class Dictation {
             from: take
         )
         shared.pending.offer(text, now: clock())
-        state = DictationState(lastNote: note)
+        state = DictationState(lastNote: note, isCopied: isCopied)
+    }
+
+    /// Text that the keyboard does not insert soon goes to the clipboard after all.
+    func copyIfWaiting() async {
+        guard let note = state.lastNote, !state.isCopied, isWaiting(note) else { return }
+        try? await Task.sleep(for: patience)
+        // Another dictation may have ended meanwhile.
+        guard state.lastNote == note, isWaiting(note), copyByItself(note.text) else { return }
+        state.isCopied = true
+    }
+
+    private func isWaiting(_ note: Note) -> Bool {
+        settings.value.copyNotes && shared.pending.isWaiting(now: clock())
+    }
+
+    private func copyByItself(_ text: String) -> Bool {
+        if settings.value.copyNotes { copy(text) }
+        return settings.value.copyNotes
     }
 
     /// Makes notes of recordings that a crash cut off.

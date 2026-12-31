@@ -66,8 +66,8 @@
 "vocabulary_add" = "Add a word or name";
 "vocabulary_remove" = "Remove %1$@";
 "settings_title" = "Settings";
-"settings_copy" = "Copy every note";
-"settings_copy_body" = "New text goes straight to the clipboard.";
+"settings_copy" = "Copy new notes";
+"settings_copy_body" = "Text that the keyboard has inserted is not copied.";
 "settings_app_language" = "App language";
 "settings_export" = "Export notes";
 "settings_delete_all" = "Delete all notes";

@@ -81,7 +81,8 @@ final class DictationControllerTests: XCTestCase {
         shared: shared,
         signal: LiveSignal(file: sandbox.folder.appending(path: "signal")),
         recordings: recordings,
-        copy: { _ in }
+        copy: { _ in },
+        patience: .zero
     )
     private lazy var controller = DictationController(
         dictation: dictation,

@@ -32,6 +32,7 @@ final class KeyboardDictationTests: XCTestCase {
                 availableMemory: { [unowned self] in memory }
             ),
             copy: { [unowned self] in copied.append($0) },
+            copyPatience: .zero,
             maxSamples: maxSamples,
             timeToRestore: { [unowned self] in timeToRestore },
             clock: { Date(timeIntervalSince1970: 5) }
@@ -71,7 +72,7 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertFalse(microphone.isOn)
 
         XCTAssertEqual(inserted, ["Cześć."])
-        XCTAssertEqual(copied, ["Cześć."])
+        XCTAssertEqual(copied, [])
         XCTAssertEqual(shared.lastNote, "Cześć.")
         XCTAssertEqual(core.heard, 30 * 533)
         XCTAssertEqual(dictation.status, DictationStatus())
@@ -221,6 +222,7 @@ final class KeyboardDictationTests: XCTestCase {
         record()
         await dictation.dismiss()
         XCTAssertFalse(microphone.isOn)
+        XCTAssertEqual(copied, ["Cześć."])
         XCTAssertEqual(inserted, [], "there is no field")
         let soon = Date(timeIntervalSince1970: 6)
         XCTAssertEqual(shared.pending.take(at: field, now: soon), "Cześć.", "the keyboard may be back")

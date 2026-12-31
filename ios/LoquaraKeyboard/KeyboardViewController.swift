@@ -128,7 +128,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
             inbox: .group,
             recordings: .keyboard,
             recognition: RecognitionGuard(defaults: shared.defaults),
-            copy: { UIPasteboard.general.string = $0 }
+            copy: { UIPasteboard.general.copyByItself($0) }
         )
         return KeyboardModel(settings: settings, dictation: dictation, shared: shared, signal: .group)
     }

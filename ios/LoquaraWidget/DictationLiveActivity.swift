@@ -79,15 +79,9 @@ private struct Headline: View {
         case .recording where state.isPaused: localized("record_ios_paused")
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
-        case .done: localized(Self.copiesNotes ? "record_copied" : "record_finish")
+        case .done: localized(state.isCopied ? "record_copied" : "record_finish")
         case .failed, .discarded: "Loquara"
         }
-    }
-
-    private static var copiesNotes: Bool {
-        let file = try? Data(contentsOf: SettingsStore.groupFile)
-        let settings = file.flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
-        return settings?.copyNotes ?? true
     }
 }
 

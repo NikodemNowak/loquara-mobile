@@ -288,6 +288,7 @@ final class DictationController {
                 if !isActive() { await dictation.unloadIfIdle() }
             }
             offerAgain()
+            await dictation.copyIfWaiting()
             time.end()
         }
     }
