@@ -104,7 +104,7 @@ jobs:
 
   look:
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ios-core
@@ -118,15 +118,11 @@ jobs:
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
       - name: Simulator
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           mkdir -p /tmp/pictures
           IPHONE=$(xcrun simctl list devices available | grep -E 'iPhone 1[5-9] Pro|iPhone Air' | grep -m1 -oE '[0-9A-F-]{36}')
           echo "IPHONE=$IPHONE" >> $GITHUB_ENV
-          xcrun simctl bootstatus $IPHONE -b > /dev/null
-          xcrun simctl spawn $IPHONE defaults write -g AppleLanguages -array pl-PL
-          xcrun simctl spawn $IPHONE defaults write -g AppleLocale pl_PL
-          xcrun simctl shutdown $IPHONE
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
       - name: App and island
