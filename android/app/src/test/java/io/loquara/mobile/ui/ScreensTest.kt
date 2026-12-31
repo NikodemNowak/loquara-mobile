@@ -272,6 +272,36 @@ class ScreensTest(private val look: String) {
     fun keyboard() {
         useApp()
         addNotes()
+        showKeyboard()
+        pass(500)
+        picture("22-keyboard")
+        speak(startRecording(), 5_900)
+        picture("23-keyboard-speaking")
+        app.dictation.onDiscarded(canRestore = true)
+        pass(1_000)
+        picture("24-keyboard-discarded")
+        compose.onNode(hasText(text(R.string.record_restore)) and hasClickAction()).assertExists()
+        app.dictation.onGone()
+        pass(1_000)
+        picture("25-keyboard-again")
+    }
+
+    @Test
+    fun keyboardExplainsTheSameErrorAgain() {
+        useApp()
+        showKeyboard()
+        repeat(2) {
+            startRecording()
+            pass(500)
+            app.dictation.fail(DictationError.NoSpeech)
+            pass(1_000)
+            compose.onNodeWithText(text(R.string.error_no_speech)).assertExists()
+            pass(6_000)
+            compose.onNodeWithText(text(R.string.error_no_speech)).assertDoesNotExist()
+        }
+    }
+
+    private fun showKeyboard() {
         compose.setContent {
             LoquaraTheme {
                 Box(Modifier.fillMaxSize().background(Theme.look.background)) {
@@ -287,17 +317,6 @@ class ScreensTest(private val look: String) {
                 }
             }
         }
-        pass(500)
-        picture("22-keyboard")
-        speak(startRecording(), 5_900)
-        picture("23-keyboard-speaking")
-        app.dictation.onDiscarded(canRestore = true)
-        pass(1_000)
-        picture("24-keyboard-discarded")
-        compose.onNode(hasText(text(R.string.record_restore)) and hasClickAction()).assertExists()
-        app.dictation.onGone()
-        pass(1_000)
-        picture("25-keyboard-again")
     }
 
     companion object {
