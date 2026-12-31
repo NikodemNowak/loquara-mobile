@@ -236,7 +236,7 @@ final class NoteInboxTests: XCTestCase {
             inbox.put(NoteInbox.Entry(text: text, createdAt: .now, duration: 1, language: "pl", trace: []))
         }
         var texts: [String] = []
-        inbox.empty(except: { $0.text == "deleted" }) { texts = $0.map(\.text) }
+        inbox.empty(except: { $0.text == "deleted" }, into: { texts = $0.map(\.text) })
         XCTAssertEqual(texts, ["new"])
         inbox.empty { _ in XCTFail("all of them are gone") }
     }

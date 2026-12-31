@@ -90,9 +90,10 @@ final class AppModel {
 
     private func takeKeyboardNotes() {
         // The keyboard may have written them just after everything was deleted.
-        NoteInbox.group.empty(except: { state.isDeleted(spokenUntil: $0.createdAt) }) {
-            try notes.add(contentsOf: $0.map(Note.init))
-        }
+        NoteInbox.group.empty(
+            except: { state.isDeleted(spokenUntil: $0.createdAt) },
+            into: { try notes.add(contentsOf: $0.map(Note.init)) }
+        )
     }
 
     /// From an app or a keyboard that iOS closed before the note was saved.
