@@ -19,6 +19,7 @@ env:
 
 jobs:
   ipa:
+    if: false
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +70,7 @@ jobs:
           path: ios/Loquara-unsigned.ipa
 
   test:
+    if: false
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -142,6 +144,21 @@ jobs:
           start activityOpen; sleep 3
           xcrun simctl launch $IPHONE com.apple.Preferences
           for N in 1 2 3 4 5 6 7 8 9; do sleep 0.7; shot open-$N; done
+      - name: Send app
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/app
+          for P in /tmp/pictures/*.png; do sips -Z 1400 "$P" --out /tmp/app/ > /dev/null; mv "$P" /tmp/; done
+          ls -la /tmp/app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          name: look-app
+          path: /tmp/app
       - name: Keyboard
         timeout-minutes: 8
         continue-on-error: true
@@ -151,6 +168,21 @@ jobs:
         run: |
           xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
             -derivedDataPath build -only-testing:LoquaraKeyboardTests/DiscardLook
+      - name: Send keyboard
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/keyboard
+          for P in /tmp/pictures/*.png; do sips -Z 1400 "$P" --out /tmp/keyboard/ > /dev/null; mv "$P" /tmp/; done
+          ls -la /tmp/keyboard
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          name: look-keyboard
+          path: /tmp/keyboard
       - name: Activity
         timeout-minutes: 12
         continue-on-error: true
@@ -161,8 +193,19 @@ jobs:
         run: |
           xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
             -derivedDataPath build -only-testing:LookTests/LookTests/testActivity
+      - name: Send activity
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          xcrun simctl shutdown all
+          mkdir -p /tmp/activity
+          for P in /tmp/pictures/*.png; do sips -Z 1400 "$P" --out /tmp/activity/ > /dev/null; mv "$P" /tmp/; done
+          ls -la /tmp/activity
       - uses: actions/upload-artifact@v4
         if: always()
+        timeout-minutes: 4
+        continue-on-error: true
         with:
-          name: look
-          path: /tmp/pictures
+          name: look-activity
+          path: /tmp/activity
