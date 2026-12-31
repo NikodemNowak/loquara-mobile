@@ -12,8 +12,8 @@ network() {
   sudo tc qdisc del dev "$card" ingress 2> /dev/null
   if [ "$1" = slow ]; then
     sudo tc qdisc add dev "$card" handle ffff: ingress
-    # 1 MB a second.
-    sudo tc filter add dev "$card" parent ffff: matchall action police rate 8mbit burst 200k conform-exceed drop
+    # Half a megabyte a second.
+    sudo tc filter add dev "$card" parent ffff: matchall action police rate 4mbit burst 100k conform-exceed drop
   fi
   adb shell setprop debug.loquara.network.is "$1"
 }

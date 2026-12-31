@@ -194,6 +194,8 @@ class FirstStartTest {
         expect(R.string.error_storage)
         tap(R.string.onboarding_later)
         tap(R.string.common_continue)
+        // The last step tries again by itself.
+        Thread.sleep(5_000)
         expect(R.string.error_storage, 60_000)
         picture("disk-full")
         shell("rm /data/local/tmp/filler")
