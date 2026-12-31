@@ -1,6 +1,8 @@
 package io.loquara.mobile.ime
 
 import android.Manifest
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.inputmethodservice.InputMethodService
 import android.os.Looper
 import android.text.InputType
@@ -197,5 +199,30 @@ class LoquaraImeServiceTest {
             tapMicrophone()
             assertEquals(Phase.Idle, state.phase)
         }
+    }
+
+    @Test
+    fun `text that came into its field is not copied`() {
+        val field = Field(1)
+        enter(field)
+        tapMicrophone()
+        tapMicrophone()
+        waitUntil { field.text.isNotEmpty() }
+        assertEquals("Hello.", field.text)
+        settle()
+        assertFalse(state.isCopied)
+        assertEquals(null, app.getSystemService(ClipboardManager::class.java).primaryClip)
+    }
+
+    @Test
+    fun `text with nowhere to go is copied, but not shown or kept by others`() {
+        DictationService.start(app)
+        settle()
+        DictationService.finish(app)
+        settle()
+        waitForNote()
+        val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals("Hello.", clip.getItemAt(0).text)
+        assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
     }
 }

@@ -38,6 +38,7 @@ enum class DictationError {
  * @property tentative what follows them and may still change
  * @property error why the last dictation failed, until dismissed or the next one starts
  * @property lastNote the note made by the last dictation
+ * @property isCopied whether that note went to the clipboard by itself
  * @property canRestore the last dictation was thrown away, but can still be brought back
  */
 data class DictationState(
@@ -48,6 +49,7 @@ data class DictationState(
     val advice: SoundAdvice? = null,
     val error: DictationError? = null,
     val lastNote: Note? = null,
+    val isCopied: Boolean = false,
     val canRestore: Boolean = false
 )
 
@@ -178,9 +180,22 @@ class Dictation(
                 trace = VoiceTrace.of(synchronized(levels) { levels.toList() })
             )
         )
-        if (settings.settings.value.copyNotes) copy(text)
+        val hasField = pending.target != null
         pending.offer(note.id, text, clock())
-        current.value = DictationState(lastNote = note)
+        current.value = DictationState(lastNote = note, isCopied = !hasField && copyByItself(text))
+    }
+
+    /** Text that could not get into its field goes to the clipboard after all. */
+    fun onFieldTried() {
+        val note = current.value.lastNote ?: return
+        if (current.value.isCopied || !pending.isWaiting.value || !copyByItself(note.text)) return
+        current.update { if (it.lastNote == note) it.copy(isCopied = true) else it }
+    }
+
+    private fun copyByItself(text: String): Boolean {
+        val isWanted = settings.settings.value.copyNotes
+        if (isWanted) copy(text)
+        return isWanted
     }
 
     companion object {

@@ -129,7 +129,11 @@ class DictationService : Service() {
             // Stopping may take a moment, which the text need not wait for.
             thread(name = "loquara-close") { live?.close() }
             dictation.transcribe(samples)
-            main.post(::offerAgain)
+            main.post {
+                // By now the keyboard has inserted the text, if it could.
+                dictation.onFieldTried()
+                offerAgain()
+            }
         }
     }
 

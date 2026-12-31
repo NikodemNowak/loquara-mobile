@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class PendingText {
     private var id = 0L
 
-    /** What the text is meant for. */
+    /** The field that the text is for, if any. */
     var target: Any? = null
         private set
     private var text: String? = null
