@@ -28,11 +28,15 @@ final class DictationController {
     private let trustsURLs: @MainActor () -> Bool
     private let isActive: @MainActor () -> Bool
     private let timeToRestore: @MainActor () -> TimeInterval
+    /// How long to go on listening: people tap Done while they still say the last word.
+    private let tail: Duration
     private let clock: () -> Date
     /// The user gave up while the dictation was starting.
     private var isDiscarded = false
     /// Of the dictation that starts or runs.
     private var id = UUID()
+    /// Another app or a call holds the microphone.
+    private var isInterrupted = false
     private var watch = AdviceWatch()
     private var standby: Task<Void, Never>?
     /// Until a discarded dictation is gone for good.
@@ -50,6 +54,7 @@ final class DictationController {
         trustsURLs: @escaping @MainActor () -> Bool = { false },
         isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         timeToRestore: @escaping @MainActor () -> TimeInterval = { Discarding.timeToRestore },
+        tail: Duration = .milliseconds(250),
         clock: @escaping () -> Date = { .now }
     ) {
         self.dictation = dictation
@@ -61,6 +66,7 @@ final class DictationController {
         self.trustsURLs = trustsURLs
         self.isActive = isActive
         self.timeToRestore = timeToRestore
+        self.tail = tail
         self.clock = clock
         microphone.onPaused = { [weak self] in self?.onPaused($0) }
         microphone.beforeResuming = { [weak self] in self?.obeyKeyboard() }
@@ -187,6 +193,7 @@ final class DictationController {
         let requestedAt = ContinuousClock.now
         isStarting = true
         isDiscarded = false
+        isInterrupted = false
         // Its activity stays for this one, as iOS allows no new one in the background.
         regret?.cancel()
         dictation.forgetDiscarded()
@@ -246,19 +253,27 @@ final class DictationController {
         let requestedAt = ContinuousClock.now
         // Without the running microphone iOS would suspend the app before it is done.
         let time = BackgroundTask("transcribe")
-        let standsBy = releaseMicrophone()
+        // Nobody hears the user during a pause, and the microphone must not come back.
+        let isPaused = isInterrupted
+        if isPaused { microphone.stop() }
         dictation.onTranscribing()
-        return transcribe(standsBy: standsBy, since: requestedAt, time)
+        return transcribe(since: requestedAt, time) { [self] in
+            if isPaused { return false }
+            try? await Task.sleep(for: tail)
+            return releaseMicrophone()
+        }
     }
 
+    /// `hearTheEnd` returns whether the microphone stays open.
     private func transcribe(
-        standsBy: Bool,
         since requestedAt: ContinuousClock.Instant,
-        _ time: BackgroundTask
+        _ time: BackgroundTask,
+        hearTheEnd: @escaping @MainActor () async -> Bool
     ) -> Task<Void, Never> {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         return Task {
             await activity?.showTranscribing()
+            let standsBy = await hearTheEnd()
             await dictation.finish()
             Self.log("Done to text", since: requestedAt)
             let succeeded = dictation.state.error == nil
@@ -314,7 +329,7 @@ final class DictationController {
         regret?.cancel()
         // Without an order the text stays with the field where dictation started.
         if let target = shared.orders.finishTarget(id) { shared.pending.expect(target) }
-        return transcribe(standsBy: false, since: requestedAt, time)
+        return transcribe(since: requestedAt, time) { false }
     }
 
     private func forgetDiscarded() {
@@ -361,7 +376,7 @@ final class DictationController {
     /// Keeps the microphone open if the next dictation is likely to come from the keyboard too.
     private func releaseMicrophone() -> Bool {
         let minutes = settings.value.standbyMinutes
-        guard minutes > 0, shared.pending.expected != nil, !dictation.state.isPaused else {
+        guard minutes > 0, shared.pending.expected != nil, !isInterrupted else {
             microphone.stop()
             return false
         }
@@ -375,6 +390,7 @@ final class DictationController {
     }
 
     private func onPaused(_ isPaused: Bool) {
+        isInterrupted = isPaused
         guard dictation.state.phase == .recording else { return endStandby() }
         dictation.onPaused(isPaused)
         Task { await activity?.showPaused(isPaused) }

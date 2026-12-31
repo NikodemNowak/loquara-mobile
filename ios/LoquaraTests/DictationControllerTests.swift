@@ -140,6 +140,17 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertNil(controller.standsByUntil)
     }
 
+    func testACallDuringTheLastWordEndsTheStandby() async {
+        await controller.start(request)
+        microphone.hear()
+        let finishing = controller.finish()
+        microphone.onPaused(true)
+        await finishing?.value
+        XCTAssertEqual(shared.pending.take(at: field), "Hello.")
+        XCTAssertEqual(microphone.use, .off)
+        XCTAssertNil(controller.standsByUntil)
+    }
+
     func testReturningToTheAppOrKeyboardTriesToResume() async {
         await controller.start()
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)

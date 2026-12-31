@@ -361,14 +361,15 @@ final class Dictation {
             if !state.isWorthRestoring, let take, Discarding.canRestore(recorded: take.recording.duration) {
                 state.isWorthRestoring = true
             }
-            onSound(state.advice)
+            if state.phase == .recording { onSound(state.advice) }
         case .text(let phrases, let tentative):
             var new = state
             new.phrases = phrases
             new.tentative = tentative
             state = new
         case .advice(let advice):
-            state.advice = advice
+            // After Done the last word is still heard, but there is nothing to do better any more.
+            if state.phase == .recording { state.advice = advice }
         case .full:
             onFull()
         }

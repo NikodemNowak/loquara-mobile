@@ -28,6 +28,10 @@ final class KeyboardDictation {
     /// How long the first sound may take before the app records instead.
     private let patience: Duration
     private var waiting: Task<Void, Never>?
+    /// How long to go on listening: people tap Done while they still say the last word.
+    private let tail: Duration
+    private var listening: Task<Void, Never>?
+    private var finishing: Task<Void, Never>?
     private let clock: () -> Date
     private let worker = Worker("recognition")
     private var take: Take?
@@ -53,6 +57,7 @@ final class KeyboardDictation {
         copy: @escaping (String) -> Void,
         maxSamples: Int = Take.maxSamples,
         patience: Duration = .seconds(3),
+        tail: Duration = .milliseconds(250),
         timeToRestore: @escaping @MainActor () -> TimeInterval = { Discarding.timeToRestore },
         clock: @escaping () -> Date = { .now }
     ) {
@@ -66,6 +71,7 @@ final class KeyboardDictation {
         self.copy = copy
         self.maxSamples = maxSamples
         self.patience = patience
+        self.tail = tail
         self.timeToRestore = timeToRestore
         self.clock = clock
         microphone.onEvent = { [weak self] in self?.handle($0) }
@@ -109,11 +115,29 @@ final class KeyboardDictation {
     /// `isTapped` when the user wants the text right here.
     @discardableResult
     func finish(isTapped: Bool) -> Task<Void, Never>? {
-        guard status.phase == .recording, let take = close() else { return nil }
-        microphone.stop()
+        guard status.phase == .recording, let take else { return nil }
         status.phase = .transcribing
         status.advice = nil
-        return Task { await finish(take, isTapped: isTapped) }
+        listening = nil
+        if isTapped {
+            listening = Task { [tail] in _ = try? await Task.sleep(for: tail) }
+        } else {
+            endRecording()
+        }
+        let finishing = Task { [listening] in
+            if let listening {
+                await listening.value
+                endRecording()
+            }
+            await finish(take, isTapped: isTapped)
+        }
+        self.finishing = finishing
+        return finishing
+    }
+
+    private func endRecording() {
+        microphone.stop()
+        _ = close()
     }
 
     /// A long recording can be brought back for a moment.
@@ -145,7 +169,9 @@ final class KeyboardDictation {
         recognition.begin()
         take.restore()
         status = DictationStatus(phase: .transcribing)
-        return Task { await finish(take, isTapped: true) }
+        let finishing = Task { await finish(take, isTapped: true) }
+        self.finishing = finishing
+        return finishing
     }
 
     /// Nobody wanted it back.
@@ -182,7 +208,10 @@ final class KeyboardDictation {
         // iOS may suspend the keyboard for long, and the sound with it.
         forgetDiscarded()
         if isStarting { abandon() }
-        await finish(isTapped: false)?.value
+        finish(isTapped: false)
+        // Without the screen there is no microphone.
+        listening?.cancel()
+        await finishing?.value
         if status.phase == .idle { await worker.run { [core] in core.unload() } }
     }
 
@@ -204,6 +233,9 @@ final class KeyboardDictation {
             begin()
         case .samples(let samples) where status.phase == .recording:
             hear(samples)
+        case .samples(let samples):
+            // The last word. There is none without a take.
+            take?.append(samples)
         case .stopped(let reason):
             Diary.note("keyboard: microphone stopped, \(reason)")
             if isStarting || (status.phase == .recording && !silence.hasHeardSound) {
@@ -267,7 +299,7 @@ final class KeyboardDictation {
         switch event {
         case .levels(let new): levels += new
         case .text(let phrases, _): if status.phrases != phrases { status.phrases = phrases }
-        case .advice(let advice): status.advice = advice
+        case .advice(let advice): if status.phase == .recording { status.advice = advice }
         case .full: finish(isTapped: false)
         }
     }

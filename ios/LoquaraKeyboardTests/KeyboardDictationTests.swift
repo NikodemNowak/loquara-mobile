@@ -62,10 +62,10 @@ final class KeyboardDictationTests: XCTestCase {
         for _ in 0..<100 where dictation.levels.count < 30 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(dictation.levels.count, 30)
         let task = dictation.finish(isTapped: true)
-        XCTAssertFalse(microphone.isOn)
         XCTAssertEqual(dictation.status.phase, .transcribing)
         XCTAssertNil(dictation.finish(isTapped: true))
         await task?.value
+        XCTAssertFalse(microphone.isOn)
 
         XCTAssertEqual(inserted, ["Cześć."])
         XCTAssertEqual(copied, ["Cześć."])
@@ -152,6 +152,16 @@ final class KeyboardDictationTests: XCTestCase {
         await finishing?.value
         XCTAssertEqual(core.heard, 1_500)
         XCTAssertFalse(microphone.isOn)
+    }
+
+    func testLeavingTheScreenAfterTheTapWaitsForTheNote() async {
+        record()
+        dictation.finish(isTapped: true)
+        await dictation.dismiss()
+        XCTAssertFalse(microphone.isOn)
+        XCTAssertEqual(inserted, [], "there is no field")
+        XCTAssertEqual(takeNotes(), ["Cześć."])
+        XCTAssertEqual(core.unloads, 1)
     }
 
     func testTextThatCameIntoItsFieldIsNotCopied() async {
