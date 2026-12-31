@@ -110,7 +110,9 @@ fn consider(threads: usize, trial: &mut dyn KernelTrial, old: Block, new: Block,
     let qos = crate::cores::qos();
     let run = move || {
         crate::cores::set_qos(qos);
-        let _ = tx.send(check(threads, old, new));
+        // a win counts only when it repeats: a busy moment can favour either
+        let twice = check(threads, old, new).map(|r| judge(&r)).and_then(|first| if first.0 { check(threads, old, new).map(|r| judge(&r)) } else { Some(first) });
+        let _ = tx.send(twice);
     };
     if std::thread::Builder::new().name("tinyasr-check".into()).spawn(run).is_err() {
         trial.end();
@@ -133,10 +135,9 @@ fn consider(threads: usize, trial: &mut dyn KernelTrial, old: Block, new: Block,
     let Some(result) = result else {
         return plain("the check of SME2 failed");
     };
-    let Some(rounds) = result else {
+    let Some((faster, times)) = result else {
         return plain("SME2 gives other results than sdot");
     };
-    let (faster, times) = judge(&rounds);
     let (kernel, why) = if faster { ("sme2", "same results as sdot, clearly faster") } else { ("sdot", "SME2 is not clearly faster") };
     KernelReport { kernel, why, threads, times: ROWS.iter().zip(times).map(|(&r, (a, b))| (r, a, b)).collect(), took: t.elapsed().as_secs_f64() * 1e6, ..plain("") }
 }
@@ -151,19 +152,23 @@ const ROUNDS: usize = 5;
 #[cfg(target_arch = "aarch64")]
 type Round = [(f64, f64); ROWS.len()];
 
-/// Whether the new kernel clearly wins, and the medians. It must take at least 15% less time in all, be ahead in all rounds
-/// but one, and lose no size by more than 10%.
+/// Whether the new kernel clearly wins, and the medians. It must take at least 15% less time in all, by the medians and by
+/// the best times (which other programs disturb least), be ahead in all rounds but one, and lose no size by more than 10%.
 #[cfg(target_arch = "aarch64")]
 fn judge(rounds: &[Round; ROUNDS]) -> (bool, [(f64, f64); ROWS.len()]) {
-    let median = |mut v: [f64; ROUNDS]| {
-        v.sort_by(f64::total_cmp);
-        v[ROUNDS / 2]
+    // the time of each size at a place among the sorted rounds: 0 the best
+    let at = |place: usize| -> [(f64, f64); ROWS.len()] {
+        let pick = |mut v: [f64; ROUNDS]| {
+            v.sort_by(f64::total_cmp);
+            v[place]
+        };
+        core::array::from_fn(|i| (pick(rounds.map(|r| r[i].0)), pick(rounds.map(|r| r[i].1))))
     };
-    let times: [(f64, f64); ROWS.len()] = core::array::from_fn(|i| (median(rounds.map(|r| r[i].0)), median(rounds.map(|r| r[i].1))));
     let sum = |t: &Round| t.iter().fold((0.0, 0.0), |s, x| (s.0 + x.0, s.1 + x.1));
-    let (old, new) = sum(&times);
+    let (best, times) = (at(0), at(ROUNDS / 2));
+    let less = [best, times].iter().map(sum).all(|(old, new)| new <= 0.85 * old);
     let ahead = rounds.iter().map(sum).filter(|(a, b)| b < a).count();
-    (new <= 0.85 * old && ahead + 1 >= ROUNDS && times.iter().all(|(a, b)| *b <= 1.1 * a), times)
+    (less && ahead + 1 >= ROUNDS && times.iter().all(|(a, b)| *b <= 1.1 * a), times)
 }
 
 /// Runs both kernels on the same data. None: a result differs, in whatever bit.
@@ -293,6 +298,8 @@ mod tests {
             assert!(!judge(&[r(100.0, 200.0); ROUNDS]).0);
             // ahead in the median but not steadily
             assert!(!judge(&[r(100.0, 50.0), r(100.0, 50.0), r(100.0, 50.0), r(50.0, 100.0), r(50.0, 100.0)]).0);
+            // only a disturbance made it look slower: the best times are the same
+            assert!(!judge(&[r(100.0, 99.0), r(200.0, 101.0), r(200.0, 101.0), r(200.0, 101.0), r(200.0, 101.0)]).0);
             // one size gets slower
             assert!(!judge(&[[(100.0, 150.0), (100.0, 20.0), (300.0, 60.0)]; ROUNDS]).0);
         }
@@ -325,6 +332,17 @@ mod tests {
                 let r = consider(threads, &mut Memory::default(), Block::Sdot, Block::Sdot, LONG);
                 std::println!("sdot twice: {r}");
                 assert_eq!(r.threads, threads);
+            }
+        }
+
+        /// How often noise makes a kernel win against itself, on one check and on two in a row.
+        #[test]
+        #[ignore = "a measurement"]
+        fn false_wins() {
+            for threads in [1, 2, 4] {
+                let won: Vec<bool> = (0..300).map(|_| judge(&check(threads, Block::Sdot, Block::Sdot).unwrap()).0).collect();
+                let twice = won.chunks(2).filter(|w| w.iter().all(|w| *w)).count();
+                std::println!("{threads} threads: {} of {} checks, {twice} of {} pairs", won.iter().filter(|w| **w).count(), won.len(), won.len() / 2);
             }
         }
 
