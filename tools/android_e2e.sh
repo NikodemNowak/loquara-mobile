@@ -5,6 +5,8 @@ mkdir -p e2e
 app=io.loquara.mobile
 adb install -g app/build/outputs/apk/debug/app-debug.apk
 adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# Slow as it is here, the launcher may stop responding, and the message would cover the app.
+adb shell settings put global hide_error_dialogs 1
 adb logcat -c
 adb shell am instrument -w $app.test/$app.StrictRunner | tee e2e/result.txt
 adb logcat -d > e2e/logcat.txt
