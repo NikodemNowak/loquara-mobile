@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15, macos-14]
+        os: [macos-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -92,12 +92,6 @@ jobs:
         run: |
           for t in 1 2 4; do cargo run -q --release --example kernel $t; done
           TINYASR_KERNEL=sdot cargo run -q --release --example kernel
-      - name: Compare
-        run: node bench/bench/arm.mjs old/target/release/examples/compare new/target/release/examples/compare data 10
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: engine-arm-bench-${{ matrix.os }}
-          path: |
-            arm.md
-            arm.json
+      - name: How often noise wins
+        working-directory: new
+        run: cargo test --release --lib false_wins -- --ignored --nocapture
