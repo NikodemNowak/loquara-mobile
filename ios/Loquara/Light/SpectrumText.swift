@@ -11,14 +11,11 @@ struct SpectrumText: View {
     let phrases: [String]
     let font: UIFont
     let width: CGFloat
-    var maximumRows = Int.max
-    /// Animates even what is there from the beginning.
-    var arrivesAtOnce = false
 
     var body: some View {
         let words = Arrivals.words(in: TextPieces.join(phrases))
         let arrivals = arrivals(of: words.count)
-        let text = TextPieces(arrivals.split(words), font: font, width: width, maximumRows: maximumRows)
+        let text = TextPieces(arrivals.split(words), font: font, width: width)
         ZStack(alignment: .topLeading) {
             ForEach(text.pieces) { piece in
                 ArrivingText(piece: piece, birth: arrivals.groups[piece.phrase].birth, font: font, clock: clock)
@@ -49,7 +46,7 @@ struct SpectrumText: View {
         new.settle(until: now - ArrivingText.longest)
         new.follow(
             Arrivals.words(in: TextPieces.join(phrases)).count,
-            birth: isShown || arrivesAtOnce ? now : nil
+            birth: isShown ? now : nil
         )
         arrivals = new
         isShown = true

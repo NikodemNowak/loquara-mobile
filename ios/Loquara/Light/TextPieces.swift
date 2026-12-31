@@ -25,7 +25,7 @@ struct TextPieces: Equatable {
         }
     }
 
-    init(_ phrases: [String], font: UIFont, width: CGFloat, maximumRows: Int = .max) {
+    init(_ phrases: [String], font: UIFont, width: CGFloat) {
         guard width > 0 else { return }
         var ranges: [Range<Int>] = []
         var joined = ""
@@ -40,7 +40,7 @@ struct TextPieces: Equatable {
         var rows = Array(repeating: 0, count: phrases.count)
         var start = 0
         var row = 0
-        while start < text.length, row < maximumRows {
+        while start < text.length {
             let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, Double(width)))
             let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
             for (phrase, range) in ranges.enumerated() where range.overlaps(start..<start + count) {

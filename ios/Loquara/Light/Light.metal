@@ -26,10 +26,10 @@ static float loudness(device const float *levels, int count, float position) {
 }
 
 /// The live line: a voice comes in white from the left and opens into its colours on the right.
-/// `extent`: height of the voice, half the thickness of the line, faded points at both ends.
+/// `extent`: how far a loud voice swings, half the thickness of the line.
 /// `reach`: length of the wave as a part of the width, and at most in points.
 [[stitchable]] half4 liveWave(
-    float2 position, half4 color, float4 bounds, float time, float open, float3 extent, float2 reach,
+    float2 position, half4 color, float4 bounds, float time, float open, float2 extent, float2 reach,
     float scale, half4 page, device const float *levels, int count
 ) {
     if (open < 0.004) return half4(0.0h);
@@ -81,7 +81,6 @@ static float loudness(device const float *levels, int count, float position) {
 
     float half_ = bounds.z * 0.5, shown = half_ * min(1.0, open * 1.6), edge = abs(x - half_);
     float ends = open < 1.0 ? 1.0 - smoothstep(shown - 60.0, shown, edge * step(shown, half_ - 0.5)) : 1.0;
-    if (extent.z > 0.0) ends *= smoothstep(0.0, extent.z, x) * smoothstep(0.0, extent.z, bounds.z - x);
     return onPage(light * half(ends * min(1.0, open * 3.0)), page);
 }
 

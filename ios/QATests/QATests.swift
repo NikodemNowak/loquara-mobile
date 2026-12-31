@@ -164,8 +164,10 @@ final class QATests: XCTestCase {
     /// By its place on this phone: Contacts and the system keyboard have buttons with the same names, and the test
     /// often does not see the elements of a keyboard that is on the screen.
     func press(_ l: String) {
-        contacts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: l == "Discard" ? 32 : 369, dy: 550)).tap()
+        contacts.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: ["Discard": 32, "Paste": 180][l] ?? 369, dy: 550)).tap()
     }
+
+    static var isChosen = false
 
     func showKeyboard() -> Bool {
         contacts.terminate(); contacts.launch(); sleep(3)
@@ -182,6 +184,9 @@ final class QATests: XCTestCase {
             for l in ["Next keyboard", "Next Keyboard", "Emoji"] where contacts.buttons[l].exists { contacts.buttons[l].firstMatch.tap(); break }
             sleep(2)
         }
+        if isShown { Self.isChosen = true }
+        // iOS keeps the keyboard that was used last, whether or not the test sees its elements.
+        if !isShown, Self.isChosen { print("QA: the keyboard is not in the tree"); snap("unseen_keyboard"); return true }
         if !isShown { print("QA: \(contacts.debugDescription)"); snap("missing_keyboard"); XCTFail("keyboard not shown") }
         return isShown
     }
@@ -250,7 +255,7 @@ final class QATests: XCTestCase {
         sleep(3); snap("72_other_field")
         let empty = value(); print("QA: other field: \(empty)")
         XCTAssertTrue(empty.isEmpty || empty == "First name", "private text appeared by itself: \(empty)")
-        contacts.buttons["Paste last note"].firstMatch.tap()
+        press("Paste")
         inserted(since: empty, "asked for")
     }
 

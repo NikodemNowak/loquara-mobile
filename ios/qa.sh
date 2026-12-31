@@ -12,9 +12,9 @@ P="$G/Library/Preferences/group.io.loquara.mobile"
 $S spawn $UDID defaults write "$P" vocabulary -array "Łódź" "TinyASR"; $S spawn $UDID defaults write "$P" language pl
 ( while true; do afplay crates/loquara-core/tests/audio/pl.wav; sleep 1; done ) & L=$!
 set +e
-xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -retry-tests-on-failure -test-iterations 2 -only-testing:QATests/QATests/test1Onboarding -only-testing:QATests/QATests/test2Record -only-testing:QATests/QATests/test6EnableKeyboard -only-testing:QATests/QATests/test7DictateFromTheKeyboard -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r.xcresult 2>&1 | tee $O/xcodebuild.txt | grep -E "Test Case|error:|QA:|Executed|\*\* "
+xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme QA -retry-tests-on-failure -test-iterations 2 -destination "id=$UDID" -derivedDataPath ios/build -resultBundlePath $O/r.xcresult 2>&1 | tee $O/xcodebuild.txt | grep -E "Test Case|error:|QA:|Executed|\*\* "
 # Once: does the page hear anything in an app?
-false && TEST_RUNNER_LOQUARA_LOOPBACK=1 xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build -only-testing:LoquaraKeyboardTests/WebCaptureControl 2>&1 | tee $O/control.txt | grep -E "Test Case|error:|QA:|\*\* "
+TEST_RUNNER_LOQUARA_LOOPBACK=1 xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" -derivedDataPath ios/build -only-testing:LoquaraKeyboardTests/WebCaptureControl 2>&1 | tee $O/control.txt | grep -E "Test Case|error:|QA:|\*\* "
 kill $L
 xcrun xcresulttool export attachments --path $O/r.xcresult --output-path $O/shots; rm -rf $O/r.xcresult; ls -la "$G/inbox"
 ls -laR "$G" | grep -v Library | head -40; cat "$G/settings.json"; echo
