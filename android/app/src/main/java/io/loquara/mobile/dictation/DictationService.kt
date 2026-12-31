@@ -65,6 +65,7 @@ class DictationService : Service() {
             ACTION_FINISH -> finish()
             ACTION_DISCARD -> discard()
             ACTION_RESTORE -> restore()
+            ACTION_FORGET -> forgetDiscarded()
         }
         leaveIfIdle()
         return START_NOT_STICKY
@@ -256,6 +257,7 @@ class DictationService : Service() {
         private const val ACTION_FINISH = "io.loquara.mobile.FINISH"
         private const val ACTION_DISCARD = "io.loquara.mobile.DISCARD"
         private const val ACTION_RESTORE = "io.loquara.mobile.RESTORE"
+        private const val ACTION_FORGET = "io.loquara.mobile.FORGET"
 
         private fun intent(context: Context, action: String) =
             Intent(context, DictationService::class.java).setAction(action)
@@ -287,6 +289,9 @@ class DictationService : Service() {
 
         /** Goes on as if the user had finished the dictation instead of throwing it away. */
         fun restore(context: Context) = send(context, ACTION_RESTORE) { it.canRestore }
+
+        /** What was thrown away cannot be restored any more. */
+        fun forgetDiscarded(context: Context) = send(context, ACTION_FORGET) { it.canRestore }
 
         private fun send(context: Context, action: String, isPossible: (DictationState) -> Boolean) {
             // Only a running service can be reached from the background.

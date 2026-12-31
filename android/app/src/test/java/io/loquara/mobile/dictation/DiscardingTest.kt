@@ -8,6 +8,7 @@ import android.view.accessibility.AccessibilityManager
 import androidx.test.core.app.ApplicationProvider
 import io.loquara.mobile.R
 import io.loquara.mobile.speech.Transcript
+import io.loquara.mobile.ui.NoteActions
 import io.loquara.mobile.ui.TestApp
 import java.time.Duration
 import org.junit.After
@@ -148,6 +149,19 @@ class DiscardingTest {
         send("FINISH")
         waitUntil { state.phase == Phase.Idle }
         assertEquals(listOf("Hello."), notes)
+    }
+
+    @Test
+    fun `deleting all notes includes what was thrown away`() {
+        dictate(6_000)
+        send("DISCARD")
+        NoteActions(app, app).deleteAll()
+        // Robolectric only records what is sent to a service.
+        val sent = shadowOf(app).nextStartedService
+        assertEquals(DictationService::class.java.name, sent.component?.className)
+        service.get().onStartCommand(sent, 0, 1)
+        assertEquals(DictationState(), state)
+        assertFalse(isRunning)
     }
 
     @Test

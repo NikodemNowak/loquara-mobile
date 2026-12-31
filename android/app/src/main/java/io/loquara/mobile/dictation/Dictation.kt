@@ -140,6 +140,12 @@ class Dictation(
         current.update { if (it.lastNote?.id == noteId) it.copy(lastNote = null) else it }
     }
 
+    /** Forgets the outcome, whatever it is. */
+    fun forgetOutcome() {
+        pending.clear()
+        current.update { it.copy(lastNote = null) }
+    }
+
     /** Loads the model while the user speaks, so that they do not wait for it later. Blocks. */
     fun prepare() {
         // A failure shows up again, with an explanation, when the recording is transcribed.

@@ -15,8 +15,8 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -251,6 +251,27 @@ class ScreensTest(private val look: String) {
         compose.onNodeWithText(phrases[0]).assertDoesNotExist()
         tap(R.string.common_undo)
         compose.onNodeWithText(phrases[0]).assertExists()
+    }
+
+    @Test
+    fun nothingComesBackAfterDeletingEverything() {
+        useApp()
+        addNotes()
+        show()
+        pass(1_000)
+        val newest = app.notes.notes.value!!.first().text
+        compose.onNodeWithText(newest).performClick()
+        pass(1_000)
+        tap(R.string.common_delete)
+        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+        pass(1_000)
+        scrollTo(hasText(text(R.string.settings_delete_all)))
+        tap(R.string.settings_delete_all)
+        tap(R.string.common_delete)
+        compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
+        pass(1_000)
+        compose.onNodeWithText(text(R.string.notes_empty_title)).assertExists()
+        compose.onNodeWithText(text(R.string.common_undo)).assertDoesNotExist()
     }
 
     @Test
