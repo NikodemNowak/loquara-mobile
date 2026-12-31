@@ -28,7 +28,10 @@ class NoteStore(context: Context, private val scope: CoroutineScope, name: Strin
     fun add(note: Note): Note {
         ensureLoaded()
         val id = database.writableDatabase.insertOrThrow(TABLE, null, note.toValues())
-        return note.copy(id = id).also { saved -> current.update { listOf(saved) + it.orEmpty() } }
+        return note.copy(id = id).also { saved ->
+            // One that was cut off may come after others that are newer.
+            current.update { notes -> (listOf(saved) + notes.orEmpty()).sortedByDescending { it.createdAt } }
+        }
     }
 
     fun setText(id: Long, text: String) = change(

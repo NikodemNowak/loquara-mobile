@@ -13,7 +13,6 @@ import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -131,8 +130,8 @@ class DiscardingTest {
         assertFalse(isRunning)
         send("RESTORE")
         assertEquals(DictationState(), state)
-        assertNull(app.fakeCore.heardLanguages)
         assertEquals(emptyList<String>(), notes)
+        waitUntil { app.filesDir.resolve("recordings").list().isNullOrEmpty() }
     }
 
     @Test
@@ -148,6 +147,34 @@ class DiscardingTest {
         send("FINISH")
         waitUntil { state.phase == Phase.Idle }
         assertEquals(listOf("Hello."), notes)
+    }
+
+    @Test
+    fun `a discarded recording does not come back when the app ends`() {
+        dictate(6_000)
+        send("DISCARD")
+        val folder = app.filesDir.resolve("recordings")
+        waitUntil { folder.list().orEmpty().any { it.endsWith(".discarded") } }
+        // What the next start of the app sees.
+        val later = RecordingFolder(folder)
+        assertEquals(null, later.takeLeftover { true })
+        assertEquals(emptyList<String>(), folder.list()?.toList())
+    }
+
+    @Test
+    fun `a recording is kept when Android ends the service`() {
+        dictate(6_000)
+        waitUntil { app.filesDir.resolve("recordings").listFiles().orEmpty().any { it.length() > 0 } }
+        service.destroy()
+        assertEquals(DictationState(), state)
+        waitUntil {
+            app.dictation.rescue()
+            notes.isNotEmpty()
+        }
+        assertEquals(listOf("Hello."), notes)
+        assertTrue(state.hasRescued)
+        assertEquals(emptyList<String>(), app.filesDir.resolve("recordings").list()?.toList())
+        service.create()
     }
 
     @Test

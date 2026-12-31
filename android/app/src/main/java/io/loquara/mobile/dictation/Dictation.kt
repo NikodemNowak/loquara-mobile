@@ -1,5 +1,6 @@
 package io.loquara.mobile.dictation
 
+import android.util.Log
 import io.loquara.mobile.notes.Note
 import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.notes.VoiceTrace
@@ -8,6 +9,9 @@ import io.loquara.mobile.speech.LanguagePacks
 import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.SpeechCore
 import io.loquara.mobile.speech.SpeechStream
+import io.loquara.mobile.speech.Transcript
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,8 +33,13 @@ enum class DictationError {
     /** The language is still downloading. */
     LanguageNotReady,
     NoSpeech,
+
+    /** The recording is kept and tried again later. */
     RecognitionFailed
 }
+
+/** Why a dictation ended by itself. Its text is a note like any other. */
+enum class Ending { LimitReached, DiskFull, MicrophoneLost }
 
 /**
  * @property startedAt when recording began, from [android.os.SystemClock.elapsedRealtime]
@@ -39,6 +48,11 @@ enum class DictationError {
  * @property error why the last dictation failed, until dismissed or the next one starts
  * @property lastNote the note made by the last dictation
  * @property canRestore the last dictation was thrown away, but can still be brought back
+ * @property isPaused the microphone is gone, for example during a call; recording goes on when it is back
+ * @property minutesLeft for how much more sound there is room, once that is little
+ * @property ending why the last dictation ended by itself, if it did
+ * @property isRescuing the text of a recording that was cut off is being finished
+ * @property hasRescued and now it is a note
  */
 data class DictationState(
     val phase: Phase = Phase.Idle,
@@ -48,7 +62,12 @@ data class DictationState(
     val advice: SoundAdvice? = null,
     val error: DictationError? = null,
     val lastNote: Note? = null,
-    val canRestore: Boolean = false
+    val canRestore: Boolean = false,
+    val isPaused: Boolean = false,
+    val minutesLeft: Int? = null,
+    val ending: Ending? = null,
+    val isRescuing: Boolean = false,
+    val hasRescued: Boolean = false
 )
 
 /** The one dictation of the app, whichever of its parts (screen, keyboard, tile) started it. */
@@ -57,6 +76,7 @@ class Dictation(
     private val packs: LanguagePacks,
     private val settings: SettingsStore,
     private val notes: NoteStore,
+    private val recordings: RecordingFolder,
     private val copy: (String) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
@@ -64,33 +84,57 @@ class Dictation(
     val state: StateFlow<DictationState> = current.asStateFlow()
 
     /** Of the whole recording, for the trace of the note. */
-    private val levels = ArrayList<Float>()
+    private var levels = Levels()
     private val loudness = MutableStateFlow(0f)
 
     /** How loud the user speaks right now, from 0 to 1. */
     val level: StateFlow<Float> = loudness.asStateFlow()
 
     @Volatile
-    private var live: LiveText? = null
+    private var live: Take? = null
 
     /** As it was when the user threw it away. */
     private var discarded = DictationState()
 
+    @Volatile
+    private var rescued: Take? = null
+    private val isRescuing = AtomicBoolean()
+
+    /** For how many minutes of sound there is room. */
+    val minutesLeft: Int get() = recordings.minutesLeft
+
     /** Text for the keyboard to insert. */
     val pending = PendingText()
 
-    /** Returns what shows the words while they are spoken. It wants every sound and to be closed. */
-    fun onRecordingStarted(startedAt: Long): LiveText {
-        synchronized(levels) { levels.clear() }
+    /** Returns what takes the sound and turns it into text, for [transcribe] at the end. */
+    fun onRecordingStarted(startedAt: Long): Take {
+        levels = Levels()
         loudness.value = 0f
         current.value = DictationState(Phase.Recording, startedAt)
-        return LiveText(::openStream, ::onLiveText).also { live = it }
+        // The recognition works for one at a time, and the user comes first.
+        rescued?.cancel()
+        return take(recordings.create(clock()))
     }
+
+    private fun take(recording: Recording) = Take(recording, ::openStream, ::onLiveText).also { live = it }
 
     fun onSound(samples: ShortArray) {
         val level = Recorder.loudness(samples)
-        synchronized(levels) { levels += level }
+        levels.add(level)
         loudness.value = level
+    }
+
+    fun onPause(isPaused: Boolean) {
+        if (isPaused) loudness.value = 0f
+        current.update { if (it.phase == Phase.Recording) it.copy(isPaused = isPaused) else it }
+    }
+
+    fun onRoom(minutes: Int?) =
+        current.update { if (it.phase == Phase.Recording) it.copy(minutesLeft = minutes) else it }
+
+    /** The recording stops before its end, without the user. It becomes a note with the next [rescue]. */
+    fun onInterrupted() {
+        current.value = DictationState()
     }
 
     fun onDiscarded(canRestore: Boolean = false) {
@@ -99,9 +143,10 @@ class Dictation(
     }
 
     /** From here on it goes the way of any finished dictation. */
-    fun onRestored() {
+    fun onRestored(recording: Recording): Take {
         current.value = discarded
         onTranscribing()
+        return take(recording)
     }
 
     /** Nobody wanted it back. */
@@ -110,16 +155,20 @@ class Dictation(
         current.update { it.copy(canRestore = false) }
     }
 
-    fun onTranscribing() = current.update { it.copy(phase = Phase.Transcribing, advice = null) }
+    fun onTranscribing() = current.update {
+        it.copy(phase = Phase.Transcribing, advice = null, isPaused = false, minutesLeft = null)
+    }
 
-    private fun openStream(): SpeechStream {
-        val languages = packs.usableLanguages()
+    /** @param language the one spoken so far, if any */
+    private fun openStream(language: String?): SpeechStream {
+        val usable = packs.usableLanguages()
+        val languages = if (language in usable) listOfNotNull(language) else usable
         // Most people go on in the language they spoke last.
         val last = notes.notes.value?.firstOrNull()?.language
         return core.openStream(languages.sortedBy { it != last }, settings.settings.value.vocabulary)
     }
 
-    private fun onLiveText(source: LiveText, phrases: List<String>, tentative: String, advice: SoundAdvice?) {
+    private fun onLiveText(source: Take, phrases: List<String>, tentative: String, advice: SoundAdvice?) {
         // Something may still come from a recording that is over.
         if (source !== live) return
         current.update {
@@ -132,39 +181,107 @@ class Dictation(
         current.value = DictationState(error = error)
     }
 
-    fun dismissError() = current.update { it.copy(error = null) }
+    /** The user has seen what went wrong or came to an end. */
+    fun dismiss() = current.update { it.copy(error = null, ending = null, hasRescued = false) }
 
     /** Loads the model while the user speaks, so that they do not wait for it later. Blocks. */
     fun prepare() {
-        // A failure shows up again, with an explanation, when the recording is transcribed.
+        // A failure shows up again, with an explanation, at the end.
         runCatching { core.preload(packs.usableLanguages()) }
     }
 
-    /** Turns [samples] (16 kHz mono) into a note. Blocks. */
-    fun transcribe(samples: FloatArray) {
-        val languages = packs.usableLanguages()
-        if (languages.isEmpty()) return fail(DictationError.NoLanguage)
+    /** Turns the complete recording of [take] into a note. Blocks. */
+    fun transcribe(take: Take, ending: Ending? = null) {
+        val recording = take.recording
+        if (packs.usableLanguages().isEmpty()) {
+            recording.close()
+            return fail(DictationError.NoLanguage)
+        }
         val transcript = try {
-            core.transcribe(samples, languages, settings.settings.value.vocabulary)
-        } catch (_: IllegalStateException) {
+            take.finish()
+        } catch (e: IllegalStateException) {
+            Log.e("Loquara", "No text from a recording", e)
+            recording.onTry(clock())
+            recording.close()
             return fail(DictationError.RecognitionFailed)
         }
         val text = transcript.text.trim()
-        if (text.isEmpty()) return fail(DictationError.NoSpeech)
+        if (text.isEmpty()) {
+            recording.delete()
+            return fail(DictationError.NoSpeech)
+        }
+        val note = add(recording, transcript, clock(), levels)
+        if (settings.settings.value.copyNotes) copy(text)
+        pending.offer(note.id, text, clock())
+        current.value = DictationState(lastNote = note, ending = ending)
+    }
+
+    private fun add(recording: Recording, transcript: Transcript, createdAt: Long, levels: Levels): Note {
         val note = notes.add(
             Note(
                 id = 0,
-                text = text,
-                createdAt = clock(),
-                durationMs = samples.size * 1000L / SAMPLE_RATE,
+                text = transcript.text.trim(),
+                createdAt = createdAt,
+                durationMs = recording.durationMs,
                 language = transcript.language,
-                trace = VoiceTrace.of(synchronized(levels) { levels.toList() })
+                trace = VoiceTrace.of(levels.toList())
             )
         )
-        if (settings.settings.value.copyNotes) copy(text)
-        pending.offer(note.id, text, clock())
-        current.value = DictationState(lastNote = note)
+        // Not a moment earlier.
+        recording.delete()
+        return note
     }
+
+    /** Finishes the text of recordings that were cut off, until the user dictates again. Blocks. */
+    fun rescue() {
+        if (!isRescuing.compareAndSet(false, true)) return
+        try {
+            while (current.value.phase == Phase.Idle && packs.usableLanguages().isNotEmpty()) {
+                rescue(recordings.takeLeftover { it.isWorthTrying(clock()) } ?: return)
+            }
+        } finally {
+            isRescuing.set(false)
+        }
+    }
+
+    private fun rescue(recording: Recording) {
+        recording.onTry(clock())
+        val take = Take(recording, ::openStream) { _, _, _, _ -> }
+        rescued = take
+        // One that began just now has not seen it.
+        if (current.value.phase != Phase.Idle) take.cancel()
+        current.update { if (it.phase == Phase.Idle) it.copy(isRescuing = true) else it }
+        try {
+            val transcript = take.finish()
+            if (transcript.text.isBlank()) return recording.delete()
+            add(recording, transcript, recording.endedAt, levelsOf(recording))
+            current.update { if (it.phase == Phase.Idle) it.copy(hasRescued = true) else it }
+        } catch (_: CancellationException) {
+            recording.forgetTry()
+            recording.close()
+        } catch (e: IllegalStateException) {
+            Log.e("Loquara", "No text from a recording that was cut off", e)
+            recording.close()
+            current.update { if (it.phase == Phase.Idle) it.copy(error = DictationError.RecognitionFailed) else it }
+        } finally {
+            rescued = null
+            current.update { it.copy(isRescuing = false) }
+        }
+    }
+
+    private fun levelsOf(recording: Recording): Levels {
+        val (levels, piece) = Levels() to ShortArray(SAMPLE_RATE / 10)
+        var next = 0L
+        while (true) {
+            val count = recording.read(next, piece)
+            if (count == 0) return levels
+            levels.add(Recorder.loudness(piece, count))
+            next += count
+        }
+    }
+
+    /** Deletes the sound of all recordings that are not a note yet. */
+    fun forgetRecordings() = recordings.clear()
 
     companion object {
         const val SAMPLE_RATE = 16_000

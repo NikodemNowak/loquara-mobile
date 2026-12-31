@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import io.loquara.mobile.dictation.Dictation
 import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.dictation.RecordingFolder
 import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.settings.SettingsStore
 import io.loquara.mobile.speech.LanguagePacks
@@ -29,7 +30,8 @@ open class LoquaraApp : Application() {
     /** One thread, so changes reach the database in order. */
     val notes by lazy { NoteStore(this, CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))) }
     val packs by lazy { LanguagePacks(core, settings, background) }
-    val dictation by lazy { Dictation(core, packs, settings, notes, ::copy) }
+    private val recordings by lazy { RecordingFolder(File(filesDir, "recordings")) }
+    val dictation by lazy { Dictation(core, packs, settings, notes, recordings, ::copy) }
 
     override fun onCreate() {
         super.onCreate()
@@ -37,15 +39,31 @@ open class LoquaraApp : Application() {
         packs.downloadMissing()
     }
 
-    fun copy(text: String) =
+    /** Finishes what was being dictated when the app was cut off. */
+    fun rescue() {
+        background.launch { dictation.rescue() }
+    }
+
+    fun copy(text: String) {
+        if (!fits(text)) return
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Loquara", text))
+    }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // The model takes tens of megabytes and loads again in a fraction of a second.
-        if (level >= TRIM_MEMORY_BACKGROUND && dictation.state.value.phase == Phase.Idle) {
+        val state = dictation.state.value
+        if (level >= TRIM_MEMORY_BACKGROUND && state.phase == Phase.Idle && !state.isRescuing) {
             background.launch { core.unload() }
         }
+    }
+
+    companion object {
+        /** Android passes no more than a megabyte from app to app, which is about four hours of speech. */
+        private const val MOST_PASSED = 250_000
+
+        /** Whether the [text] can be copied or shared. */
+        fun fits(text: String) = text.length <= MOST_PASSED
     }
 }
 

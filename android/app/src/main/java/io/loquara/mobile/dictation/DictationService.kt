@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
@@ -26,6 +27,8 @@ import androidx.core.content.ContextCompat
 import io.loquara.mobile.MainActivity
 import io.loquara.mobile.R
 import io.loquara.mobile.app
+import io.loquara.mobile.ui.message
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 /** Keeps the microphone running while the user is in another app. All of it runs on the main thread. */
@@ -33,16 +36,20 @@ class DictationService : Service() {
     private val dictation by lazy { app.dictation }
     private val main = Handler(Looper.getMainLooper())
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val phone by lazy { getSystemService(PowerManager::class.java) }
     private var recorder: Recorder? = null
-    private var liveText: LiveText? = null
+    private var take: Take? = null
 
     /** Thrown away, but the user may still want it back. */
-    private var discarded: Recorder? = null
+    private var discarded: Recording? = null
     private val onNobodyRestored = Runnable {
         forgetDiscarded()
         leaveIfIdle()
     }
     private var lastStart = 0
+
+    /** For what must not hold up the main thread. What is thrown away is closed before it is deleted. */
+    private val inOrder = Executors.newSingleThreadExecutor()
 
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -52,9 +59,18 @@ class DictationService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
-            .setOnAudioFocusChangeListener(::onFocusChange, main)
             .build()
     }
+
+    /**
+     * While the microphone is open, Android keeps the processor awake. These are for the rest: until the
+     * microphone is back, and until the text is complete.
+     */
+    private val waiting by lazy { wakeLock("waiting") }
+    private val working by lazy { wakeLock("working") }
+
+    private fun wakeLock(name: String) =
+        phone.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "loquara:$name").apply { setReferenceCounted(false) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,18 +98,39 @@ class DictationService : Service() {
             // The device cannot record 16 kHz mono.
             return onMicrophoneUnavailable(e)
         }
-        val live = dictation.onRecordingStarted(SystemClock.elapsedRealtime())
-        liveText = live
-        recorder = Recorder(
-            source,
-            onSound = {
-                dictation.onSound(it)
-                live.hear(it)
-            },
-            onEnd = { end -> main.post { onRecorderEnd(end) } }
-        ).also { it.start() }
+        getSystemService(NotificationManager::class.java).cancel(ENDING_ID)
+        val take = dictation.onRecordingStarted(SystemClock.elapsedRealtime())
+        this.take = take
+        val choice = app.settings.settings.value.microphone
+        recorder = Recorder(source, { openAudioSource(this, choice) }, take.recording, dictation::minutesLeft, Ear())
+            .also { it.start() }
+        take.start()
         audio.requestAudioFocus(focus)
         thread(name = "loquara-prepare") { dictation.prepare() }
+    }
+
+    /** Hears from one recorder, on its threads. */
+    private inner class Ear : Recorder.Listener {
+        override fun onSound(samples: ShortArray) = dictation.onSound(samples)
+
+        override fun onPause(isPaused: Boolean, isAwake: Boolean) {
+            // At once, because without the microphone the processor may fall asleep.
+            if (isAwake) waiting.acquire(LONGEST_WORK_MS) else waiting.release()
+            dictation.onPause(isPaused)
+            main.post(::refresh)
+        }
+
+        override fun onRoom(minutes: Int?) {
+            if (dictation.state.value.minutesLeft == minutes) return
+            dictation.onRoom(minutes)
+            main.post(::refresh)
+        }
+
+        override fun onEnd(end: Recorder.End) {
+            // The rest happens on the main thread, which must not sleep through it.
+            working.acquire(LONGEST_WORK_MS)
+            main.post { onRecorderEnd(this, end) }
+        }
     }
 
     private fun onMicrophoneUnavailable(cause: Exception) {
@@ -101,40 +138,52 @@ class DictationService : Service() {
         dictation.fail(DictationError.MicrophoneFailed)
     }
 
-    private fun onRecorderEnd(end: Recorder.End) = when (end) {
-        Recorder.End.LimitReached -> finish()
-        Recorder.End.SourceFailed -> {
-            discardRecording()
-            dictation.fail(DictationError.MicrophoneFailed)
-            leaveIfIdle()
+    private fun onRecorderEnd(ear: Ear, end: Recorder.End) {
+        // The user may have been faster.
+        if (recorder?.listener !== ear) return leaveIfIdle()
+        when (end) {
+            Recorder.End.LimitReached -> finish(Ending.LimitReached)
+
+            Recorder.End.DiskFull -> finish(Ending.DiskFull)
+
+            Recorder.End.SourceLost -> finish(Ending.MicrophoneLost)
+
+            Recorder.End.SourceFailed -> {
+                throwAway { it.delete() }
+                dictation.fail(DictationError.MicrophoneFailed)
+                leaveIfIdle()
+            }
         }
     }
 
-    private fun finish() {
-        val live = liveText
+    private fun finish(ending: Ending? = null) {
+        val take = take ?: return
         val stopped = release() ?: return
         dictation.onTranscribing()
-        transcribe(stopped, live)
+        show(notification(R.string.record_transcribing).build())
+        transcribe(take, ending) { stopped.halt() }
     }
 
-    private fun transcribe(stopped: Recorder, live: LiveText? = null) {
+    private fun transcribe(take: Take, ending: Ending? = null, prepare: () -> Unit) {
+        working.acquire(LONGEST_WORK_MS)
         thread(name = "loquara-transcribe") {
-            val samples = stopped.stop()
-            // Stopping may take a moment, which the text need not wait for.
-            thread(name = "loquara-close") { live?.close() }
-            dictation.transcribe(samples)
-            main.post(::leaveIfIdle)
+            prepare()
+            dictation.transcribe(take, ending)
+            main.post {
+                if (ending != null && dictation.state.value.ending == ending) showEnding(ending)
+                leaveIfIdle()
+            }
         }
     }
 
     private fun discard() {
         val recordedMs = SystemClock.elapsedRealtime() - dictation.state.value.startedAt
-        val stopped = discardRecording() ?: return
         val canRestore = Discarding.canRestore(recordedMs)
+        val recording = throwAway { if (canRestore) it.setDiscarded(true) else it.delete() } ?: return
         dictation.onDiscarded(canRestore)
         if (!canRestore) return leaveIfIdle()
         // The service stays for as long, so that Android does not end the app meanwhile.
-        discarded = stopped
+        discarded = recording
         main.postDelayed(onNobodyRestored, Discarding.timeToRestore(this))
         show(discardedNotification())
     }
@@ -142,14 +191,17 @@ class DictationService : Service() {
     private fun restore() {
         val wanted = discarded ?: return
         stopWaiting()
-        dictation.onRestored()
+        val take = dictation.onRestored(wanted)
         show(notification(R.string.record_transcribing).build())
-        transcribe(wanted)
+        // It may not even be closed yet.
+        val isBack = inOrder.submit { wanted.setDiscarded(false) }
+        transcribe(take) { isBack.get() }
     }
 
     private fun forgetDiscarded() {
-        if (discarded == null) return
+        val unwanted = discarded ?: return
         stopWaiting()
+        inOrder.execute(unwanted::delete)
         dictation.onGone()
     }
 
@@ -159,20 +211,21 @@ class DictationService : Service() {
     }
 
     /** Turns off the microphone. Null when nothing is recorded. */
-    private fun discardRecording(): Recorder? {
-        val live = liveText
+    private fun throwAway(end: (Recording) -> Unit): Recording? {
+        val take = take ?: return null
         val stopped = release() ?: return null
-        thread(name = "loquara-discard") {
+        inOrder.execute {
             stopped.halt()
-            live?.close()
+            take.cancel()
+            end(take.recording)
         }
-        return stopped
+        return take.recording
     }
 
     private fun release(): Recorder? {
         val stopped = recorder ?: return null
         recorder = null
-        liveText = null
+        take = null
         audio.abandonAudioFocusRequest(focus)
         return stopped
     }
@@ -180,14 +233,10 @@ class DictationService : Service() {
     /** Does nothing when the user has already started the next dictation, or may want the last one back. */
     private fun leaveIfIdle() {
         if (dictation.state.value.phase != Phase.Idle || discarded != null) return
+        working.release()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         // A start that is already on its way keeps the service.
         stopSelf(lastStart)
-    }
-
-    private fun onFocusChange(change: Int) {
-        // A phone call or another recorder ends the dictation; a notification sound does not.
-        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) finish()
     }
 
     private fun enterForeground(): Boolean {
@@ -212,12 +261,41 @@ class DictationService : Service() {
     private fun show(notification: Notification) =
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
 
-    private fun recordingNotification() = notification(R.string.notification_listening)
-        .setContentText(getString(R.string.notification_body))
-        .addAction(0, getString(R.string.record_discard), action(ACTION_DISCARD))
-        .addAction(0, getString(R.string.record_finish), action(ACTION_FINISH))
-        .setUsesChronometer(true)
-        .build()
+    /** Tells what the recording does now. */
+    private fun refresh() {
+        if (recorder != null) show(recordingNotification())
+    }
+
+    /** The screen may have been off for an hour when it happened. */
+    private fun showEnding(ending: Ending) {
+        val text = getString(ending.message)
+        val notification = notification(R.string.notification_ended)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(ENDING_ID, notification)
+    }
+
+    private fun recordingNotification(): Notification {
+        val state = dictation.state.value
+        val minutes = state.minutesLeft
+        val text = when {
+            state.isPaused -> getString(R.string.record_waiting)
+            minutes != null -> getString(R.string.record_little_room, minutes.toString())
+            else -> getString(R.string.notification_body)
+        }
+        val elapsed = if (state.phase == Phase.Recording) SystemClock.elapsedRealtime() - state.startedAt else 0
+        return notification(if (state.isPaused) R.string.record_paused else R.string.notification_listening)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .addAction(0, getString(R.string.record_discard), action(ACTION_DISCARD))
+            .addAction(0, getString(R.string.record_finish), action(ACTION_FINISH))
+            .setWhen(System.currentTimeMillis() - elapsed)
+            .setUsesChronometer(true)
+            .build()
+    }
 
     private fun discardedNotification() = notification(R.string.record_discarded)
         .addAction(0, getString(R.string.record_restore), action(ACTION_RESTORE))
@@ -230,6 +308,7 @@ class DictationService : Service() {
             PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         )
         .setOngoing(true)
+        .setOnlyAlertOnce(true)
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
     private fun action(name: String) =
@@ -243,8 +322,12 @@ class DictationService : Service() {
     }
 
     override fun onDestroy() {
-        if (discardRecording() != null) dictation.onDiscarded()
+        // What was recorded stays, and becomes a note when the app is opened again.
+        if (throwAway { it.close() } != null) dictation.onInterrupted()
         forgetDiscarded()
+        inOrder.shutdown()
+        waiting.release()
+        working.release()
         super.onDestroy()
     }
 
@@ -252,6 +335,10 @@ class DictationService : Service() {
         private const val TAG = "Loquara"
         private const val CHANNEL = "dictation"
         private const val NOTIFICATION_ID = 1
+        private const val ENDING_ID = 2
+
+        /** Never needed in full. It only makes sure that no mistake here empties the battery. */
+        private const val LONGEST_WORK_MS = 61 * 60 * 1000L
         private const val ACTION_START = "io.loquara.mobile.START"
         private const val ACTION_FINISH = "io.loquara.mobile.FINISH"
         private const val ACTION_DISCARD = "io.loquara.mobile.DISCARD"
@@ -271,7 +358,7 @@ class DictationService : Service() {
         fun start(context: Context, target: String? = null) {
             val dictation = context.app.dictation
             if (dictation.state.value.phase != Phase.Idle) return
-            dictation.dismissError()
+            dictation.dismiss()
             dictation.pending.expect(target)
             try {
                 ContextCompat.startForegroundService(context, intent(context, ACTION_START))
