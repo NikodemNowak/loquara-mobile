@@ -20,6 +20,7 @@
     <string name="onboarding_microphone_body">Loquara listens only while you dictate.</string>
     <string name="onboarding_keyboard_title">Turn on the keyboard</string>
     <string name="onboarding_later">Later</string>
+    <string name="onboarding_android_keyboard_on_body">Switch to it whenever you want to speak instead of type.</string>
     <string name="onboarding_android_tile_title">Dictate with one tap</string>
     <string name="onboarding_try_title">Say something</string>
     <string name="onboarding_try_body">Tap the microphone and speak. Tap again when you are done.</string>
@@ -27,6 +28,7 @@
     <string name="onboarding_try_done_title">It works</string>
     <string name="onboarding_try_done_body">You will find the text in your notes.</string>
     <string name="onboarding_wait_title">Your language is on its way</string>
+    <string name="onboarding_wait_stopped_title">Your language is not here yet</string>
     <string name="onboarding_wait_body">You can try it as soon as it is here.</string>
     <string name="onboarding_wait_short">Less than a minute left</string>
     <string name="onboarding_wait_minutes">About %1$s min left</string>

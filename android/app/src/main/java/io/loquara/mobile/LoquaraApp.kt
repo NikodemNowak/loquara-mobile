@@ -35,7 +35,7 @@ open class LoquaraApp : Application() {
     val notes by lazy { NoteStore(this, CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))) }
     val packs by lazy { LanguagePacks(core, settings, background) }
     val dictation by lazy {
-        // In the introduction, the preview of the clipboard would cover the buttons.
+        // The introduction copies the text when it is over.
         Dictation(core, packs, settings, notes, { if (introduction.step != Step.Trial) copy(it) })
     }
     val introduction by lazy {

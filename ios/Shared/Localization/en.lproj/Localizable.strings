@@ -37,6 +37,7 @@
 "onboarding_try_done_title" = "It works";
 "onboarding_try_done_body" = "You will find the text in your notes.";
 "onboarding_wait_title" = "Your language is on its way";
+"onboarding_wait_stopped_title" = "Your language is not here yet";
 "onboarding_wait_body" = "You can try it as soon as it is here.";
 "onboarding_wait_short" = "Less than a minute left";
 "onboarding_wait_minutes" = "About %1$@ min left";

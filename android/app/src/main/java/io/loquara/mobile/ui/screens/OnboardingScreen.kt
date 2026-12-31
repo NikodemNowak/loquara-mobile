@@ -243,7 +243,7 @@ private fun KeyboardStep(onNext: () -> Unit) {
     val isOn = rememberKeyboardIsOn()
     StepPage(
         if (isOn) R.string.anywhere_keyboard else R.string.onboarding_keyboard_title,
-        R.string.anywhere_android_keyboard_body,
+        if (isOn) R.string.onboarding_android_keyboard_on_body else R.string.anywhere_android_keyboard_body,
         content = {
             if (!isOn) return@StepPage
             item { KeyboardTrial() }

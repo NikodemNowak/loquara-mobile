@@ -75,7 +75,7 @@ struct TrialView: View {
     private func title(_ stage: Trial) -> String {
         switch stage {
         case .noLanguage: localized("onboarding_no_language_title")
-        case .waiting: localized("onboarding_wait_title")
+        case .waiting: localized(isStopped ? "onboarding_wait_stopped_title" : "onboarding_wait_title")
         case .refused: localized("onboarding_microphone_title")
         case .ready, .speaking, .writing: localized("onboarding_try_title")
         case .done: localized("onboarding_try_done_title")
@@ -100,6 +100,10 @@ struct TrialView: View {
 
     /// Brings the first language that is missing.
     private var download: Download? { app.packs.firstDownload(of: languages) }
+
+    private var isStopped: Bool {
+        if case .failed = download { true } else { false }
+    }
 
     @ViewBuilder private var progress: some View {
         if let coming = languages.first(where: { app.packs.download(of: $0) != nil }) {

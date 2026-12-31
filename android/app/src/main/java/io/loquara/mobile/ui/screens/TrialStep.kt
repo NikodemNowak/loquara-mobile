@@ -60,6 +60,7 @@ fun TrialStep(app: LoquaraApp, spoken: Spoken, onDictate: () -> Unit) {
     // Until the disk is checked, nobody should see that something is missing.
     val isReady = installed == null || ready.isNotEmpty()
     val stage = Trial.of(state, isReady, settings.languages.isNotEmpty(), earlierNote)
+    val download = settings.activeLanguages.firstNotNullOfOrNull { app.packs.downloadOf(it, packs) }
     val list = rememberLazyListState()
 
     LaunchedEffect(Unit) {
@@ -76,7 +77,12 @@ fun TrialStep(app: LoquaraApp, spoken: Spoken, onDictate: () -> Unit) {
     }
     LaunchedEffect(spoken.session.phrases) { if (stage == Trial.Speaking) list.animateScrollToItem(LAST_ITEM) }
 
-    val (title, text) = stage.title to stage.text(state)
+    val title = if (stage == Trial.Waiting && download is Download.Failed) {
+        R.string.onboarding_wait_stopped_title
+    } else {
+        stage.title
+    }
+    val text = stage.text(state)
     Announcement(stringResource(title) + ". " + stringResource(text))
     StepPage(
         title,
@@ -89,12 +95,7 @@ fun TrialStep(app: LoquaraApp, spoken: Spoken, onDictate: () -> Unit) {
         content = {
             item {
                 when (stage) {
-                    Trial.Waiting -> Progress(
-                        app,
-                        settings.activeLanguages.firstNotNullOfOrNull {
-                            app.packs.downloadOf(it, packs)
-                        }
-                    )
+                    Trial.Waiting -> Progress(app, download)
 
                     Trial.NoLanguage, Trial.Refused -> Unit
 
@@ -132,7 +133,11 @@ private fun ColumnScope.Buttons(app: LoquaraApp, stage: Trial, phase: Phase, onD
         ) { if (phase == Phase.Recording) DictationService.finish(context) else onDictate() }
 
         Trial.Done -> {
-            CapsuleButton(stringResource(R.string.record_finish)) { app.introduction.finish() }
+            CapsuleButton(stringResource(R.string.record_finish)) {
+                // Not earlier, as the preview of the clipboard would cover the buttons.
+                if (app.settings.settings.value.copyNotes) app.dictation.state.value.lastNote?.let { app.copy(it.text) }
+                app.introduction.finish()
+            }
             TextAction(stringResource(R.string.common_try_again), Modifier.fillMaxWidth(), onDictate)
         }
     }

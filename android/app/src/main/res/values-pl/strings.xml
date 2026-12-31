@@ -20,6 +20,7 @@
     <string name="onboarding_microphone_body">Loquara słucha tylko wtedy, gdy dyktujesz.</string>
     <string name="onboarding_keyboard_title">Włącz klawiaturę</string>
     <string name="onboarding_later">Później</string>
+    <string name="onboarding_android_keyboard_on_body">Przełączaj się na nią, gdy wolisz mówić niż pisać.</string>
     <string name="onboarding_android_tile_title">Dyktuj jednym dotknięciem</string>
     <string name="onboarding_try_title">Powiedz coś</string>
     <string name="onboarding_try_body">Dotknij mikrofonu i mów. Gdy skończysz, dotknij jeszcze raz.</string>
@@ -27,6 +28,7 @@
     <string name="onboarding_try_done_title">Działa</string>
     <string name="onboarding_try_done_body">Tekst znajdziesz w swoich notatkach.</string>
     <string name="onboarding_wait_title">Twój język jest w drodze</string>
+    <string name="onboarding_wait_stopped_title">Twojego języka jeszcze tu nie ma</string>
     <string name="onboarding_wait_body">Wypróbujesz go, gdy tylko tu dotrze.</string>
     <string name="onboarding_wait_short">Została mniej niż minuta</string>
     <string name="onboarding_wait_minutes">Zostało około %1$s min</string>

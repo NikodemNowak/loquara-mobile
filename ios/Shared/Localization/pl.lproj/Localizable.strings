@@ -37,6 +37,7 @@
 "onboarding_try_done_title" = "Działa";
 "onboarding_try_done_body" = "Tekst znajdziesz w swoich notatkach.";
 "onboarding_wait_title" = "Twój język jest w drodze";
+"onboarding_wait_stopped_title" = "Twojego języka jeszcze tu nie ma";
 "onboarding_wait_body" = "Wypróbujesz go, gdy tylko tu dotrze.";
 "onboarding_wait_short" = "Została mniej niż minuta";
 "onboarding_wait_minutes" = "Zostało około %1$@ min";
