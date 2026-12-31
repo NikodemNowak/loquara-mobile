@@ -25,6 +25,16 @@ struct KeyboardView: View {
                 .frame(height: max(0, area.size.height - metrics.strip - metrics.bottom))
             }
         }
+        // TEMPORARY
+        .overlay {
+            HStack(spacing: 0) {
+                LiveWave(levels: [0.6], isOn: true, size: .strip).frame(height: 58)
+                LiveWave(levels: [], isOn: true, size: .strip).frame(height: 58)
+                LiveWave(levels: [0.6], isOn: true, size: .strip).frame(height: 58).compositingGroup().opacity(0.99)
+                LiveWave(levels: [0.6], isOn: true, size: .strip).frame(height: 58).drawingGroup()
+            }
+            .allowsHitTesting(false)
+        }
         .foregroundStyle(Theme.text)
         // Some fields ask for a dark keyboard in a light app.
         .environment(\.colorScheme, isDark ? .dark : systemScheme)
