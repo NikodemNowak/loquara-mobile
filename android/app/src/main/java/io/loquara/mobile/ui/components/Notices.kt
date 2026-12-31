@@ -112,8 +112,8 @@ private fun Notice(text: String, actions: @Composable () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            // A long one stands above the soft edge of the page.
-            .bottomFade(28.dp)
+            // A long one stands above the soft edge of the page, which hides the words only further down.
+            .bottomFade(28.dp, below = 48.dp)
             .padding(start = Theme.margin, top = 28.dp, end = Theme.margin - 14.dp, bottom = 16.dp)
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
