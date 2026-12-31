@@ -274,4 +274,16 @@ final class QATests: XCTestCase {
         app.activate(); sleep(3); snap("75_unlocked")
         XCTAssertTrue(app.buttons["Discard"].exists, "recording ended"); tap("Done"); sleep(5); snap("76_after_lock")
     }
+
+    /// How long each step waits for Contacts to come to rest.
+    func testHang() {
+        func timed(_ what: String, _ n: Int, _ step: () -> Void) {
+            let start = Date(); step(); print("QA: TIME \(what) \(n): \(Int(Date().timeIntervalSince(start)))s")
+        }
+        for n in 1...3 {
+            contacts.terminate(); contacts.launch(); sleep(3)
+            timed("add", n) { contacts.buttons["Add"].firstMatch.tap() }
+            timed("field", n) { contacts.textFields["First name"].firstMatch.tap() }
+        }
+    }
 }

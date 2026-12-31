@@ -1,0 +1,4 @@
+expression -l objc -O -t 20000000 -- NSMutableString *s = (NSMutableString *)[NSMutableString string]; NSMutableArray *q = (NSMutableArray *)[NSMutableArray array]; for (id w in (NSArray *)[(Class)NSClassFromString(@"UIWindow") allWindowsIncludingInternalWindows:(BOOL)1 onlyVisibleWindows:(BOOL)0]) { [q addObject:(id)[w layer]]; } while ((unsigned long)[q count] > 0) { id l = (id)[q objectAtIndex:0]; [q removeObjectAtIndex:0]; for (id k in (NSArray *)[l animationKeys]) { id a = (id)[l animationForKey:k]; [s appendFormat:@"HANGDUMP key=%@ layer=%@ view=%@ duration=%f repeat=%f begin=%f delegate=%@ anim=%@\n", k, l, (id)[l delegate], (double)[a duration], (double)(float)[a repeatCount], (double)[a beginTime], (id)[a delegate], a]; } if ((id)[l sublayers]) { [q addObjectsFromArray:(NSArray *)[l sublayers]]; } } [s appendFormat:@"HANGDUMP now=%f\n", (double)CACurrentMediaTime()]; s
+thread backtrace all
+detach
+quit
