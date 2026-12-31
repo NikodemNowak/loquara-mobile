@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.notes.Note
@@ -54,10 +55,13 @@ import kotlinx.coroutines.delay
 /** The note itself is the text field: tap anywhere in it to edit. */
 @Composable
 fun NoteScreen(app: LoquaraApp, id: Long, navigator: Navigator, actions: NoteActions) {
+    val notes by app.notes.notes.collectAsStateWithLifecycle()
+    // Not yet when Android closed the app meanwhile and opens it again with this screen.
+    val isLoaded = notes != null
     // Kept as it was when opened, so the screen does not go blank while it closes after deleting.
-    val note = remember(id) { app.notes.notes.value?.find { it.id == id } }
+    val note = remember(id, isLoaded) { notes?.find { it.id == id } }
     if (note == null) {
-        LaunchedEffect(Unit) { navigator.back() }
+        if (isLoaded) LaunchedEffect(Unit) { navigator.back() }
         return
     }
     val focus = LocalFocusManager.current

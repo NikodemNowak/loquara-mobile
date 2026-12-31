@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
@@ -36,6 +37,7 @@ import io.loquara.mobile.dictation.Recorder
 import io.loquara.mobile.ime.Keyboard
 import io.loquara.mobile.ime.KeyboardActions
 import io.loquara.mobile.notes.Note
+import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.notes.VoiceTrace
 import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.speech.SoundAdvice
@@ -43,11 +45,13 @@ import io.loquara.mobile.speech.SpeechCore
 import io.loquara.mobile.speech.StreamUpdate
 import io.loquara.mobile.speech.Transcript
 import io.loquara.mobile.ui.light.demoLoudness
+import io.loquara.mobile.ui.screens.NoteScreen
 import io.loquara.mobile.ui.theme.LoquaraTheme
 import io.loquara.mobile.ui.theme.Theme
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -201,6 +205,31 @@ class ScreensTest(private val look: String) {
         compose.onNodeWithContentDescription(text(R.string.notes_search)).performTextInput(newest.take(5))
         pass(500)
         picture("10-search")
+    }
+
+    @Test
+    fun openNoteWaitsForTheNotesAfterARestart() {
+        useApp()
+        addNotes()
+        val notes = app.notes.notes.value!!
+
+        @Suppress("UNCHECKED_CAST")
+        val store = NoteStore::class.java.getDeclaredField("current").apply { isAccessible = true }
+            .get(app.notes) as MutableStateFlow<List<Note>?>
+        store.value = null
+        val navigator = Navigator(mutableStateListOf(Destination(Screen.Home), Destination(Screen.Note, notes[1].id)))
+        compose.setContent {
+            LoquaraTheme {
+                if (navigator.canGoBack) NoteScreen(app, notes[1].id, navigator, NoteActions(app, compose.activity))
+            }
+        }
+        pass(500)
+        store.value = notes
+        pass(500)
+        compose.onNodeWithText(notes[1].text).assertExists()
+        store.value = notes - notes[1]
+        pass(500)
+        compose.onNodeWithText(notes[1].text).assertExists()
     }
 
     @Test
