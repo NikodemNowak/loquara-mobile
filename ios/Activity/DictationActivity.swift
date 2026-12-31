@@ -27,9 +27,9 @@ struct DictationActivity: ActivityAttributes {
 
 extension DictationActivity.ContentState {
     var title: String {
-        if standsByUntil != nil { return localized("standby_active") }
+        if standsByUntil != nil { return localized("standby_ios_active") }
         return switch stage {
-        case .recording: localized(isPaused ? "record_paused" : "record_listening")
+        case .recording: localized(isPaused ? "record_ios_waiting" : "record_listening")
         case .transcribing: localized("record_transcribing")
         case .done, .failed: text
         }

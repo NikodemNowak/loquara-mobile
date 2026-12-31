@@ -76,7 +76,7 @@ struct KeyboardGuide: View {
     }
 
     @ViewBuilder private var trial: some View {
-        TextField(localized("anywhere_ios_keyboard_try_field"), text: $setup.trial, axis: .vertical)
+        TextField(localized("anywhere_keyboard_try_field"), text: $setup.trial, axis: .vertical)
             .font(Theme.bodyFont)
             .focused($isTrying)
             .padding(.horizontal, 18)

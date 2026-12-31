@@ -114,9 +114,9 @@ final class KeyboardModel {
     var message: String {
         if !hasFullAccess { return localized("keyboard_ios_full_access") }
         switch status.phase {
-        case .idle: return status.error?.message ?? (status.isStandingBy ? localized("standby_active") : "")
+        case .idle: return status.error?.message ?? (status.isStandingBy ? localized("standby_ios_active") : "")
         case .recording:
-            if status.isPaused { return localized("record_paused") }
+            if status.isPaused { return localized("record_ios_waiting") }
             return status.advice?.message ?? localized("record_listening")
         case .transcribing: return localized("record_transcribing")
         }

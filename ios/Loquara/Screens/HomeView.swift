@@ -185,7 +185,7 @@ private struct DictationHint: View {
     }
 
     private var text: String? {
-        if state.isPaused { return localized("record_paused") }
+        if state.isPaused { return localized("record_ios_waiting") }
         return state.advice?.message
     }
 }

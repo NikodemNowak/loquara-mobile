@@ -106,7 +106,7 @@ private struct KeyboardStrip: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             DictateButton(phase: isRecording ? .recording : status.phase, size: 42, action: toggle)
                 .disabled(model.dictation.isStarting)
-                .accessibilityValue(status.isStandingBy ? localized("standby_active") : "")
+                .accessibilityValue(status.isStandingBy ? localized("standby_ios_active") : "")
         }
         .padding(.horizontal, Self.margin)
         .animation(.easeOut(duration: 0.18), value: isRecording)
@@ -132,7 +132,7 @@ private struct KeyboardStrip: View {
 
     @ViewBuilder private var middle: some View {
         if isRecording {
-            message(status.isPaused ? localized("record_paused") : status.advice?.message)
+            message(status.isPaused ? localized("record_ios_waiting") : status.advice?.message)
         } else if status.phase == .transcribing {
             message(localized("record_transcribing"))
         } else if isExplaining {
@@ -179,11 +179,11 @@ private struct KeyboardStrip: View {
                                 .accessibilityValue(model.languageDescription)
                         }
                         chip(model.settings.value.style.title) { isChoosingStyle = true }
-                            .accessibilityLabel(localized("keyboard_ios_style"))
+                            .accessibilityLabel(localized("keyboard_style"))
                             .accessibilityValue(model.settings.value.style.title)
                     }
                     if model.hasNote || model.hasPendingText {
-                        chip(localized("keyboard_ios_paste"), isOn: model.hasPendingText) {
+                        chip(localized("keyboard_paste"), isOn: model.hasPendingText) {
                             controller?.pasteLastNote()
                         }
                         .accessibilityLabel(localized("keyboard_paste_last"))

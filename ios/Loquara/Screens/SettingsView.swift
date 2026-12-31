@@ -13,13 +13,13 @@ struct SettingsView: View {
     var body: some View {
         Page(title: localized("settings_title")) {
             dictation
-            GroupTitle("settings_ios_other_apps")
+            GroupTitle("settings_other_apps")
             link(.anywhere, localized("anywhere_title"))
             ChoiceRow(
-                title: localized("standby_title"),
+                title: localized("standby_ios_title"),
                 detail: localized("standby_ios_body"),
                 choices: Self.standbyMinutes,
-                name: { $0 == 0 ? localized("standby_off") : localized("standby_minutes", String($0)) },
+                name: { $0 == 0 ? localized("standby_ios_off") : localized("standby_ios_minutes", String($0)) },
                 chosen: binding(\.standbyMinutes)
             )
             notes
