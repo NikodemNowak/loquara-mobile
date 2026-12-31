@@ -14,4 +14,5 @@ set_target_properties(loquara_core PROPERTIES
 
 add_library(loquara_jni SHARED loquara_jni.c)
 target_include_directories(loquara_jni PRIVATE "${LOQUARA_CORE_DIR}/include")
+target_compile_options(loquara_jni PRIVATE -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Werror)
 target_link_libraries(loquara_jni loquara_core log)
