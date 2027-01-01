@@ -258,8 +258,12 @@ final class FirstStartTests: XCTestCase {
         print("FIRST: a keyboard is on the screen: \(app.keyboards.firstMatch.waitForExistence(timeout: 10))")
         for _ in 0..<5 where !title("onboarding_ios_keyboard_try_title").waitForExistence(timeout: 4) {
             picture("keyboard-next")
-            let next = app.buttons["Next keyboard"].firstMatch
-            if next.exists { next.tap() } else { print("FIRST: \(app.debugDescription)") }
+            let next = app.buttons.matching(NSPredicate(format: "label IN {'Next keyboard', 'Emoji'}")).firstMatch
+            guard next.exists else { continue }
+            next.press(forDuration: 1.5)
+            picture("keyboard-list")
+            let ours = app.tables.cells.matching(NSPredicate(format: "label CONTAINS 'Loquara'")).firstMatch
+            if ours.waitForExistence(timeout: 3) { ours.tap() } else { next.tap() }
         }
         expect("onboarding_ios_keyboard_try_title")
         picture("keyboard-on")
