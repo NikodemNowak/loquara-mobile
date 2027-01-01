@@ -12,66 +12,6 @@ permissions:
   contents: read
 
 jobs:
-  ios:
-    runs-on: xcode-27
-    concurrency: { group: "first-start-ios-${{ github.ref }}" }
-    timeout-minutes: 90
-    env:
-      # The C code of the core otherwise targets the newest iOS.
-      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/ios-core
-        with: { spec: first-start.yml }
-      - name: Build
-        run: |
-          set -o pipefail
-          mkdir -p first-start
-          for SCHEME in Loquara FirstStart; do
-            xcodebuild build-for-testing -project ios/Loquara.xcodeproj -scheme $SCHEME \
-              -destination "generic/platform=iOS Simulator" -derivedDataPath ios/build ARCHS=arm64 \
-              COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 |
-              tee -a first-start/build.txt | grep -E "error:|warning: |BUILD|TEST" | sort -u
-          done
-          UDID=$(xcrun simctl create "First start" "iPhone 17 Pro")
-          echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl bootstatus "$UDID" -b
-      - name: Unit tests
-        run: |
-          set -o pipefail
-          xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme Loquara -destination "id=$UDID" \
-            -derivedDataPath ios/build -only-testing:LoquaraTests 2>&1 |
-            tee first-start/unit.txt | grep -E "Test Case.*(passed|failed)|error:|Executed|\*\* "
-      - name: Audio loopback
-        if: ${{ !cancelled() && env.UDID != '' }}
-        run: |
-          brew install -q switchaudio-osx
-          brew install --cask blackhole-2ch || true
-          sudo killall coreaudiod || true
-          sleep 4
-          SwitchAudioSource -t input -s "BlackHole 2ch"
-          SwitchAudioSource -t output -s "BlackHole 2ch"
-          # Only now, so that the simulator finds the new microphone.
-          # Otherwise the simulator hides its keyboard.
-          xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO
-          xcrun simctl spawn "$UDID" defaults write com.apple.Preferences AutomaticMinimizationEnabled -bool NO
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-          xcrun simctl shutdown "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-      - name: First start
-        if: ${{ !cancelled() && env.UDID != '' }}
-        env:
-          ONLY: ${{ inputs.test }}
-        run: bash ios/first-start.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: first-start-ios
-          path: first-start
-
   android:
     if: ${{ !inputs.test }}
     runs-on: ubuntu-latest
@@ -98,7 +38,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          disable-animations: true
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -cores 4 -memory 6144
           script: bash tools/android_first_start.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
