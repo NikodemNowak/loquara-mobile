@@ -4,6 +4,8 @@
 cd "$(dirname "$0")/../android" || exit 1
 app=io.loquara.mobile
 mkdir -p e2e
+# The launcher of a slow emulator sometimes does not respond, and a dialog about it covers the app.
+adb shell settings put global hide_error_dialogs 1
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
