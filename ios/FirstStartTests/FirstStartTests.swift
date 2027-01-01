@@ -170,7 +170,9 @@ final class FirstStartTests: XCTestCase {
         button("record_start").tap()
         sleep(5)
         tap("record_finish")
-        let heard = label(texts["error_no_speech"]!)
+        // Which one depends on how long the machine took to tap.
+        let either = [texts["error_no_speech"]!, texts["error_nothing_recognized"]!]
+        let heard = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", either)).firstMatch
         XCTAssertTrue(heard.waitForExistence(timeout: 20))
         picture("silence")
         speak()

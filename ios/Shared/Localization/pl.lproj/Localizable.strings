@@ -139,7 +139,7 @@
 "error_no_language" = "Dodaj język, aby zacząć dyktować.";
 "error_no_speech" = "Nie słychać mowy. Mów trochę bliżej telefonu.";
 "error_recognition" = "Nie udało się zamienić tego nagrania na tekst. Loquara zachowa je i spróbuje później.";
-"error_nothing_recognized" = "Nie udało się rozpoznać mowy. Loquara zachowa nagranie przez 30 dni i spróbuje ponownie, gdy dodasz jego język.";
+"error_nothing_recognized" = "Nie udało się rozpoznać mowy. Mów bliżej telefonu albo dodaj język, w którym mówisz. Nagranie poczeka na niego 30 dni.";
 "error_not_saved" = "W telefonie brakuje miejsca, żeby zapisać notatkę. Loquara zachowa nagranie i spróbuje później.";
 "ending_limit" = "Nagrywanie skończyło się po 6 godzinach, bo dłużej się nie da. Całość jest w notatce.";
 "ending_disk_full" = "Nagrywanie skończyło się, bo w telefonie zabrakło miejsca. Wszystko do tej chwili jest w notatce.";

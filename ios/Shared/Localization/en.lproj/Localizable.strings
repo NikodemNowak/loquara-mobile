@@ -139,7 +139,7 @@
 "error_no_language" = "Add a language to start dictating.";
 "error_no_speech" = "No speech was heard. Speak a little closer to the phone.";
 "error_recognition" = "This recording could not be turned into text. Loquara keeps it and tries again later.";
-"error_nothing_recognized" = "No speech was recognized. Loquara keeps the recording for 30 days and tries again when you add its language.";
+"error_nothing_recognized" = "No speech was recognized. Speak closer to the phone, or add the language you speak. The recording waits for it for 30 days.";
 "error_not_saved" = "There is no room on the phone to save the note. Loquara keeps the recording and tries again later.";
 "ending_limit" = "Recording ended after 6 hours, the longest it can last. All of it is in the note.";
 "ending_disk_full" = "Recording ended because the phone is full. Everything until then is in the note.";
