@@ -43,6 +43,8 @@ class FilmTest {
         app.packs.add(listOf("en"))
         app.introduction.finish()
         waitUntil(180_000) { app.packs.usableLanguages().size == 1 }
+        shell("device_config put systemui clipboard_overlay_enabled false")
+        shell("settings put secure show_ime_with_hard_keyboard 1")
         shell("cmd statusbar add-tile $TILE")
         // Once before the film, as the first start of another app shows its welcome.
         other()
@@ -91,16 +93,17 @@ class FilmTest {
         waitUntil { app.dictation.state.value.phase == Phase.Recording }
         mark("speech-tile")
         shell("cmd statusbar collapse")
-        pause(2_500)
+        pause(4_000)
         mark("notification")
         shell("cmd statusbar expand-notifications")
-        pause(4_700)
+        pause(4_000)
         picture("notification")
         tap(By.text(context.getString(R.string.record_finish)).pkg(SYSTEM))
         waitForNote()
         shell("cmd statusbar collapse")
         pause(2_000)
         mark("paste")
+        picture("before-paste")
         field().click()
         pause(1_500)
         field().longClick()
@@ -137,7 +140,15 @@ class FilmTest {
         assertNotNull(device.wait(Until.findObject(By.clazz(EditText::class.java)), WAIT_MS))
     }
 
-    private fun field(): UiObject2 = device.findObject(By.clazz(EditText::class.java))
+    private fun field(): UiObject2 {
+        val end = System.currentTimeMillis() + WAIT_MS
+        while (System.currentTimeMillis() < end) {
+            instrumentation.uiAutomation.clearCache()
+            device.wait(Until.findObject(By.clazz(EditText::class.java)), 500)?.let { return it }
+        }
+        picture("no-field")
+        throw AssertionError("No text field")
+    }
 
     private fun waitForNote() = waitUntil { app.dictation.state.value.lastNote != null }
 
