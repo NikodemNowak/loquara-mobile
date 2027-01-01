@@ -193,8 +193,8 @@ final class FirstStartTests: XCTestCase {
         expect("onboarding_keyboard_title")
     }
 
-    /// iOS closes the app when the switches change.
-    func testKeyboardTurnedOnInSettings() {
+    /// The very last, as the keyboard stays on. iOS closes the app when the switches change.
+    func testZZKeyboardTurnedOnInSettings() {
         ask("network on")
         open()
         tap("common_continue")
