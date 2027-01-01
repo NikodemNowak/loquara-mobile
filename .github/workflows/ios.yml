@@ -21,7 +21,7 @@ jobs:
   ipa:
     runs-on: xcode-27
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/ios-core
       - name: Build unsigned app
         working-directory: ios
@@ -63,7 +63,7 @@ jobs:
           cp -R "$APP" Payload/
           zip -qr Loquara-unsigned.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Loquara-iOS-Unsigned-IPA
           path: ios/Loquara-unsigned.ipa
@@ -71,7 +71,7 @@ jobs:
   test:
     runs-on: xcode-27
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/ios-core
       # Without a simulator, which would take most of the processor while it starts.
       - name: Build
@@ -104,7 +104,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/ios-core
         with:
           spec: look.yml
@@ -161,7 +161,7 @@ jobs:
         run: |
           xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
             -derivedDataPath build -only-testing:LookTests/LookTests/testActivity
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: look
