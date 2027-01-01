@@ -51,10 +51,14 @@ class FilmTest {
         picture("other")
         shell("ime enable $IME")
         shell("ime set $IME")
+        shell("cmd statusbar expand-notifications")
+        device.wait(Until.findObject(By.text("Clear all")), 3_000)?.click()
+        pause(1_000)
+        shell("cmd statusbar collapse")
         device.pressHome()
         pause(3_000)
 
-        val film = thread { shell("screenrecord --bit-rate 8000000 --time-limit 170 /sdcard/film.mp4") }
+        val film = thread { shell("screenrecord --bit-rate 16000000 --time-limit 170 /sdcard/film.mp4") }
         pause(1_500)
         mark("start")
         try {
@@ -120,9 +124,7 @@ class FilmTest {
 
     /** What was copied is shown over the text field. */
     private fun closePreview() {
-        instrumentation.uiAutomation.clearCache()
-        device.wait(Until.findObject(By.res(SYSTEM, "dismiss_button")), 1_500)?.click()
-        pause(1_000)
+        pause(8_000)
     }
 
     private fun keyboard() {
