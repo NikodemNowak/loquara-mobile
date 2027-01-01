@@ -201,7 +201,8 @@ fn a_long_recording_can_go_on_after_a_crash() {
         let sentences = |text: &str| text.matches("Jakiekolwiek korekty").count();
         assert_eq!(
             sentences(&text),
-            audio.len() / (wav("pl.wav").len() + 16_000)
+            audio.len() / (wav("pl.wav").len() + 16_000),
+            "{text}"
         );
         let mut known = Vec::new();
         for part in &parts {
