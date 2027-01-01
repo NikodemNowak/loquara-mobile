@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/loquara-core"]
+members = ["crates/loquara-core", "crates/tinyasr"]
 
 [profile.release]
 opt-level = 3

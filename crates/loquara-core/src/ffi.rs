@@ -209,6 +209,18 @@ unsafe fn store_call(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn loquara_choose_kernel(
+    folder: *const c_char,
+    version: *const c_char,
+) -> *mut c_char {
+    let (Some(folder), Some(version)) = (unsafe { (text(folder), text(version)) }) else {
+        return ptr::null_mut();
+    };
+    let report = guard(|| Ok(crate::kernel::choose(Path::new(folder), version).to_string()));
+    into_c(report.unwrap_or_else(|reason| reason))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn loquara_open(root: *const c_char, threads: u32) -> *mut Handle {
     let Some(root) = (unsafe { text(root) }) else {
         return ptr::null_mut();
@@ -404,6 +416,7 @@ mod tests {
             loquara_save_memory(ptr::null());
             assert!(loquara_open(null, 0).is_null());
             assert!(loquara_installed_packs(null).is_null());
+            assert!(loquara_choose_kernel(null, null).is_null());
             assert!(!loquara_preload(ptr::null(), null, err, 64));
             assert_ne!(error[0], 0);
             assert_eq!(loquara_pack_remove(null, null, err, 64), FAILED);

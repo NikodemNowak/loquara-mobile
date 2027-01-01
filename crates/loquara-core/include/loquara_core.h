@@ -65,6 +65,16 @@ int32_t loquara_pack_remove(const char *root, const char *pack, char *err, size_
 
 /* ---- Recognition ------------------------------------------------------------------------- */
 
+/**
+ * Checks once per process, in a few milliseconds, whether the matrix unit of new Apple processors
+ * gives the same results and is faster, and then uses it. Call it off the main thread when nobody
+ * waits, not when a recording starts; without this call it is never used.
+ * `folder`: exists and belongs to this process alone. A file stays there if the app is gone before
+ * the check ends; then the same `version` (of the app and the system) does not try again.
+ * Returns one line for a log: what was chosen, why, and the times.
+ */
+char *loquara_choose_kernel(const char *folder, const char *version);
+
 /** `threads` = 0 picks a number that suits the device. Loads nothing yet. */
 loquara_recognizer *loquara_open(const char *root, uint32_t threads);
 void loquara_close(loquara_recognizer *recognizer);
