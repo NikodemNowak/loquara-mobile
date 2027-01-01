@@ -159,7 +159,11 @@ final class AppModel {
     }
 
     private func loadModel() {
-        Task { await dictation.preload() }
+        Task {
+            await dictation.preload()
+            // Not while a recording starts or is recognized.
+            if dictation.state.phase == .idle { await Kernel.choose() }
+        }
     }
 
     private func releaseModel() {
