@@ -23,6 +23,7 @@ jobs:
           git clone -q --filter=blob:none https://github.com/dkaraush/tinyasr upstream
           git -C upstream checkout -q 82df8aaa266baacd80f54f80459028dd24e55b31
           cp -r crates/tinyasr ours
+          printf '\n[workspace]\n' >> upstream/Cargo.toml
           printf '\n[workspace]\n[profile.release]\nopt-level = 3\nlto = "thin"\ncodegen-units = 1\npanic = "abort"\n' >> ours/Cargo.toml
           mkdir -p data upstream/examples ours/examples
           for d in upstream ours; do cp bench/compare.rs $d/examples/; (cd $d && cargo build -q --release --example compare); done
