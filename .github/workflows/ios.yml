@@ -104,7 +104,11 @@ jobs:
 
   look:
     runs-on: xcode-27
-    timeout-minutes: 80
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, keyboard, activity]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ios-core
@@ -126,6 +130,7 @@ jobs:
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
       - name: App and island
+        if: matrix.part == 'app'
         timeout-minutes: 6
         continue-on-error: true
         run: |
@@ -135,22 +140,8 @@ jobs:
             xcrun simctl ui $IPHONE appearance $LOOK
             start discarded; sleep 3; shot $LOOK-app-1-speaking; sleep 4; shot $LOOK-app-2-discarded
           done
-      - name: Send app
-        if: always()
-        timeout-minutes: 2
-        continue-on-error: true
-        run: |
-          mkdir -p /tmp/app
-          for P in /tmp/pictures/*.png; do cp "$P" /tmp/app/; mv "$P" /tmp/; done
-          ls -la /tmp/app
-      - uses: actions/upload-artifact@v4
-        if: always()
-        timeout-minutes: 4
-        continue-on-error: true
-        with:
-          name: look-app
-          path: /tmp/app
       - name: Keyboard
+        if: matrix.part == 'keyboard'
         timeout-minutes: 8
         continue-on-error: true
         working-directory: ios
@@ -159,22 +150,8 @@ jobs:
         run: |
           xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
             -derivedDataPath build -only-testing:LoquaraKeyboardTests/DiscardLook
-      - name: Send keyboard
-        if: always()
-        timeout-minutes: 2
-        continue-on-error: true
-        run: |
-          mkdir -p /tmp/keyboard
-          for P in /tmp/pictures/*.png; do cp "$P" /tmp/keyboard/; mv "$P" /tmp/; done
-          ls -la /tmp/keyboard
-      - uses: actions/upload-artifact@v4
-        if: always()
-        timeout-minutes: 4
-        continue-on-error: true
-        with:
-          name: look-keyboard
-          path: /tmp/keyboard
       - name: Activity
+        if: matrix.part == 'activity'
         timeout-minutes: 12
         continue-on-error: true
         working-directory: ios
@@ -185,18 +162,21 @@ jobs:
           perl -e 'alarm 600; exec @ARGV' xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
             -derivedDataPath build -only-testing:LookTests/LookTests/testActivity \
             -only-testing:LookTests/LookTests/testOpening
-      - name: Send activity
+      # The simulator paints without a GPU and leaves no time for anything else.
+      - name: Stop
         if: always()
-        timeout-minutes: 2
+        timeout-minutes: 3
         continue-on-error: true
         run: |
-          mkdir -p /tmp/activity
-          for P in /tmp/pictures/*.png; do cp "$P" /tmp/activity/; mv "$P" /tmp/; done
-          ls -la /tmp/activity
+          pkill -9 xcodebuild || true
+          pkill -9 -f CoreSimulator || true
+          pkill -9 -f Loquara.app || true
+          sleep 5
+          uptime
+          ls -la /tmp/pictures
       - uses: actions/upload-artifact@v4
         if: always()
-        timeout-minutes: 4
-        continue-on-error: true
+        timeout-minutes: 8
         with:
-          name: look-activity
-          path: /tmp/activity
+          name: look-${{ matrix.part }}
+          path: /tmp/pictures
