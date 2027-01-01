@@ -198,8 +198,10 @@ fn a_long_recording_can_go_on_after_a_crash() {
     for languages in [&["pl"][..], &["pl", "en"]] {
         let (parts, text) = listen(&audio, languages);
         assert_eq!(parts.len(), 2);
-        // Without the first word, which now and then loses a letter at the start of a part.
-        let sentences = |text: &str| text.matches("korekty lub żądania").count();
+        // Whole ones but for the first word, which now and then loses a letter.
+        let sentences = |text: &str| {
+            text.matches("korekty lub żądania powinny trafiać najpierw do biura podróży, a nie bezpośrednio do hotelu.").count()
+        };
         assert_eq!(
             sentences(&text),
             audio.len() / (wav("pl.wav").len() + 16_000),
