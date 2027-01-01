@@ -34,7 +34,7 @@ run() {
   echo "== $test ($look)"
   adb logcat -c
   adb shell am instrument -w -e look "$look" -e class "$app.FirstStartTest#$test" \
-    "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "e2e/$look-$test.txt"
+    "$app.test/$app.StrictRunner" | tee "e2e/$look-$test.txt"
   grep -q "^OK (" "e2e/$look-$test.txt" || failed=1
   adb logcat -d > "e2e/$look-$test.log"
   grep -h "FIRST:" "e2e/$look-$test.log"

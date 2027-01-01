@@ -92,7 +92,7 @@ adb wait-for-device
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk > /dev/null
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > /dev/null
 adb shell am instrument -w -e speed $speed -e class $app.LongRecordingSetup \
-  $app.test/androidx.test.runner.AndroidJUnitRunner | tee long/$mode-setup.txt
+  $app.test/$app.StrictRunner | tee long/$mode-setup.txt
 grep -q "^OK (1" long/$mode-setup.txt || fail "the app is not ready"
 adb logcat -G 16M
 adb logcat -c
