@@ -1,0 +1,13 @@
+// Runs builds of compare.rs in turns on the same recordings. node bench.mjs <rounds> <data folder> <name=binary> ...   (the first one is the reference)
+import { execFileSync } from "node:child_process"; import { appendFileSync, writeFileSync } from "node:fs"; import os from "node:os";
+const [rounds, data, ...list] = process.argv.slice(2), bins = list.map((x) => x.split("=")), MODELS = { pl: "pl-cs-sk", en: "en-es-it-pt", de: "fr-de" }, cores = os.cpus().length, many = Math.min(4, Math.max(2, process.platform === "darwin" ? cores - 1 : cores));
+const med = (v) => { const s = [...v].sort((a, b) => a - b); return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2; }, show = (v) => `${med(v).toFixed(0)} (${Math.min(...v).toFixed(0)}–${Math.max(...v).toFixed(0)})`;
+const run = (bin, mode, lang, threads) => { const l = execFileSync(bin, [mode, `${data}/${MODELS[lang]}.tzf`, `${data}/silero_vad.onnx`, `${data}/${lang}.wav`, lang, String(threads), "2"], { encoding: "utf8" }).trim().split("\n"), q = l.at(-1).trim().split("\t"); return { load: +l[0].split("\t")[2], time: +q[1], text: q[4] }; };
+const out = [`## ${os.cpus()[0].model.trim()}, ${os.type()} ${os.arch()}, ${cores} logical cores`, "", `${rounds} rounds in turns, median (min–max), ms. Live: the whole recording handed over 100 ms at a time without waiting.`, "", `| Recording | Mode | Threads | ${bins.map((b) => b[0]).join(" | ")} | Times faster than ${bins[0][0]} | Same text |`, `|---|---|--:|${bins.map(() => "--:|").join("")}--:|---|`], all = [];
+for (const lang of Object.keys(MODELS)) for (const mode of ["live", "full"]) for (const threads of [1, many]) {
+  const runs = bins.map(() => []); for (let r = 0; r < rounds; r++) { const o = bins.map((_, i) => i); if (r % 2) o.reverse(); for (const i of o) runs[i].push(run(bins[i][1], mode, lang, threads)); }
+  const texts = new Set(runs.flat().map((x) => x.text)); all.push({ lang, mode, threads, runs });
+  out.push(`| ${lang} | ${mode} | ${threads} | ${runs.map((r) => show(r.map((x) => x.time))).join(" | ")} | ${(med(runs[0].map((x) => x.time)) / med(runs.at(-1).map((x) => x.time))).toFixed(2)} | ${texts.size === 1 ? "yes" : "NO"} |`);
+  if (mode === "full" && threads === 1) out.push(`| ${lang} | load | 1 | ${runs.map((r) => show(r.map((x) => x.load))).join(" | ")} | ${(med(runs[0].map((x) => x.load)) / med(runs.at(-1).map((x) => x.load))).toFixed(2)} | |`);
+}
+console.log(out.join("\n")); writeFileSync("bench.json", JSON.stringify({ cpu: os.cpus()[0].model, os: os.type(), cores, all })); if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, out.join("\n") + "\n");

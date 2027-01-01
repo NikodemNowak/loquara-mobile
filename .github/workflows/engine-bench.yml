@@ -1,0 +1,31 @@
+name: Engine bench
+on:
+  push:
+    branches: [engine-bench]
+permissions:
+  contents: read
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, ubuntu-24.04-arm, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Engines, models and recordings
+        run: |
+          git clone -q --filter=blob:none https://github.com/dkaraush/tinyasr upstream
+          git -C upstream checkout -q 82df8aaa266baacd80f54f80459028dd24e55b31
+          cp -r crates/tinyasr ours
+          printf '\n[workspace]\n[profile.release]\nopt-level = 3\nlto = "thin"\ncodegen-units = 1\npanic = "abort"\n' >> ours/Cargo.toml
+          mkdir -p data upstream/examples ours/examples
+          for d in upstream ours; do cp bench/compare.rs $d/examples/; (cd $d && cargo build -q --release --example compare); done
+          for m in pl-cs-sk.tzf en-es-it-pt.tzf fr-de.tzf silero_vad.onnx; do gunzip -c upstream/models/$m.gz > data/$m; done
+          cp crates/loquara-core/tests/audio/*.wav data/
+      - run: node bench/bench.mjs 9 data original=./upstream/target/release/examples/compare$([ "$RUNNER_OS" = Windows ] && echo .exe) ours=./ours/target/release/examples/compare$([ "$RUNNER_OS" = Windows ] && echo .exe)
