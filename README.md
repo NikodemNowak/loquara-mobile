@@ -35,6 +35,10 @@ Please stay in the test for 14 days: Google requires it before the app can be re
 - `ios`: SwiftUI, a project made by XcodeGen from `project.yml`.
 - `i18n`: the texts of the interface.
 
+## How fast it is
+
+Loquara uses its own faster build of the TinyASR engine. `node bench/run.mjs` [compares it with the original](bench/README.md) on your computer.
+
 ## Build
 
 The **Build iOS Unsigned IPA (Sideloadly)** and **Build Android APK** workflows build both apps on GitHub, also in a fork; no Mac is needed.

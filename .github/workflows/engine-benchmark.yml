@@ -1,0 +1,30 @@
+name: Engine benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per measurement
+        default: "9"
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Compare
+        shell: bash
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+        run: node bench/run.mjs "$ROUNDS"
