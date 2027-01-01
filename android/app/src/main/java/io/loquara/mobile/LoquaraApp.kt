@@ -54,6 +54,8 @@ open class LoquaraApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // These read from the disk, for which no screen should wait.
+        listOf(introduction, dictation)
         // Also continues downloads that were interrupted when the app was closed.
         packs.downloadMissing()
         watchConnection(this) { packs.onConnected() }
