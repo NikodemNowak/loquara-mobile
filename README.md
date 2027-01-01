@@ -19,6 +19,15 @@ Speech is recognized on the device and is never sent anywhere: no account, no ad
 - **Android**: a keyboard that listens, the app with your notes, and a Quick Settings tile.
 - **iOS**: a keyboard that listens, the app with your notes, the Action Button, Control Center and Live Activities. Loquara is not in the App Store; build it yourself or sideload the unsigned IPA.
 
+## Android test
+
+The Android app is open for testing on Google Play. Use the same Google account for both steps:
+
+1. Join the [testers group](https://groups.google.com/g/loquara-testers).
+2. [Become a tester](https://play.google.com/apps/testing/io.loquara.mobile) and install Loquara from Google Play.
+
+Please stay in the test for 14 days: Google requires it before the app can be released to everyone. If something does not work, [open an issue](https://github.com/NikodemNowak/loquara-mobile/issues).
+
 ## What is where
 
 - `crates/loquara-core`: the recognition core in Rust, shared by the phones and the desktop app: live recognition, quiet speech, vocabulary, and downloads checked against their SHA-256.
