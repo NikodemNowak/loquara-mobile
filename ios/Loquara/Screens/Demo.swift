@@ -5,7 +5,8 @@
     import QuartzCore
 
     /// Prepared states for screenshots: `-demo notes`, `recording`, `return`, `play`, `advice`, `paused`,
-    /// `hours` and `rescued` of a long recording, `discarded`, `onboarding`, `activity` or `activity` with a later state as in `activityPaused`.
+    /// `hours` and `rescued` of a long recording, `discarded`, `onboarding`, `activity` or `activity` with a later
+    /// state as in `activityPaused`.
     @MainActor
     @Observable
     final class Demo {

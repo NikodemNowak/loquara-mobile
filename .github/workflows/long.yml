@@ -68,36 +68,14 @@ jobs:
           xcodebuild build-for-testing -quiet -project Loquara.xcodeproj -scheme Loquara \
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
-      - name: Speak for hours, once with an end in the middle
-        timeout-minutes: 60
-        working-directory: ios
-        env:
-          TEST_RUNNER_LOQUARA_HOURS: ${{ runner.temp }}/hours
-          TEST_RUNNER_LOQUARA_MINUTES: 130
+      - name: Pictures of long texts
+        timeout-minutes: 12
         run: |
-          mkdir -p long
+          mkdir -p ios/long
           IPHONE=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
           echo "IPHONE=$IPHONE" >> $GITHUB_ENV
           xcrun simctl bootstatus $IPHONE -b > /dev/null
-          run() {
-            date
-            xcodebuild test-without-building -project Loquara.xcodeproj -scheme Loquara -destination "id=$IPHONE" \
-              -collect-test-diagnostics never -test-timeouts-enabled YES -maximum-test-execution-time-allowance 1500 \
-              -derivedDataPath build -only-testing:LoquaraTests/LongRecordingTests/$1 2>&1 | tee long/$1.txt \
-              | grep --line-buffered -E "LONG|error|Test Case|Restarting"
-            return ${PIPESTATUS[0]}
-          }
-          # Fails, because it kills its own process. Once is enough.
-          run testCutOffInTheMiddle && exit 1
-          ls -l "$TEST_RUNNER_LOQUARA_HOURS/recordings"
-          run testCutOffRecordingBecomesANote || { tail -50 long/*Note.txt; exit 1; }
-          run testHoursBecomeANote || { tail -50 long/testHours*.txt; exit 1; }
-          grep -h LONG long/*.txt
-      - name: Pictures of long texts
-        run: |
-          mkdir -p ios/long
-          APP=ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
-          xcrun simctl install $IPHONE $APP
+          xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
           for LOOK in light dark; do
             xcrun simctl ui $IPHONE appearance $LOOK
             for DEMO in hours rescued paused; do
@@ -108,6 +86,51 @@ jobs:
               cat /tmp/$DEMO.txt | tee -a ios/long/demo.txt
             done
           done
+          xcrun simctl terminate $IPHONE io.loquara.mobile
+      - name: Speak for hours, once with an end in the middle
+        timeout-minutes: 50
+        working-directory: ios
+        env:
+          TEST_RUNNER_LOQUARA_HOURS: ${{ runner.temp }}/hours
+          TEST_RUNNER_LOQUARA_MINUTES: 130
+          NSUnbufferedIO: "YES"
+        run: |
+          start() {
+            date
+            xcodebuild test-without-building -project Loquara.xcodeproj -scheme Loquara -destination "id=$IPHONE" \
+              -collect-test-diagnostics never -test-timeouts-enabled YES -maximum-test-execution-time-allowance 1500 \
+              -derivedDataPath build -only-testing:LoquaraTests/LongRecordingTests/$1 > long/$1.txt 2>&1 &
+          }
+          run() {
+            for TRY in 1 2; do
+              start $1
+              for I in $(seq 30); do
+                sleep 10
+                grep -q "^Test Case" long/$1.txt && break
+                kill -0 $! 2> /dev/null || break
+              done
+              if grep -q "^Test Case" long/$1.txt; then
+                STATUS=0
+                wait $! || STATUS=$?
+                grep -E "LONG|error:|^Test Case" long/$1.txt || true
+                return $STATUS
+              fi
+              # Simulators sometimes never begin. What is everybody doing?
+              echo "No test began"
+              top -l 2 -n 12 -o cpu -stats pid,command,cpu,time | tail -14
+              xcrun simctl io $IPHONE screenshot long/stuck-$TRY.png || true
+              sample Loquara 3 -file long/stuck-$TRY.txt > /dev/null 2>&1 || true
+              kill -9 $! || true
+              xcrun simctl shutdown $IPHONE
+              xcrun simctl bootstatus $IPHONE -b > /dev/null
+            done
+            return 1
+          }
+          # Fails, because it kills its own process.
+          run testCutOffInTheMiddle && exit 1
+          ls -l "$TEST_RUNNER_LOQUARA_HOURS/recordings"
+          run testCutOffRecordingBecomesANote || { tail -50 long/testCutOffRecording*.txt; exit 1; }
+          run testHoursBecomeANote || { tail -50 long/testHours*.txt; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
