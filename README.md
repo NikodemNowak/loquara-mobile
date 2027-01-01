@@ -4,7 +4,7 @@ Speak anywhere, get text. Private dictation that runs entirely on your own phone
 
 Speech is recognized on the device and is never sent anywhere: no account, no ads, no analytics. The internet is used only to download a language, 30–40 MB each. About 75 are available.
 
-[Download](https://github.com/NikodemNowak/loquara/releases/latest) · [Loquara for Windows, macOS and Linux](https://github.com/NikodemNowak/loquara)
+**Coming soon.** The apps work and the code is all here; the first release is being finished. · [Loquara for Windows, macOS and Linux](https://github.com/NikodemNowak/loquara)
 
 - **Android**: a keyboard that listens, the app with your notes, and a Quick Settings tile.
 - **iOS**: a keyboard that listens, the app with your notes, the Action Button, Control Center and Live Activities. Loquara is not in the App Store; build it yourself or sideload the unsigned IPA.
