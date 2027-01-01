@@ -75,6 +75,7 @@ struct CapsuleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.labelFont)
+            .multilineTextAlignment(.center)
             .foregroundStyle(isMain ? Theme.background : Theme.text)
             .padding(.horizontal, 20)
             .frame(maxWidth: isMain ? .infinity : nil, minHeight: isMain ? 54 : Theme.minimumTarget)
