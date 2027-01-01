@@ -2,6 +2,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
--keepclassmembers class * implements io.loquara.mobile.speech.DownloadProgress {
+# In the interface itself: a rule for the classes that implement it does not reach lambdas.
+-keep interface io.loquara.mobile.speech.DownloadProgress {
     boolean onProgress(long, long);
 }
