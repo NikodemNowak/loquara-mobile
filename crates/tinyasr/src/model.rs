@@ -1359,6 +1359,17 @@ impl Lstm {
     }
 }
 
+/// The decoder context before the first token: a zero row, as training pads it (`F.pad`).
+const NO_TOKEN: u32 = u32::MAX;
+
+fn start_context(context: usize) -> Vec<u32> {
+    let mut ctx = vec![NO_TOKEN; context];
+    if context > 0 {
+        ctx[context - 1] = 0;
+    }
+    ctx
+}
+
 /// The decoder's token embeddings (vocabulary x d): f32, or int8 rows with one scale each (as in the file).
 enum Emb {
     F32(Vec<f32>, usize),
@@ -1378,6 +1389,13 @@ impl Emb {
 
     /// Writes the embedding of token `id` into `out[..d]`.
     fn row_into(&self, id: u32, out: &mut [f32]) {
+        if id == NO_TOKEN {
+            let d = match self {
+                Emb::F32(_, d) | Emb::I8 { d, .. } => *d,
+            };
+            out[..d].fill(0.0);
+            return;
+        }
         let id = id as usize;
         match self {
             Emb::F32(v, d) => out[..*d].copy_from_slice(&v[id * d..(id + 1) * d]),
@@ -2703,7 +2721,13 @@ impl Model {
         let mut search = || {
             if beam > 1 {
                 if let Some(dur) = &self.dur {
-                    return self.beam_tdt(dur, enc, te, lang, beam, ctx, steps);
+                    let best = self.beam_tdt(dur, enc, te, lang, beam, ctx, steps);
+                    // The beam compares whole texts. On a short or cut-off clip the words are spread over many
+                    // spellings, each less likely than writing nothing, so its best can be empty where most of the
+                    // probability is on words. Greedy is cheap next to the beam: its text stays if the beam lost most.
+                    let mut dec = Decoding::start(self, lang, steps);
+                    let greedy = self.greedy_tdt(dur, enc, te, lang, &mut dec, 0, Some(&mut *steps));
+                    return if lost_text(&best, &greedy) { greedy } else { best };
                 }
                 let mut hyps = self.start_beam(lang, steps);
                 self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx, steps);
@@ -2712,10 +2736,15 @@ impl Model {
                         h.logp += cg.finalize(h.ctx);
                     }
                 }
-                return Model::best(&hyps);
+                let best = Model::best(&hyps);
+                // The one-token-per-frame RNN-T beam can end on the all-blank hypothesis for a whole sentence of
+                // fast speech (seen on 8-28 s pieces of dictation). Greedy is cheap: keep it when the beam lost most.
+                let mut dec = Decoding::start(self, lang, steps);
+                let g = self.greedy(enc, te, lang, &mut dec, 0, Some(&mut *steps));
+                return if lost_text(&best, &g) { g } else { best };
             }
             let mut dec = Decoding::start(self, lang, steps);
-            self.greedy(enc, te, lang, &mut dec, 0, Some(steps))
+            self.greedy(enc, te, lang, &mut dec, 0, Some(&mut *steps))
         };
         if serial_dec { crate::par::serial(search) } else { search() }
     }
@@ -2770,6 +2799,11 @@ impl Model {
 
 }
 
+/// Whether a beam search wrote less than half the tokens greedy did.
+fn lost_text(beam: &[Token], greedy: &[Token]) -> bool {
+    beam.len() * 2 < greedy.len()
+}
+
 /// Decoder context (last `context` tokens) and the decoder after it.
 #[derive(Clone)]
 pub struct Decoding {
@@ -2782,7 +2816,7 @@ pub struct Decoding {
 
 impl Decoding {
     fn new(m: &Model, lang: usize) -> Decoding {
-        let ctx = vec![0; m.context];
+        let ctx = start_context(m.context);
         let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
         let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
         if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
@@ -2795,7 +2829,7 @@ impl Decoding {
     /// `new`, with the state `steps` starts from.
     fn start(m: &Model, lang: usize, steps: &mut Steps) -> Decoding {
         match &steps.start {
-            Some((l, st)) if *l == lang => Decoding { ctx: vec![0; m.context], st: st.clone(), lang, skip: 0, run: 0 },
+            Some((l, st)) if *l == lang => Decoding { ctx: start_context(m.context), st: st.clone(), lang, skip: 0, run: 0 },
             _ => {
                 let dec = Decoding::new(m, lang);
                 steps.start = Some((lang, dec.st.clone()));
@@ -2908,7 +2942,7 @@ impl<'m> Stream<'m> {
         if let Some(z) = &m.zap {
             // Sliding causal chunked window for Zapformer live streaming (memory-bounded to ~left_context + chunk)
             let step = 2 * m.chunk;
-            let max_f = 2 * (m.left + m.chunk) + 16;
+            let max_f = 2 * (m.left + m.chunk) + 13; // whole chunks + the 13 frames the front end looks ahead
             if self.zap_feats.is_empty() {
                 self.zap_feats.extend_from_slice(&feats[..win * BINS]);
             } else {
@@ -2922,17 +2956,15 @@ impl<'m> Stream<'m> {
             let nf = self.zap_feats.len() / BINS;
             let (enc, te) = z.encode(&self.zap_feats, nf, &m.lang_vec[self.lang], m.chunk, m.left);
             let out_step = (m.chunk / 2).max(1);
-            let take = out_step.min(te);
-            if take == 0 {
+            let Some((start, end)) = zap_chunk_slice(te, out_step) else {
                 return Vec::new();
-            }
-            let off = (te - take) * z.enc_dim;
-            let slice = &enc[off..te * z.enc_dim];
+            };
+            let slice = &enc[start * z.enc_dim..end * z.enc_dim];
             if self.keep_enc {
                 self.enc.extend_from_slice(slice);
             }
             let frame0 = (self.chunks * out_step) as u32;
-            return m.greedy(slice, take, self.lang, &mut self.dec, frame0, None);
+            return m.greedy(slice, end - start, self.lang, &mut self.dec, frame0, None);
         }
         let Some(emb) = &m.embed else {
             return Vec::new();
@@ -2979,12 +3011,34 @@ fn vad_thresholds(text: &BTreeMap<String, String>) -> R<(f32, f32)> {
     Ok((vad_on, vad_off))
 }
 
+/// Output frame range `(start, end)` for a Zapformer live chunk, omitting the 2 trailing frames that belong
+/// to the next, unfinished chunk.
+fn zap_chunk_slice(te: usize, out_step: usize) -> Option<(usize, usize)> {
+    let take = out_step.min(te);
+    if take == 0 {
+        return None;
+    }
+    let end = te.saturating_sub(2).max(take);
+    Some((end - take, end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs.iter().map(|&(k, v)| (k.into(), v.into())).collect()
+    }
+
+    #[test]
+    fn beam_that_lost_most_text() {
+        let toks = |n: u32| (0..n).map(|id| Token { id, frame: id, logp: 0.0 }).collect::<Vec<_>>();
+        let lost = |beam, greedy| lost_text(&toks(beam), &toks(greedy));
+        assert!(lost(0, 1)); // nothing where greedy wrote a word
+        assert!(lost(1, 8)); // a lone quote mark for a sentence
+        assert!(!lost(4, 8));
+        assert!(!lost(8, 6)); // the beam's own text otherwise, also when shorter
+        assert!(!lost(0, 0));
     }
 
     #[test]
@@ -3029,5 +3083,34 @@ mod tests {
         bad.extend_from_slice(&0u32.to_le_bytes()); // tensors
         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
         assert!(Model::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn zap_chunk_slice_omits_two_unfinished_trailing_frames() {
+        assert_eq!(zap_chunk_slice(0, 8), None);
+        assert_eq!(zap_chunk_slice(1, 8), Some((0, 1)));
+        assert_eq!(zap_chunk_slice(2, 8), Some((0, 2)));
+        assert_eq!(zap_chunk_slice(10, 8), Some((0, 8)));
+        assert_eq!(zap_chunk_slice(18, 8), Some((8, 16)));
+    }
+
+    #[test]
+    fn start_context_pads_leading_slots_with_zero_embedding() {
+        assert_eq!(start_context(0), Vec::<u32>::new());
+        assert_eq!(start_context(1), vec![0]);
+        assert_eq!(start_context(2), vec![NO_TOKEN, 0]);
+        assert_eq!(start_context(3), vec![NO_TOKEN, NO_TOKEN, 0]);
+
+        let f32_emb = Emb::F32(vec![1.0, 2.0, 3.0, 4.0], 2);
+        let mut out = vec![9.0, 9.0, 9.0];
+        f32_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0, 9.0]);
+        assert_eq!(f32_emb.row(0), vec![1.0, 2.0]);
+
+        let i8_emb = Emb::I8 { q: vec![2, -4, 6, 8], s: vec![0.5, 1.0], d: 2 };
+        let mut out = vec![7.0, 7.0];
+        i8_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0]);
+        assert_eq!(i8_emb.row(0), vec![1.0, -2.0]);
     }
 }
