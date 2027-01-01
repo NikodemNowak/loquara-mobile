@@ -207,16 +207,19 @@ final class FirstStartTests: XCTestCase {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
         let keyboards = row("Keyboards", in: settings)
-        // The simulator does not always open the page of the app.
-        if !keyboards.waitForExistence(timeout: 8) {
+        // The simulator does not always open the page of the app, and at first its list of apps is empty.
+        for attempt in 0..<4 where !keyboards.waitForExistence(timeout: 8) {
+            if attempt > 0 {
+                settings.terminate()
+                settings.launch()
+            }
             for row in [row("Apps", in: settings), settings.buttons["io.loquara.mobile"].firstMatch] {
-                // A simulator that has just started needs a while to list its apps.
-                _ = row.waitForExistence(timeout: 30)
                 // The search field covers the end of the page.
                 let end = settings.frame.height * 0.8
                 for _ in 0..<8 where !row.exists || row.frame.maxY > end { settings.swipeUp(velocity: .slow) }
+                guard row.exists else { break }
                 row.tap()
-                sleep(2)
+                sleep(4)
             }
         }
         XCTAssertTrue(keyboards.waitForExistence(timeout: 15), settings.debugDescription)
