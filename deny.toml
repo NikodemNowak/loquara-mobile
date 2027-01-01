@@ -26,4 +26,3 @@ multiple-versions = "allow"
 wildcards = "deny"
 
 [sources]
-allow-git = ["https://github.com/dkaraush/tinyasr.git"]
