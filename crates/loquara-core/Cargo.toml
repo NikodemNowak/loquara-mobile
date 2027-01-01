@@ -20,5 +20,9 @@ ureq = { version = "2", features = ["tls"] }
 [target.'cfg(target_vendor = "apple")'.dependencies]
 libc = "0.2"
 
+[lints]
+workspace = true
+
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3"

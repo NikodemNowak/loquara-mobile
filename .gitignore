@@ -3,6 +3,7 @@
 android/.gradle/
 android/app/.cxx/
 android/app/build/
+android/app/gradle.lockfile
 android/app/src/main/jniLibs/
 android/build/
 android/e2e/

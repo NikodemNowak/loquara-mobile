@@ -1,0 +1,74 @@
+name: Nightly
+
+# What takes too long for a pull request: the same tests with memory and threads watched.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [memory, races, addresses]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          # The same as in tools/check.sh
+          toolchain: nightly-2026-12-30
+          components: miri, rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.part }}
+      - run: tools/check.sh "$PART"
+        env:
+          PART: ${{ matrix.part }}
+          LOQUARA_MODELS: ${{ runner.temp }}/models
+
+  ios:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ios_races, ios_addresses]
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ios-core
+      # Of the step, as the log is lost when the whole job runs out of time.
+      - run: tools/check.sh "$PART"
+        timeout-minutes: 30
+        env:
+          PART: ${{ matrix.part }}
+          LOQUARA_MODELS: ${{ runner.temp }}/models
+
+  # New ones become known without any change here.
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2.91.14
+        with:
+          tool: cargo-deny,cargo-machete,osv-scanner
+      # For the list of what the Android app contains
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: tools/check.sh dependencies

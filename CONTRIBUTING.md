@@ -26,20 +26,17 @@ agree on the direction.
 - **Android:** JDK 17, Android SDK 36, NDK 27 and `cargo install cargo-ndk`. Build the core with
   `cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p loquara-core`
   (`x86_64` and `-PloquaraAbis=x86_64` for an emulator), then open `android` in Android Studio.
-- **iOS:** Xcode 16 and `brew install xcodegen`. Follow the steps in `.github/workflows/ios.yml`.
+- **iOS:** Xcode 16 and `brew install xcodegen`. Run `tools/ios_core.sh`, then `xcodegen` in `ios`.
 
 ## Before a pull request
 
 ```bash
-cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
-python tools/i18n.py
-cd android && ./gradlew ktlintFormat lintDebug testDebugUnitTest
-xcrun swift-format format --in-place --recursive ios   # on a Mac
+tools/check.sh
 ```
 
-The same checks run for every pull request. Add a test for what you change where one is possible,
+It runs what this computer can and names the tools it misses; the same checks run for every pull
+request. `tools/check.sh core android` runs only some of them. `cargo fmt`, `./gradlew ktlintFormat`
+and `xcrun swift-format format --in-place` put the code in order. Add a test for what you change where one is possible,
 and say on which phone you tried it.
 
 Code should read well without comments. Use a comment to explain why, not what. Keep commit

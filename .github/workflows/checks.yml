@@ -13,44 +13,88 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job runs a part of tools/check.sh, which does the same on a computer.
 jobs:
   core:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Some of the code is only for Apple.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
-      - name: Recognize real speech
-        run: cargo test --release --locked --test real_model -- --ignored
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: tools/check.sh core speech
         env:
           LOQUARA_MODELS: ${{ runner.temp }}/models
 
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2.91.14
+        with:
+          tool: cargo-deny,cargo-machete,osv-scanner
+      # For the list of what the Android app contains
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: tools/check.sh dependencies
+
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2.91.14
+        with:
+          tool: zizmor,shellcheck
+      - run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          PATH="$PATH:$(go env GOPATH)/bin" tools/check.sh workflows
+
   translations:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - run: python3 tools/i18n.py --check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tools/check.sh translations
 
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/android-core
         with:
           abi: arm64-v8a
-      - run: ./gradlew ktlintCheck lintDebug testDebugUnitTest
-        working-directory: android
+      - run: tools/check.sh android
 
   android-emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/android-core
         with:
           abi: x86_64
@@ -62,7 +106,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - run: ./gradlew assembleDebug assembleDebugAndroidTest -PloquaraAbis=x86_64
         working-directory: android
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           target: google_apis
@@ -71,14 +115,25 @@ jobs:
           disable-animations: true
           working-directory: android
           script: sh ../tools/android_e2e.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: emulator
           path: android/e2e
 
-  swift-format:
-    runs-on: macos-latest
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      # The code uses interfaces of iOS 27, behind availability checks.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
-      - run: xcrun swift-format lint --strict --recursive ios
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ios-core
+      # Of the step, as the log is lost when the whole job runs out of time.
+      - run: tools/check.sh ios
+        timeout-minutes: 25
+        env:
+          LOQUARA_MODELS: ${{ runner.temp }}/models

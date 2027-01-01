@@ -7,6 +7,8 @@
 //! Repeats the recordings with pauses between them. Prints a line for every ten minutes of sound, and
 //! the text to the error output.
 
+#![allow(clippy::restriction, clippy::pedantic)]
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

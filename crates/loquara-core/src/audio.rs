@@ -49,7 +49,12 @@ impl Conditioner {
     pub fn push(&mut self, samples: &[f32]) -> Vec<f32> {
         let mut out = Vec::with_capacity(samples.len() + BLOCK);
         for &raw in samples {
-            let raw = if raw.is_finite() { raw } else { 0.0 };
+            // A single huge one would never leave the filter.
+            let raw = if raw.is_finite() {
+                raw.clamp(-4.0, 4.0)
+            } else {
+                0.0
+            };
             let sample = self.high_pass.next(raw);
             self.delayed.push_back(sample);
             if self.block.add(raw, sample) {
@@ -199,8 +204,10 @@ impl Window {
     /// Level of the speech, if there are at least that many blocks of it.
     fn speech(&self, at_least: usize) -> Option<f32> {
         let from = self.noise() + SPEECH_OVER_NOISE;
-        let speech = &self.sorted[self.sorted.partition_point(|&level| level < from)..];
-        (speech.len() >= at_least).then(|| speech[speech.len() * 3 / 4])
+        let quieter = self.sorted.partition_point(|&level| level < from);
+        let count = self.sorted.len() - quieter;
+        let level = self.sorted.get(quieter + count * 3 / 4).copied();
+        level.filter(|_| count >= at_least)
     }
 }
 
@@ -306,7 +313,37 @@ impl HighPass {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+
+    use proptest::prelude::*;
+
     use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn recovers_from_any_sound(broken in prop::collection::vec(prop::num::f32::ANY, 1..2000)) {
+            let mut conditioner = Conditioner::default();
+            let mut out = conditioner.push(&broken);
+            let level = conditioner.take_level();
+            prop_assert!((0.0..=1.0).contains(&level));
+            out.extend(conditioner.push(&speech(4.0, -25.0)));
+            out.extend(conditioner.finish());
+            prop_assert_eq!(out.len(), broken.len() + 4 * SECOND);
+            prop_assert!(out.iter().all(|s| s.abs() <= 1.0));
+            prop_assert!(level_of_syllable(&out[out.len() - 4 * SECOND..]) > -35.0);
+        }
+    }
+
+    /// The loudest 200 ms of the last second.
+    fn level_of_syllable(samples: &[f32]) -> f32 {
+        let last = &samples[samples.len() - SECOND..];
+        last.windows(3200)
+            .step_by(320)
+            .map(level)
+            .fold(SILENCE, f32::max)
+    }
 
     const SECOND: usize = 16_000;
 

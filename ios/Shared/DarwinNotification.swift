@@ -47,9 +47,11 @@ extension NotificationCenter {
     func observe(
         _ name: Notification.Name,
         object: Any? = nil,
-        action: @escaping @MainActor (Notification) -> Void
+        action: @escaping @MainActor @Sendable (Notification) -> Void
     ) -> NSObjectProtocol {
         addObserver(forName: name, object: object, queue: .main) { notification in
+            // It comes on the main thread and stays there.
+            nonisolated(unsafe) let notification = notification
             MainActor.assumeIsolated { action(notification) }
         }
     }

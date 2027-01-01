@@ -1,4 +1,4 @@
-import ActivityKit
+@preconcurrency import ActivityKit
 import Foundation
 
 /// Shows the dictation on the Lock Screen and in the Dynamic Island.

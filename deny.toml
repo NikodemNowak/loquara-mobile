@@ -1,0 +1,29 @@
+[graph]
+targets = [
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+]
+
+[advisories]
+# Nobody can do anything about one deep down; those of our own have to go.
+unmaintained = "workspace"
+
+[licenses]
+# Those that may be part of an app in a store without giving away its source.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+allow-git = ["https://github.com/dkaraush/tinyasr.git"]

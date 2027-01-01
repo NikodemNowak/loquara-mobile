@@ -34,6 +34,8 @@ class LoquaraImeServiceTest {
     private val main = shadowOf(Looper.getMainLooper())
     private val recording = Robolectric.buildService(DictationService::class.java)
     private val keyboard = Robolectric.buildService(LoquaraImeService::class.java)
+
+    @Suppress("DEPRECATION")
     private val method by lazy {
         keyboard.get().onCreateInputMethodInterface() as InputMethodService.InputMethodImpl
     }

@@ -139,7 +139,7 @@ fn is_ready(file: &RemoteFile, path: &Path) -> bool {
     let valid = sha256(path).is_ok_and(|hash| hash == file.sha256);
     if valid {
         // Without the stamp the next launch only repeats the checksum.
-        let _ = fs::write(stamp(path), file.sha256);
+        fs::write(stamp(path), file.sha256).ok();
     }
     valid
 }
@@ -173,10 +173,10 @@ fn fetch(
         .and_then(|()| Ok(fs::write(stamp(path), file.sha256)?));
     // Only a lost connection can go on. A full disk needs the space back.
     if !matches!(result, Err(StoreError::Network(_))) {
-        let _ = fs::remove_file(&compressed);
+        fs::remove_file(&compressed).ok();
     }
     if result.is_err() {
-        let _ = fs::remove_file(&part);
+        fs::remove_file(&part).ok();
     }
     match result {
         // Perhaps only what waited on the disk was damaged.
@@ -253,7 +253,7 @@ fn receive_rest(
         if n == 0 {
             return Ok(());
         }
-        out.write_all(&buffer[..n])?;
+        out.write_all(buffer.get(..n).unwrap_or_default())?;
         *received += n as u64;
         if !on_received(*received) {
             return Err(StoreError::Cancelled);
@@ -272,8 +272,9 @@ fn unpack(source: impl Read, file: &RemoteFile, part: &Path) -> Result<(), Store
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => {
-                hasher.update(&buffer[..n]);
-                out.write_all(&buffer[..n])?;
+                let piece = buffer.get(..n).unwrap_or_default();
+                hasher.update(piece);
+                out.write_all(piece)?;
             }
             Err(e) if is_bad_gzip(&e) => return Err(StoreError::Corrupted),
             Err(e) => return Err(e.into()),
@@ -303,6 +304,8 @@ fn is_bad_gzip(error: &io::Error) -> bool {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
+    use proptest::prelude::*;
+    use std::sync::Mutex;
 
     fn gzip(content: &[u8]) -> Vec<u8> {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -315,11 +318,15 @@ mod tests {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
+        // Kept in sight, so that a search for leaks does not take it for one.
+        static HASHES: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+        let hash: &str = hash.leak();
+        HASHES.lock().unwrap().push(hash);
         RemoteFile {
             remote: "test.gz",
             gz_bytes: gzip(content).len() as u64,
             raw_bytes: content.len() as u64,
-            sha256: hash.leak(),
+            sha256: hash,
         }
     }
 
@@ -495,6 +502,24 @@ mod tests {
         ] {
             let result = unpack(body.as_slice(), &file, &path);
             assert!(matches!(result, Err(StoreError::Corrupted)), "{result:?}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// Wherever a download is damaged, nothing wrong is accepted.
+        #[test]
+        fn accepts_only_the_expected_content(at in any::<prop::sample::Index>(), flip in 1_u8.., cut in any::<bool>()) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("model.part");
+            let content = b"loquara".repeat(20);
+            let mut body = gzip(&content);
+            let at = at.index(body.len());
+            if cut { body.truncate(at) } else { body[at] ^= flip }
+            if unpack(body.as_slice(), &remote(&content), &path).is_ok() {
+                prop_assert_eq!(fs::read(&path).unwrap(), content);
+            }
         }
     }
 

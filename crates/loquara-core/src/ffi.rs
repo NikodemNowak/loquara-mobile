@@ -6,6 +6,10 @@
 //! [`loquara_stream_start`] and not be used after [`loquara_close`] or [`loquara_stream_free`], and
 //! buffers must have at least the given length.
 #![allow(clippy::missing_safety_doc)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "they all rely on the promises above"
+)]
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -342,7 +346,25 @@ pub unsafe extern "C" fn loquara_stream_free(stream: *mut StreamHandle) {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: if cfg!(miri) { 8 } else { 256 }, failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn errors_fit_into_any_buffer(message in "\\PC{0,12}", size in 0_usize..40) {
+            let mut buffer = vec![0x7f_u8; size + 1];
+            unsafe { write_error(&message, buffer.as_mut_ptr().cast(), size) };
+            prop_assert_eq!(buffer[size], 0x7f, "written behind the end");
+            if size > 0 {
+                let written = CStr::from_bytes_until_nul(&buffer).unwrap().to_str().unwrap();
+                prop_assert!(message.starts_with(written));
+                prop_assert!(written.len() + 4 >= message.len().min(size));
+            }
+        }
+    }
 
     unsafe fn take(s: *mut c_char) -> String {
         let copy = unsafe { CStr::from_ptr(s) }.to_str().unwrap().to_owned();

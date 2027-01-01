@@ -149,7 +149,8 @@ pub fn to_json() -> String {
             .collect(),
         shared_download_bytes: VAD.gz_bytes + LANGUAGE_ID.gz_bytes + PARAGRAPHS.gz_bytes,
     };
-    serde_json::to_string(&info).expect("the catalogue is plain data")
+    // Plain data, which cannot fail.
+    serde_json::to_string(&info).unwrap_or_default()
 }
 
 #[cfg(test)]

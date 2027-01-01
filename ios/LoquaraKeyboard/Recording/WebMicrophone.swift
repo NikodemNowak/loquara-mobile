@@ -16,7 +16,7 @@ final class WebMicrophone: KeyboardMicrophone {
     private let handler = PageHandler()
     private var isReady = false
     private var isWanted = false
-    private var heartbeat: Timer?
+    nonisolated(unsafe) private var heartbeat: Timer?
 
     private func makeView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -124,7 +124,7 @@ private final class PageHandler: NSObject, WKURLSchemeHandler, WKScriptMessageHa
         requestMediaCapturePermissionFor origin: WKSecurityOrigin,
         initiatedByFrame frame: WKFrameInfo,
         type: WKMediaCaptureType,
-        decisionHandler: @escaping (WKPermissionDecision) -> Void
+        decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
     ) {
         decisionHandler(origin.protocol == WebMicrophone.page.scheme && type == .microphone ? .grant : .deny)
     }

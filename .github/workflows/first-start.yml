@@ -17,7 +17,9 @@ jobs:
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/ios-core
         with: { spec: first-start.yml }
       - name: Build
@@ -54,7 +56,7 @@ jobs:
       - name: First start
         if: ${{ !cancelled() && env.UDID != '' }}
         run: bash ios/first-start.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: first-start-ios
@@ -65,7 +67,9 @@ jobs:
     concurrency: { group: "first-start-android-${{ github.ref }}", cancel-in-progress: true }
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/android-core
         with:
           abi: x86_64
@@ -77,7 +81,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - run: ./gradlew assembleDebug assembleDebugAndroidTest -PloquaraAbis=x86_64
         working-directory: android
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           target: google_apis
@@ -85,7 +89,7 @@ jobs:
           profile: pixel_7
           disable-animations: true
           script: bash tools/android_first_start.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: first-start-android

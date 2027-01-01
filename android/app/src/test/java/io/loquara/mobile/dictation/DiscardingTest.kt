@@ -154,6 +154,7 @@ class DiscardingTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun `a microphone that breaks just before the end costs nothing`() {
         app.filesDir.resolve("test.wav").delete()
         ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
