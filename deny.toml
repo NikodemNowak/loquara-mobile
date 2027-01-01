@@ -24,5 +24,6 @@ allow = [
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# tinyasr is next to it.
+allow-wildcard-paths = true
 
-[sources]
