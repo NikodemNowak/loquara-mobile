@@ -212,7 +212,11 @@ fn a_long_recording_can_go_on_after_a_crash() {
             assert!(text.starts_with(&start));
             // Everything after the part, and nothing of it again.
             let (_, rest) = listen(&audio[part.end..], &["pl"]);
-            assert_eq!(sentences(&start) + sentences(&rest), sentences(&text));
+            assert_eq!(
+                sentences(&start) + sentences(&rest),
+                sentences(&text),
+                "{rest}"
+            );
         }
     }
 }
