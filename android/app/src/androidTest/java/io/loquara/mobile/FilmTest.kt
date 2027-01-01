@@ -54,7 +54,7 @@ class FilmTest {
         device.pressHome()
         pause(3_000)
 
-        val film = thread { shell("screenrecord --bit-rate 10000000 --time-limit 170 /sdcard/film.mp4") }
+        val film = thread { shell("screenrecord --bit-rate 8000000 --time-limit 170 /sdcard/film.mp4") }
         pause(1_500)
         mark("start")
         try {
@@ -62,7 +62,8 @@ class FilmTest {
             tile()
             keyboard()
             mark("end")
-            pause(1_500)
+            shell("cmd statusbar expand-notifications")
+            pause(2_500)
         } finally {
             shell("pkill -2 screenrecord")
             film.join(10_000)
