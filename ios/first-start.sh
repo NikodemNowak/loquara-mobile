@@ -86,6 +86,7 @@ trap 'kill $server; network up; network on; sudo pfctl -q -d' EXIT
 
 export TEST_RUNNER_FIRST_START=$folder
 xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme FirstStart -destination "id=$UDID" \
+  ${ONLY:+"-only-testing:FirstStartTests/FirstStartTests/$ONLY"} \
   -derivedDataPath ios/build -resultBundlePath "$folder/result.xcresult" \
   -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 2>&1 |
   tee "$out/tests.txt" | grep -E "Test Case|error:|FIRST:|Executed|\*\* "

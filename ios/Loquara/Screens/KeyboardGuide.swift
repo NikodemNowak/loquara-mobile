@@ -102,6 +102,9 @@ struct KeyboardGuide: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.line) }
+            // The text is much smaller than the frame around it.
+            .contentShape(.rect)
+            .onTapGesture { isTrying = true }
             // The keyboard would hide what is still to do.
             .onAppear { isTrying = focuses && setup.hadAccess }
         if setup.isDone {

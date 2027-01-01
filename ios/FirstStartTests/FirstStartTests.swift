@@ -236,10 +236,12 @@ final class FirstStartTests: XCTestCase {
         expect("onboarding_ios_keyboard_access_title", 15)
         picture("keyboard-access")
         app.textFields.firstMatch.exists ? app.textFields.firstMatch.tap() : app.textViews.firstMatch.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 10) { app.textFields.firstMatch.tap() }
+        print("FIRST: a keyboard is on the screen: \(app.keyboards.firstMatch.waitForExistence(timeout: 10))")
         for _ in 0..<5 where !title("onboarding_ios_keyboard_try_title").waitForExistence(timeout: 4) {
             picture("keyboard-next")
             let next = app.buttons["Next keyboard"].firstMatch
-            if next.exists { next.tap() }
+            if next.exists { next.tap() } else { print("FIRST: \(app.debugDescription)") }
         }
         expect("onboarding_ios_keyboard_try_title")
         picture("keyboard-on")
