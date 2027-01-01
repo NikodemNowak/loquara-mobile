@@ -71,7 +71,7 @@ final class DictationController {
         microphone.onPaused = { [weak self] in self?.onPaused($0) }
         microphone.beforeResuming = { [weak self] in self?.obeyKeyboard() }
         dictation.onSound = { [weak self] in self?.onSound($0) }
-        dictation.onFull = { [weak self] in self?.finish() }
+        dictation.onFull = { [weak self] in self?.finish($0) }
         observeRequests()
     }
 
@@ -180,7 +180,7 @@ final class DictationController {
             return true
         }
         if isAbandoned { return true }
-        dictation.dismissError()
+        dictation.dismiss()
         return false
     }
 
@@ -203,7 +203,7 @@ final class DictationController {
         startedFromKeyboard = request != nil
         Diary.note("app: starts, for the keyboard \(request != nil), active \(isActive())")
         shared.pending.expect(request?.target)
-        dictation.dismissError()
+        dictation.dismiss()
         let languages = await packs.usableLanguages()
         guard !languages.isEmpty else {
             return fail(settings.value.languages.isEmpty ? .noLanguage : .languageNotReady)
@@ -242,8 +242,9 @@ final class DictationController {
         return false
     }
 
+    /// `ending` tells why, if it was not the user.
     @discardableResult
-    func finish() -> Task<Void, Never>? {
+    func finish(_ ending: Ending? = nil) -> Task<Void, Never>? {
         guard dictation.state.phase == .recording else { return nil }
         if shared.orders.isDiscarded(id) {
             discard()
@@ -258,7 +259,7 @@ final class DictationController {
         let isPaused = isInterrupted
         if isPaused { microphone.stop() }
         dictation.onTranscribing()
-        return transcribe(since: requestedAt, time) { [self] in
+        return transcribe(ending, since: requestedAt, time) { [self] in
             if isPaused { return false }
             try? await Task.sleep(for: tail)
             return releaseMicrophone()
@@ -267,6 +268,7 @@ final class DictationController {
 
     /// `hearTheEnd` returns whether the microphone stays open.
     private func transcribe(
+        _ ending: Ending? = nil,
         since requestedAt: ContinuousClock.Instant,
         _ time: BackgroundTask,
         hearTheEnd: @escaping @MainActor () async -> Bool
@@ -275,7 +277,7 @@ final class DictationController {
         return Task {
             await activity?.showTranscribing()
             let standsBy = await hearTheEnd()
-            await dictation.finish()
+            await dictation.finish(ending)
             Self.log("Done to text", since: requestedAt)
             let succeeded = dictation.state.error == nil
             Diary.note("app: finished, error \(dictation.state.error.map(String.init(describing:)) ?? "none")")

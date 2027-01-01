@@ -333,6 +333,16 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertEqual(dictation.status.error, .noSpeech)
         XCTAssertEqual(takeNotes(), [])
     }
+
+    func testLongDictationWithoutAWordIsKeptForTheApp() async throws {
+        core.text = " "
+        try await recordForLong()
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertEqual(dictation.status.error, .nothingRecognized)
+        let kept = try XCTUnwrap(recordings.leftovers(now: .now + 60).first)
+        XCTAssertFalse(kept.isWorthTrying(in: ["pl"]))
+        XCTAssertTrue(kept.isWorthTrying(in: ["pl", "cs"]))
+    }
 }
 
 final class NoteInboxTests: XCTestCase {

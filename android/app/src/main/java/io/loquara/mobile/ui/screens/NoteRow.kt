@@ -68,12 +68,15 @@ fun NoteRow(note: Note, actions: NoteActions, modifier: Modifier = Modifier, onO
     ) {
         NoteMenu(note, actions, onOpen) {
             Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(6.dp)) {
-                Text(note.text, style = Theme.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                // Three rows need no more of it, and hours of text take long to lay out.
+                Text(note.text.take(MOST_SHOWN), style = Theme.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Caption(whenMade(LocalContext.current, note.createdAt))
             }
         }
     }
 }
+
+private const val MOST_SHOWN = 400
 
 /** Comes with the finger. */
 @Composable
@@ -120,7 +123,7 @@ fun NoteMenu(note: Note?, actions: NoteActions, onClick: () -> Unit, content: @C
                 note?.let(action)
                 Unit
             }
-            MenuItem(Icons.Rounded.ContentCopy, stringResource(R.string.common_copy)) { choose(actions::copy) }
+            MenuItem(Icons.Rounded.ContentCopy, stringResource(R.string.common_copy)) { choose { actions.copy(it) } }
             MenuItem(Icons.Rounded.Share, stringResource(R.string.common_share)) { choose(actions::share) }
             MenuItem(Icons.Rounded.DeleteOutline, delete) { choose(actions::delete) }
         }

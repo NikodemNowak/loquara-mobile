@@ -1,0 +1,150 @@
+# Takes hours itself, so it runs only when it is asked to.
+name: Hours of speech
+
+on:
+  workflow_dispatch:
+    inputs:
+      android:
+        description: Which to run in the Android emulator
+        default: '[{"mode":"hours","minutes":130},{"mode":"killed","minutes":60},{"mode":"limit","minutes":360},{"mode":"call","minutes":2},{"mode":"full","minutes":2},{"mode":"real","minutes":125}]'
+      ios:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.android) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-core
+        with:
+          abi: x86_64
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: ./gradlew assembleDebug assembleDebugAndroidTest -PloquaraAbis=x86_64
+        working-directory: android
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          MODE: ${{ matrix.mode }}
+          MINUTES: ${{ matrix.minutes }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: bash tools/android_long.sh "$MODE" "$MINUTES"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.mode }}
+          path: android/long
+
+  ios:
+    if: inputs.ios
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ios-core
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodebuild build-for-testing -quiet -project Loquara.xcodeproj -scheme Loquara \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+      - name: Pictures of long texts
+        timeout-minutes: 12
+        run: |
+          mkdir -p ios/long
+          IPHONE=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
+          echo "IPHONE=$IPHONE" >> $GITHUB_ENV
+          xcrun simctl bootstatus $IPHONE -b > /dev/null
+          xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
+          for LOOK in light dark; do
+            xcrun simctl ui $IPHONE appearance $LOOK
+            for DEMO in hours rescued paused; do
+              xcrun simctl launch --terminate-running-process --stdout=/tmp/$DEMO.txt $IPHONE io.loquara.mobile \
+                -demo $DEMO -AppleLanguages "(pl)" -AppleLocale pl_PL
+              sleep 14
+              xcrun simctl io $IPHONE screenshot ios/long/$LOOK-$DEMO.png
+              cat /tmp/$DEMO.txt | tee -a ios/long/demo.txt
+            done
+          done
+          xcrun simctl terminate $IPHONE io.loquara.mobile
+      - name: The other tests
+        id: tests
+        continue-on-error: true
+        timeout-minutes: 12
+        working-directory: ios
+        run: |
+          xcodebuild test-without-building -project Loquara.xcodeproj -scheme Loquara -destination "id=$IPHONE" \
+            -skip-testing:LoquaraKeyboardTests/KeyboardLook -collect-test-diagnostics never \
+            -derivedDataPath build > long/tests.txt 2>&1 || { grep -E "error:|failed" long/tests.txt; exit 1; }
+          grep "Executed" long/tests.txt | tail -2
+      - name: Speak for hours, once with an end in the middle
+        timeout-minutes: 50
+        working-directory: ios
+        env:
+          TEST_RUNNER_LOQUARA_HOURS: ${{ runner.temp }}/hours
+          TEST_RUNNER_LOQUARA_MINUTES: 130
+          NSUnbufferedIO: "YES"
+        run: |
+          start() {
+            date
+            xcodebuild test-without-building -project Loquara.xcodeproj -scheme Loquara -destination "id=$IPHONE" \
+              -collect-test-diagnostics never -test-timeouts-enabled YES -maximum-test-execution-time-allowance 1500 \
+              -derivedDataPath build -only-testing:LoquaraTests/LongRecordingTests/$1 > long/$1.txt 2>&1 &
+          }
+          run() {
+            for TRY in 1 2; do
+              start $1
+              for I in $(seq 30); do
+                sleep 10
+                grep -q "^Test Case" long/$1.txt && break
+                kill -0 $! 2> /dev/null || break
+              done
+              if grep -q "^Test Case" long/$1.txt; then
+                STATUS=0
+                wait $! || STATUS=$?
+                grep -E "LONG|error:|^Test Case" long/$1.txt || true
+                return $STATUS
+              fi
+              # Simulators sometimes never begin. What is everybody doing?
+              echo "No test began"
+              top -l 2 -n 12 -o cpu -stats pid,command,cpu,time | tail -14
+              xcrun simctl io $IPHONE screenshot long/stuck-$TRY.png || true
+              sample Loquara 3 -file long/stuck-$TRY.txt > /dev/null 2>&1 || true
+              kill -9 $! || true
+              xcrun simctl shutdown $IPHONE
+              xcrun simctl bootstatus $IPHONE -b > /dev/null
+            done
+            return 1
+          }
+          # Fails, because it kills its own process.
+          run testCutOffInTheMiddle && exit 1
+          ls -l "$TEST_RUNNER_LOQUARA_HOURS/recordings"
+          run testCutOffRecordingBecomesANote || { tail -50 long/testCutOffRecording*.txt; exit 1; }
+          run testHoursBecomeANote || { tail -50 long/testHours*.txt; exit 1; }
+      - if: steps.tests.outcome == 'failure'
+        run: exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios
+          path: ios/long

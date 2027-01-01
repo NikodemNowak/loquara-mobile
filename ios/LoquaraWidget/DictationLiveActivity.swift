@@ -76,7 +76,7 @@ private struct Headline: View {
     private var title: String {
         if state.standsByUntil != nil { return state.title }
         return switch state.stage {
-        case .recording where state.isPaused: localized("record_ios_paused")
+        case .recording where state.isPaused: localized("record_paused")
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
         case .done: localized(state.isCopied ? "record_copied" : "record_finish")

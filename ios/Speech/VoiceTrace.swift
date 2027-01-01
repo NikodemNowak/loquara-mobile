@@ -25,3 +25,39 @@ extension VoiceTrace {
         )
     }
 }
+
+/// How loud a running recording is, and how loud it was from its beginning. However long it gets, this stays
+/// as small as that of a few minutes.
+struct LevelHistory {
+    static let mostLevels = 4096
+    /// As many as any wave can show.
+    private static let mostRecent = 300
+
+    /// The newest levels, newest last.
+    private(set) var recent: [Float] = []
+    /// From the beginning. Each is the loudest of so many levels, ...
+    private(set) var all: [Float] = []
+    private var step = 1
+    /// ... and the last one still lacks some.
+    private var missing = 0
+
+    mutating func add(_ levels: [Float]) {
+        recent += levels
+        if recent.count > 2 * Self.mostRecent { recent.removeFirst(recent.count - Self.mostRecent) }
+        for level in levels { add(level) }
+    }
+
+    private mutating func add(_ level: Float) {
+        if missing > 0 {
+            missing -= 1
+            all[all.count - 1] = max(all[all.count - 1], level)
+            return
+        }
+        if all.count == Self.mostLevels {
+            all = stride(from: 0, to: all.count, by: 2).map { max(all[$0], all[$0 + 1]) }
+            step *= 2
+        }
+        all.append(level)
+        missing = step - 1
+    }
+}

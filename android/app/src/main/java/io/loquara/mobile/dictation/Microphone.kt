@@ -6,15 +6,36 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Build
+import androidx.annotation.RequiresApi
 import io.loquara.mobile.settings.MicrophoneChoice
 
 /** Throws [IllegalStateException] when the microphone cannot be opened. */
 class Microphone(context: Context, choice: MicrophoneChoice) : AudioSource {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var usesWireless = false
+
+    @Volatile
+    override var isSilenced = false
+        private set
     private val record = open(choice)
+
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) followSilence()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun followSilence() = record.registerAudioRecordingCallback(
+        Runnable::run,
+        object : AudioManager.AudioRecordingCallback() {
+            override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+                val own = configs.find { it.clientAudioSessionId == record.audioSessionId } ?: return
+                isSilenced = own.isClientSilenced
+            }
+        }
+    )
 
     // The service checks the permission before it gets here.
     @SuppressLint("MissingPermission")
@@ -29,7 +50,8 @@ class Microphone(context: Context, choice: MicrophoneChoice) : AudioSource {
             Dictation.SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-            minBytes.coerceAtLeast(Dictation.SAMPLE_RATE)
+            // Two seconds, in case the phone is busy with something else.
+            minBytes.coerceAtLeast(2 * 2 * Dictation.SAMPLE_RATE)
         )
         try {
             // Android falls back to another microphone when this one goes away.

@@ -170,3 +170,47 @@ fn shows_text_before_it_is_final() {
         assert_eq!(stream.finish().unwrap().text, phrases[0]);
     }
 }
+
+#[test]
+#[ignore = "downloads the models"]
+fn a_long_recording_can_go_on_after_a_crash() {
+    let recognizer = Arc::new(Mutex::new(Recognizer::new(models(), 0)));
+    let mut audio = Vec::new();
+    while audio.len() < 12 * 60 * 16_000 {
+        audio.extend(wav("pl.wav"));
+        audio.resize(audio.len() + 16_000, 0.0);
+    }
+    let listen = |audio: &[f32], languages: &[&str]| {
+        let mut stream = Stream::start(recognizer.clone(), languages, &[]).unwrap();
+        let mut parts = Vec::new();
+        for samples in audio.chunks(1600) {
+            let mut update = stream.push(samples).unwrap();
+            parts.append(&mut update.parts);
+            while update.waiting > 5.0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                update = stream.push(&[]).unwrap();
+                parts.append(&mut update.parts);
+            }
+        }
+        (parts, stream.finish().unwrap().text)
+    };
+    for languages in [&["pl"][..], &["pl", "en"]] {
+        let (parts, text) = listen(&audio, languages);
+        assert_eq!(parts.len(), 2);
+        let sentences = |text: &str| text.matches("Jakiekolwiek korekty").count();
+        assert_eq!(
+            sentences(&text),
+            audio.len() / (wav("pl.wav").len() + 16_000)
+        );
+        let mut known = Vec::new();
+        for part in &parts {
+            assert_eq!(part.language, "pl");
+            known.push(part.text.clone());
+            let start = known.join("\n\n");
+            assert!(text.starts_with(&start));
+            // Everything after the part, and nothing of it again.
+            let (_, rest) = listen(&audio[part.end..], &["pl"]);
+            assert_eq!(sentences(&start) + sentences(&rest), sentences(&text));
+        }
+    }
+}

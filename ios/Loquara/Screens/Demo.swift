@@ -2,9 +2,11 @@
     import ActivityKit
     import Foundation
     import Observation
+    import QuartzCore
 
     /// Prepared states for screenshots: `-demo notes`, `recording`, `return`, `play`, `advice`, `paused`,
-    /// `discarded`, `onboarding`, `activity` or `activity` with a later state as in `activityPaused`.
+    /// `hours` and `rescued` of a long recording, `discarded`, `onboarding`, `activity` or `activity` with a later
+    /// state as in `activityPaused`.
     @MainActor
     @Observable
     final class Demo {
@@ -74,6 +76,7 @@
                 state = DictationState(restorableUntil: .distantFuture)
                 return
             }
+            if name == "hours" || name == "rescued" { return await showHours(isOver: name == "rescued") }
             isReturning = name == "return"
             var arrivals = Array(zip(isReturning ? [12, 14, 16] : [2.0, 3.8, 5.6], Self.phrases))
             while name != "play" || -start.timeIntervalSinceNow < 7.4 {
@@ -91,6 +94,32 @@
             try? await Task.sleep(for: .milliseconds(200))
             let note = Note(text: TextPieces.join(Self.phrases), createdAt: .now, duration: 7, language: "pl")
             state = DictationState(lastNote: try? AppModel.shared.notes.add(note), isCopied: true)
+        }
+
+        /// As much as somebody says in two hours, and still speaking.
+        private func showHours(isOver: Bool) async {
+            state.startedAt = .now - 2 * 60 * 60
+            state.phrases = (0..<1_400).flatMap { _ in Self.phrases }
+            state.minutesLeft = 24
+            if isOver {
+                let text = state.phrases.joined(separator: " ")
+                let note = Note(text: text, createdAt: .now - 86_400, duration: 7_260, language: "pl")
+                _ = try? AppModel.shared.notes.add(note)
+                state = DictationState(hasRescued: true)
+                return
+            }
+            var last = CACurrentMediaTime()
+            var longest = 0.0
+            for frame in 0..<1_200 {
+                levels.append(Self.loudness(Double(frame) * 0.033))
+                if frame % 60 == 0 { state.phrases.append(Self.phrases[frame / 60 % 3]) }
+                try? await Task.sleep(for: .milliseconds(33))
+                // How long the main thread was busy at most, once the text stands there.
+                let now = CACurrentMediaTime()
+                if frame > 60 { longest = max(longest, now - last) }
+                last = now
+                if frame % 60 == 59 { print("Demo: longest step \(Int(longest * 1_000)) ms") }
+            }
         }
 
         private func showActivity(_ name: String) async {

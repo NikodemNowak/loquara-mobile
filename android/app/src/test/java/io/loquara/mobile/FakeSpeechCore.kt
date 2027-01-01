@@ -35,18 +35,18 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     var duringDownload: () -> Unit = {}
     var transcript = Transcript("", "")
     var recognitionFails = false
+    var duringRecognition: () -> Unit = {}
     var heardLanguages: List<String>? = null
     var heardVocabulary: List<String>? = null
-    var heardSamples = 0
-
-    /** How much sound came to the streams. */
-    @Volatile
-    var streamedSamples = 0
     val downloaded = mutableListOf<String>()
 
     /** What the next pushes of sound bring. */
     val updates = ArrayDeque<StreamUpdate>()
     var openStreams = 0
+
+    /** All that the streams were given. */
+    @Volatile
+    var heardSamples = 0
 
     override fun catalogue() = testCatalogue
 
@@ -71,24 +71,24 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
 
     override fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream {
         openStreams++
+        heardLanguages = languages
+        heardVocabulary = vocabulary
         return object : SpeechStream {
             override fun push(samples: FloatArray): StreamUpdate {
                 check(!recognitionFails) { "broken model" }
-                streamedSamples += samples.size
+                heardSamples += samples.size
                 return updates.removeFirstOrNull() ?: StreamUpdate(emptyList(), "", null)
+            }
+
+            override fun finish(): Transcript {
+                duringRecognition()
+                check(!recognitionFails) { "broken model" }
+                return transcript
             }
 
             override fun close() {
                 openStreams--
             }
         }
-    }
-
-    override fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript {
-        check(!recognitionFails) { "broken model" }
-        heardSamples = samples.size
-        heardLanguages = languages
-        heardVocabulary = vocabulary
-        return transcript
     }
 }

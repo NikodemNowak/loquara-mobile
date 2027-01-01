@@ -21,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,15 +64,26 @@ fun NoteScreen(app: LoquaraApp, id: Long, navigator: Navigator, actions: NoteAct
         return
     }
     val focus = LocalFocusManager.current
-    var text by rememberSaveable(id) { mutableStateOf(note.text) }
+    // Every change is saved at once, so there is nothing else to keep. Android would refuse to keep hours of text.
+    var text by remember(id) { mutableStateOf(note.text) }
     var isEditing by remember { mutableStateOf(false) }
+    val change = { edited: String ->
+        text = edited
+        // An emptied note keeps its last text; deleting has its own button.
+        if (edited.isNotBlank()) app.notes.setText(id, edited.trim())
+    }
 
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         BackBar(navigator::back) {
-            if (isEditing) TextAction(stringResource(R.string.record_finish)) { focus.clearFocus() }
+            if (isEditing) {
+                TextAction(stringResource(R.string.record_finish)) {
+                    isEditing = false
+                    focus.clearFocus()
+                }
+            }
         }
         Column(Modifier.widthIn(max = Theme.readableWidth).padding(horizontal = Theme.margin)) {
             Row(
@@ -85,23 +95,22 @@ fun NoteScreen(app: LoquaraApp, id: Long, navigator: Navigator, actions: NoteAct
                 VoiceTraceView(note.trace)
             }
             val label = stringResource(R.string.notes_text)
-            BasicTextField(
-                text,
-                { edited ->
-                    text = edited
-                    // An emptied note keeps its last text; deleting has its own button.
-                    if (edited.isNotBlank()) app.notes.setText(id, edited.trim())
-                },
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .onFocusChanged { isEditing = it.isFocused }
-                    .semantics { contentDescription = label },
-                textStyle = Theme.editor.copy(color = Theme.look.text),
-                cursorBrush = SolidColor(Theme.look.text),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-            )
+            val room = Modifier.weight(1f).fillMaxWidth()
+            if (note.text.length > LONG_TEXT) {
+                LongTextField(note.text, label, isEditing, change, { isEditing = it }, room)
+            } else {
+                BasicTextField(
+                    text,
+                    change,
+                    room
+                        .verticalScroll(rememberScrollState())
+                        .onFocusChanged { isEditing = it.isFocused }
+                        .semantics { contentDescription = label },
+                    textStyle = Theme.editor.copy(color = Theme.look.text),
+                    cursorBrush = SolidColor(Theme.look.text),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                )
+            }
             if (!isEditing) {
                 Actions(actions, note.copy(text = text.trim().ifEmpty { note.text }), navigator::back)
             }
@@ -118,8 +127,7 @@ private fun Actions(actions: NoteActions, note: Note, onDeleted: () -> Unit) {
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), Arrangement.SpaceBetween) {
         TextAction(stringResource(if (isCopied) R.string.notes_copied else R.string.common_copy)) {
-            actions.copy(note)
-            isCopied = true
+            isCopied = actions.copy(note)
         }
         TextAction(stringResource(R.string.common_share)) { actions.share(note) }
         TextAction(stringResource(R.string.common_delete)) {
@@ -157,3 +165,6 @@ private fun VoiceTraceView(trace: VoiceTrace) {
 }
 
 private const val COPIED_MS = 2_000L
+
+/** About ten minutes of speech. */
+private const val LONG_TEXT = 8_000

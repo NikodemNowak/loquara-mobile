@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -55,10 +57,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.DictationState
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.notes.Note
 import io.loquara.mobile.notes.matching
-import io.loquara.mobile.speech.SoundAdvice
+import io.loquara.mobile.ui.Block
 import io.loquara.mobile.ui.Navigator
 import io.loquara.mobile.ui.NoteActions
 import io.loquara.mobile.ui.Screen
@@ -75,6 +78,9 @@ val WAVE_HEIGHT = 268.dp
 
 /** From the centre of the button up to the centre of the wave. */
 private val WAVE_RISE = 146.dp
+
+/** Three rows. */
+private val HINT_HEIGHT = 76.dp
 
 private val TOP_AND_SIDES = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
 
@@ -108,7 +114,9 @@ fun HomeScreen(app: LoquaraApp, navigator: Navigator, actions: NoteActions, spok
                     endSearch
                 )
             }
-            Notes(notes, spoken.session, isBusy, isSearching, query, actions) { navigator.open(Screen.Note, it) }
+            Notes(notes, spoken.session, isBusy, hint(state) != null, isSearching, query, actions) {
+                navigator.open(Screen.Note, it)
+            }
         }
         AnimatedVisibility(!isSearching, Modifier.align(Alignment.BottomCenter), fadeIn(), fadeOut()) {
             Bottom(app, navigator, actions, onDictate) { isSearching = true }
@@ -121,6 +129,7 @@ private fun Notes(
     notes: List<Note>?,
     session: Spoken.Session,
     isBusy: Boolean,
+    hasHint: Boolean,
     isSearching: Boolean,
     query: String,
     actions: NoteActions,
@@ -142,8 +151,11 @@ private fun Notes(
         translationY = if (isBusy) 0f else (1 - reveal) * 22.dp.toPx()
     }
 
+    val blocks = remember(session.phrases) { Block.of(session.phrases) }
+    val note = notes?.find { it.id == session.note }
+
     LaunchedEffect(session) { list.scrollToItem(0) }
-    LaunchedEffect(session.phrases, isBusy) { if (isBusy) list.animateScrollToItem(1) }
+    LaunchedEffect(session.phrases, isBusy, hasHint) { if (isBusy) list.animateScrollToItem(blocks.size) }
     LaunchedEffect(isBusy) { if (!isBusy) list.animateScrollToItem(0) }
 
     LazyColumn(
@@ -160,11 +172,15 @@ private fun Notes(
                 if (isBusy) 0.dp else 170.dp
         )
     ) {
-        item("words") {
-            if (!isSearching) Words(session, notes?.find { it.id == session.note }, actions, onOpen)
+        if (!isSearching) {
+            items(blocks.size - 1, key = { "words $it" }) { Words(blocks[it], note, actions, onOpen) }
         }
-        // Keeps the newest words above the wave.
-        item("room") { Spacer(Modifier.height(if (isBusy) WAVE_RISE + WAVE_HEIGHT / 2 + 20.dp else 0.dp)) }
+        item("words") { if (!isSearching) NewestWords(session, note, actions, onOpen) }
+        // Keeps the newest words above the wave and the hint.
+        item("room") {
+            val room = WAVE_RISE + WAVE_HEIGHT / 2 + if (hasHint) 20.dp + HINT_HEIGHT else 20.dp
+            Spacer(Modifier.height(if (isBusy) room else 0.dp))
+        }
         if (!hasNotes) return@LazyColumn
         if (shown.isNotEmpty() && session.phrases.isNotEmpty() && !isSearching) {
             item("line") {
@@ -198,17 +214,23 @@ private fun Notes(
 }
 
 @Composable
-private fun Words(session: Spoken.Session, note: Note?, actions: NoteActions, onOpen: (Long) -> Unit) {
+private fun NewestWords(session: Spoken.Session, note: Note?, actions: NoteActions, onOpen: (Long) -> Unit) {
     AnimatedContent(
         session,
         transitionSpec = { fadeIn(tween(0)) togetherWith fadeOut(tween(250)) using SizeTransform(clip = false) },
         label = "words"
     ) { shown ->
-        NoteMenu(note.takeIf { shown === session }, actions, { note?.let { onOpen(it.id) } }) {
-            SpectrumText(shown.phrases, Theme.speech)
-        }
+        val blocks = remember(shown.phrases) { Block.of(shown.phrases) }
+        key(blocks.size) { Words(blocks.last(), note.takeIf { shown === session }, actions, onOpen) }
     }
 }
+
+@Composable
+private fun Words(block: Block, note: Note?, actions: NoteActions, onOpen: (Long) -> Unit) =
+    NoteMenu(note, actions, { note?.let { onOpen(it.id) } }) {
+        val space = with(LocalDensity.current) { (Theme.speech.fontSize * Theme.speech.lineHeight.value).toDp() }
+        SpectrumText(block.phrases, Theme.speech, Modifier.padding(bottom = if (block.isApart) space else 0.dp))
+    }
 
 @Composable
 private fun EmptyNotes(modifier: Modifier) {
@@ -243,11 +265,10 @@ private fun Bottom(
         )
         Column(
             Modifier.navigationBarsPadding().widthIn(max = Theme.readableWidth),
-            Arrangement.spacedBy(16.dp),
-            Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (isBusy) {
-                Hint(state.advice, Modifier.padding(bottom = WAVE_RISE + 54.dp))
+                Hint(hint(state), Modifier.padding(bottom = WAVE_RISE + 70.dp))
             } else {
                 Notices(app, actions, state) { navigator.open(Screen.Languages) }
             }
@@ -258,16 +279,27 @@ private fun Bottom(
 
 /** What the user should know while they speak, if anything. */
 @Composable
-private fun Hint(advice: SoundAdvice?, modifier: Modifier) {
+private fun hint(state: DictationState): String? {
+    val (advice, minutes) = state.advice to state.minutesLeft
+    return when {
+        state.isPaused -> stringResource(R.string.record_waiting)
+        advice != null -> stringResource(advice.message)
+        minutes != null -> stringResource(R.string.record_little_room, minutes.toString())
+        else -> null
+    }
+}
+
+@Composable
+private fun Hint(hint: String?, modifier: Modifier) {
     AnimatedContent(
-        advice,
+        hint,
         modifier.semantics { liveRegion = LiveRegionMode.Polite },
         transitionSpec = { fadeIn() togetherWith fadeOut() },
         label = "hint"
     ) { shown ->
         if (shown != null) {
             Text(
-                stringResource(shown.message),
+                shown,
                 Modifier.padding(horizontal = Theme.margin),
                 style = Theme.label,
                 color = Theme.look.secondaryText,

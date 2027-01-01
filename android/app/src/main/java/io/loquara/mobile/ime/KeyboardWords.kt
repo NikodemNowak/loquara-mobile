@@ -45,6 +45,7 @@ import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.settings.TextStyle
+import io.loquara.mobile.ui.Block
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.light.SpectrumText
 import io.loquara.mobile.ui.theme.Theme
@@ -64,9 +65,10 @@ fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions
         delay(ERROR_MS)
         isErrorOver = true
     }
-    val words = (state.phrases + state.tentative).filter { it.isNotEmpty() }
+    val words = newest((state.phrases + state.tentative).filter { it.isNotEmpty() })
     val message = when {
         state.phase == Phase.Transcribing -> stringResource(R.string.record_transcribing).takeIf { words.isEmpty() }
+        state.isPaused -> stringResource(R.string.record_waiting)
         state.phase == Phase.Recording -> state.advice?.let { stringResource(it.message) }
             ?: stringResource(R.string.record_listening).takeIf { words.isEmpty() }
         else -> state.error?.takeUnless { isErrorOver }?.let { stringResource(it.message) }
@@ -84,6 +86,12 @@ fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions
             Shown.Message -> Message(message)
         }
     }
+}
+
+/** As much of a long text as the rows need. The line break keeps the end in its place when the beginning goes. */
+private fun newest(words: List<String>): List<String> {
+    val blocks = Block.of(words).takeLast(2)
+    return blocks.first().phrases + blocks.drop(1).flatMap { listOf("\n" + it.phrases.first()) + it.phrases.drop(1) }
 }
 
 /** The newest two rows. */

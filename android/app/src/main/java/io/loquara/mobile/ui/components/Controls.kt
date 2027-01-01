@@ -31,13 +31,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -176,13 +176,14 @@ fun SlidersAction(label: String, onClick: () -> Unit) {
 
 /** Lets a page fade out behind the controls at the bottom of the screen. [height]: of the soft edge. */
 @Composable
-fun Modifier.bottomFade(height: Dp): Modifier {
+fun Modifier.bottomFade(height: Dp, below: Dp = 0.dp): Modifier {
     val page = Theme.look.background
-    return background(
-        with(LocalDensity.current) {
-            Brush.verticalGradient(listOf(page.copy(alpha = 0f), page), endY = height.toPx())
-        }
-    )
+    return drawBehind {
+        drawRect(
+            Brush.verticalGradient(listOf(page.copy(alpha = 0f), page), endY = height.toPx()),
+            size = size.copy(height = size.height + below.toPx())
+        )
+    }
 }
 
 const val DISABLED = 0.35f

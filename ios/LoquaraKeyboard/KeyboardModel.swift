@@ -124,7 +124,7 @@ final class KeyboardModel {
         switch status.phase {
         case .idle: return status.error?.message ?? (status.isStandingBy ? localized("standby_ios_active") : "")
         case .recording:
-            if status.isPaused { return localized("record_ios_waiting") }
+            if status.isPaused { return localized("record_waiting") }
             return status.advice?.message ?? localized("record_listening")
         case .transcribing: return localized("record_transcribing")
         }

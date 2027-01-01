@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class LiveActivity {
     private static let secondsToRead: TimeInterval = 3
+    private static let secondsToNotice: TimeInterval = 60 * 60
     private static let previewLength = 80
 
     private var current: Activity<DictationActivity>?
@@ -89,11 +90,12 @@ final class LiveActivity {
         Task { await ended.end(nil, dismissalPolicy: .immediate) }
     }
 
-    /// Shows the outcome for a moment.
+    /// Shows the outcome for a moment, but for longer if the dictation ended by itself: nobody may be looking.
     func finish(_ state: DictationState) async {
         guard let ended = current else { return }
         current = nil
-        await ended.end(outcome(state), dismissalPolicy: .after(.now + Self.secondsToRead))
+        let seconds = state.ending == nil ? Self.secondsToRead : Self.secondsToNotice
+        await ended.end(outcome(state), dismissalPolicy: .after(.now + seconds))
     }
 
     /// Its note was deleted.
@@ -112,6 +114,7 @@ final class LiveActivity {
         standsByUntil: Date? = nil
     ) -> ActivityContent<DictationActivity.ContentState> {
         if let error = state.error { return content(.failed, error.message, standsByUntil: standsByUntil) }
+        if let ending = state.ending { return content(.done, ending.message, standsByUntil: standsByUntil) }
         let preview = String((state.lastNote?.text ?? "").prefix(Self.previewLength))
         return content(.done, preview, isCopied: state.isCopied, standsByUntil: standsByUntil)
     }

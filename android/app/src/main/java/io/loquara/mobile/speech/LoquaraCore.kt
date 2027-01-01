@@ -34,12 +34,6 @@ class LoquaraCore(root: File) : SpeechCore {
 
     override fun unload() = nativeUnload(handle)
 
-    override fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript {
-        val json = nativeTranscribe(handle, samples, languages.toLines(), vocabulary.toLines())
-        val result = JSONObject(json.decodeToString())
-        return Transcript(result.getString("text"), result.getString("language"))
-    }
-
     override fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream =
         Stream(nativeStreamStart(handle, languages.toLines(), vocabulary.toLines()))
 
@@ -48,11 +42,23 @@ class LoquaraCore(root: File) : SpeechCore {
             check(handle != 0L) { "The stream is over" }
             val update = JSONObject(nativeStreamPush(handle, samples).decodeToString())
             val phrases = update.getJSONArray("phrases")
+            val parts = update.getJSONArray("parts")
             return StreamUpdate(
                 phrases = List(phrases.length()) { phrases.getString(it) },
                 tentative = update.getString("tentative"),
-                advice = ADVICE[update.optString("advice")]
+                advice = ADVICE[update.optString("advice")],
+                waiting = update.getDouble("waiting").toFloat(),
+                parts = List(parts.length()) {
+                    val part = parts.getJSONObject(it)
+                    Part(part.getString("text"), part.getString("language"), part.getLong("end"))
+                }
             )
+        }
+
+        override fun finish(): Transcript {
+            check(handle != 0L) { "The stream is over" }
+            val result = JSONObject(nativeStreamFinish(handle).decodeToString())
+            return Transcript(result.getString("text"), result.getString("language"))
         }
 
         override fun close() {
@@ -96,16 +102,11 @@ class LoquaraCore(root: File) : SpeechCore {
 
         @JvmStatic external fun nativeUnload(handle: Long)
 
-        @JvmStatic external fun nativeTranscribe(
-            handle: Long,
-            samples: FloatArray,
-            languages: ByteArray,
-            vocabulary: ByteArray
-        ): ByteArray
-
         @JvmStatic external fun nativeStreamStart(handle: Long, languages: ByteArray, vocabulary: ByteArray): Long
 
         @JvmStatic external fun nativeStreamPush(stream: Long, samples: FloatArray): ByteArray
+
+        @JvmStatic external fun nativeStreamFinish(stream: Long): ByteArray
 
         @JvmStatic external fun nativeStreamFree(stream: Long)
     }

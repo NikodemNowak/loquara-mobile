@@ -1,5 +1,6 @@
 package io.loquara.mobile.ui
 
+import android.content.ClipboardManager
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -35,8 +36,9 @@ import io.loquara.mobile.FakeSpeechCore
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationError
-import io.loquara.mobile.dictation.LiveText
+import io.loquara.mobile.dictation.Ending
 import io.loquara.mobile.dictation.Recorder
+import io.loquara.mobile.dictation.Take
 import io.loquara.mobile.ime.Keyboard
 import io.loquara.mobile.ime.KeyboardActions
 import io.loquara.mobile.notes.Note
@@ -56,6 +58,7 @@ import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -146,12 +149,12 @@ class ScreensTest(private val look: String) {
     }
 
     /** Somebody speaks for [millis], and their words come one phrase after the other. */
-    private fun speak(live: LiveText, millis: Long, advice: SoundAdvice? = null) = pass(millis) { time ->
+    private fun speak(take: Take, millis: Long, advice: SoundAdvice? = null) = pass(millis) { time ->
         app.dictation.onSound(sound(demoLoudness(time * 1_000_000)))
         val phrase = PHRASE_MS.indexOfFirst { it in time until time + FRAME_MS }
         if (phrase >= 0) app.fakeCore.updates += StreamUpdate(listOf(phrases[phrase]), "", advice)
         if (time == 0L) app.fakeCore.updates += StreamUpdate(emptyList(), "", advice)
-        if (app.fakeCore.updates.isNotEmpty()) live.hear(ShortArray(1))
+        if (app.fakeCore.updates.isNotEmpty()) take.hear()
     }
 
     /** What the recorder would hear at [level]. */
@@ -260,7 +263,8 @@ class ScreensTest(private val look: String) {
         pass(400)
         picture("14-writing-down")
         app.fakeCore.transcript = Transcript(phrases.joinToString(" "), if (isPolish) "pl" else "en")
-        app.dictation.transcribe(FloatArray(16_000))
+        next.recording.append(ShortArray(16_000))
+        app.dictation.transcribe(next)
         pass(1_200)
         picture("15-new-note")
         app.dictation.fail(DictationError.NoSpeech)
@@ -275,7 +279,7 @@ class ScreensTest(private val look: String) {
         val live = startRecording()
         speak(live, 2_000)
         app.fakeCore.transcript = Transcript(phrases[0], "en")
-        app.dictation.transcribe(FloatArray(16_000))
+        app.dictation.transcribe(live)
         pass(1_200)
         compose.onNodeWithText(phrases[0]).performTouchInput { longClick() }
         pass(500)
@@ -304,6 +308,47 @@ class ScreensTest(private val look: String) {
         pass(1_000)
         compose.onNodeWithText(text(R.string.notes_empty_title)).assertExists()
         compose.onNodeWithText(text(R.string.common_undo)).assertDoesNotExist()
+    }
+
+    @Test
+    fun hours() {
+        useApp()
+        addNotes()
+        show()
+        pass(1_000)
+        // 21,000 words, more than two hours.
+        val long = List(3_500) { phrases[it % 3] }
+        val take = startRecording()
+        speak(take, 500)
+        app.fakeCore.updates += StreamUpdate(long.dropLast(1), "", null)
+        take.hear()
+        pass(1_500)
+        picture("26-hours")
+        app.dictation.onPause(true)
+        pass(1_000)
+        picture("27-paused")
+        app.dictation.onPause(false)
+        app.dictation.onRoom(12)
+        pass(1_000)
+        picture("28-little-room")
+        val paragraphs = long.chunked(9).joinToString("\n\n") { it.joinToString(" ") }
+        app.fakeCore.transcript = Transcript(paragraphs, if (isPolish) "pl" else "en")
+        app.dictation.onTranscribing()
+        app.dictation.transcribe(take, Ending.DiskFull)
+        pass(1_500)
+        picture("29-hours-done")
+        app.dictation.dismiss()
+        compose.onNodeWithContentDescription(text(R.string.notes_search)).performClick()
+        pass(500)
+        compose.onNodeWithContentDescription(text(R.string.notes_search)).performTextInput(phrases[1].take(8))
+        pass(500)
+        picture("30-hours-found")
+        compose.onNodeWithText(long[0], substring = true).performClick()
+        pass(1_000)
+        picture("31-hours-note")
+        tap(R.string.common_copy)
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        assertEquals(paragraphs, clipboard.primaryClip?.getItemAt(0)?.text.toString())
     }
 
     @Test

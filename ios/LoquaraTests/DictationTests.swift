@@ -183,6 +183,97 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(notes.notes, [Note(id: 1, text: "Saved.", createdAt: spokenAt, duration: 2, language: "en")])
         XCTAssertEqual(savedRecordings, 0)
         XCTAssertEqual(copied, [], "nobody expects it on the clipboard")
+        XCTAssertTrue(dictation.state.hasRescued)
+        XCTAssertFalse(dictation.state.isRescuing)
+        dictation.dismiss()
+        XCTAssertFalse(dictation.state.hasRescued)
+    }
+
+    func testRecordingThatCannotBeRecognizedStays() async {
+        recordings.begin(now: now - 60).append(twoSeconds)
+        core.transcript = nil
+        for _ in 0..<4 {
+            leaveAlone(since: now - 60)
+            await dictation.recover(from: [recordings])
+        }
+        XCTAssertEqual(savedRecordings, 1)
+        XCTAssertFalse(dictation.state.hasRescued)
+        XCTAssertFalse(dictation.state.isRescuing)
+        core.transcript = Transcript(text: "At last.", language: "en")
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes, [], "not at every start")
+        now += 25 * 60 * 60
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes.map(\.text), ["At last."])
+    }
+
+    func testLongRecordingWithoutAWordIsKeptUntilItsLanguageIsAdded() async {
+        func speak(for seconds: Int) async {
+            let sink = dictation.open(["pl", "en"])
+            dictation.onRecordingStarted()
+            [Float](repeating: 0.5, count: seconds * Recording.sampleRate).withUnsafeBufferPointer(sink)
+            await dictation.finish()
+        }
+        await speak(for: 4)
+        XCTAssertEqual(dictation.state.error, .noSpeech)
+        XCTAssertEqual(recordings.ids, [], "a slip")
+
+        await speak(for: 5)
+        XCTAssertEqual(dictation.state.error, .nothingRecognized)
+        XCTAssertEqual(recordings.ids.count, 1)
+        leaveAlone(since: now)
+        now += 2 * 24 * 60 * 60
+        core.transcript = Transcript(text: "Ahoj.", language: "cs")
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes, [], "the same languages again help nobody")
+        await packs.add(["cs"]).value
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes.map(\.text), ["Ahoj."])
+        XCTAssertEqual(recordings.ids, [])
+    }
+
+    func testRecordingWithoutAWordIsDeletedAfterAMonth() async {
+        recordings.begin(now: now - 60).append([Float](repeating: 0.5, count: 6 * Recording.sampleRate))
+        leaveAlone(since: now - 60)
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(dictation.state.error, .nothingRecognized, "it was cut off")
+        now += 29 * 24 * 60 * 60
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(recordings.ids.count, 1)
+        now += 2 * 24 * 60 * 60
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(recordings.ids, [])
+    }
+
+    func testNoteThatCannotBeSavedLosesNothing() async throws {
+        let file = sandbox.folder.appending(path: "notes.db").path(percentEncoded: false)
+        notes = try NoteStore(path: file)
+        let disk = try Database(path: file)
+        try disk.run("CREATE TRIGGER full BEFORE INSERT ON notes BEGIN SELECT RAISE(FAIL, 'disk is full'); END")
+        core.transcript = Transcript(text: "Hi.", language: "en")
+        await dictate()
+        XCTAssertEqual(dictation.state.error, .notSaved)
+        XCTAssertEqual(copied, ["Hi."])
+        XCTAssertEqual(notes.notes, [])
+        XCTAssertEqual(recordings.ids.count, 1)
+        try disk.run("DROP TRIGGER full")
+        leaveAlone(since: now)
+        now += 60
+        await dictation.recover(from: [recordings])
+        XCTAssertEqual(notes.notes.map(\.text), ["Hi."])
+        XCTAssertEqual(recordings.ids, [])
+    }
+
+    func testDictationThatEndsByItselfTellsWhy() async {
+        core.transcript = Transcript(text: "Hi.", language: "en")
+        let sink = dictation.open(["en"])
+        dictation.onRecordingStarted()
+        twoSeconds.withUnsafeBufferPointer(sink)
+        await dictation.finish(.limitReached)
+        XCTAssertEqual(dictation.state.ending, .limitReached)
+        XCTAssertEqual(notes.notes.map(\.text), ["Hi."])
+        dictation.dismiss()
+        XCTAssertNil(dictation.state.ending)
     }
 
     func testRecordingFoundInTwoFoldersBecomesOneNote() async {

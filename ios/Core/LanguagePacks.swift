@@ -23,6 +23,9 @@ final class LanguagePacks {
     private(set) var installed: Set<String>?
     private(set) var downloads: [String: Download] = [:]
 
+    /// Another language can be recognized.
+    @ObservationIgnored var onInstalled: () -> Void = {}
+
     private let core: SpeechCore
     private let settings: SettingsStore
 
@@ -115,6 +118,7 @@ final class LanguagePacks {
         }
         cancellations[pack] = nil
         downloads[pack] = failure.map { .failed($0) }
+        if failure == nil { onInstalled() }
     }
 
     /// Ignores what arrives after the download ended or was cancelled.

@@ -23,6 +23,19 @@ struct StreamUpdate: Codable, Equatable {
     /// Loudness from 0 to 1.
     var level: Float = 0
     var advice: SoundAdvice?
+    /// Seconds of sound that wait for their recognition, in memory.
+    var waiting: Float = 0
+    /// The pieces so far as finished parts, every few minutes.
+    var parts: [TextPart] = []
+}
+
+/// A part of a long text that is done with: a new stream can go on after it.
+struct TextPart: Codable, Equatable {
+    var text: String
+    /// Code of the language that was spoken.
+    var language: String
+    /// The number of samples from the beginning up to its end.
+    var end: Int
 }
 
 /// Recognizes while somebody speaks. Used from one thread at a time.

@@ -19,13 +19,31 @@ enum class SoundAdvice(@StringRes val message: Int) {
  *
  * @property phrases new pieces of text; the ones before never change
  * @property tentative what follows all pieces so far and may still change
+ * @property waiting seconds of sound that wait for their recognition, in memory
+ * @property parts the pieces so far as finished parts, every few minutes
  */
-data class StreamUpdate(val phrases: List<String>, val tentative: String, val advice: SoundAdvice?)
+data class StreamUpdate(
+    val phrases: List<String>,
+    val tentative: String,
+    val advice: SoundAdvice?,
+    val waiting: Float = 0f,
+    val parts: List<Part> = emptyList()
+)
+
+/**
+ * A part of a long text that is done with: a new stream can go on after it.
+ *
+ * @property end the number of samples from the beginning up to its end
+ */
+data class Part(val text: String, val language: String, val end: Long)
 
 /** Recognizes while somebody speaks. Used from one thread at a time. */
 interface SpeechStream : AutoCloseable {
     /** Takes 16 kHz mono samples and does not wait for their recognition. */
     fun push(samples: FloatArray): StreamUpdate
+
+    /** Blocks until all is recognized. Returns the whole text. Only [close] may follow. */
+    fun finish(): Transcript
 
     /** Blocks until the recognition has stopped. */
     override fun close()
@@ -56,15 +74,15 @@ interface SpeechCore {
 
     fun remove(pack: String)
 
-    /** Loads what the next [transcribe] with the same languages needs. */
+    /** Loads what the next stream with the same languages needs. */
     fun preload(languages: List<String>)
 
     /** Frees the model; the next recognition loads it again. */
     fun unload()
 
-    /** With several [languages] the spoken one is detected. */
-    fun transcribe(samples: FloatArray, languages: List<String>, vocabulary: List<String>): Transcript
-
-    /** The likeliest of the [languages] should come first, because its text shows up sooner. */
+    /**
+     * With several [languages] the spoken one is detected. The likeliest should come first, because its text
+     * shows up sooner.
+     */
     fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream
 }

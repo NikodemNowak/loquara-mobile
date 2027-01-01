@@ -134,8 +134,8 @@ class DiscardingTest {
         assertFalse(isRunning)
         send("RESTORE")
         assertEquals(DictationState(), state)
-        assertNull(app.fakeCore.heardLanguages)
         assertEquals(emptyList<String>(), notes)
+        waitUntil { app.filesDir.resolve("recordings").list().isNullOrEmpty() }
     }
 
     @Test
@@ -219,14 +219,42 @@ class DiscardingTest {
     @Test
     fun `the last word is still heard after the tap`() {
         dictate(1_000)
-        waitUntil { app.fakeCore.streamedSamples > 0 }
-        val before = app.fakeCore.streamedSamples
+        waitUntil { app.fakeCore.heardSamples > 0 }
+        val before = app.fakeCore.heardSamples
         send("FINISH")
         assertEquals(Phase.Transcribing, state.phase)
         waitUntil { state.phase == Phase.Idle }
         val after = app.fakeCore.heardSamples - before
         // The stand-in for the microphone may run a little slow.
         assertTrue("$after samples", after >= Dictation.SAMPLE_RATE * 150 / 1000)
+    }
+
+    @Test
+    fun `a discarded recording does not come back when the app ends`() {
+        dictate(6_000)
+        send("DISCARD")
+        val folder = app.filesDir.resolve("recordings")
+        waitUntil { folder.list().orEmpty().any { it.endsWith(".discarded") } }
+        // What the next start of the app sees.
+        val later = RecordingFolder(folder)
+        assertEquals(null, later.takeLeftover(0) { true })
+        assertEquals(emptyList<String>(), folder.list()?.toList())
+    }
+
+    @Test
+    fun `a recording is kept when Android ends the service`() {
+        dictate(6_000)
+        waitUntil { app.filesDir.resolve("recordings").listFiles().orEmpty().any { it.length() > 0 } }
+        service.destroy()
+        assertEquals(DictationState(), state)
+        waitUntil {
+            app.dictation.rescue()
+            notes.isNotEmpty()
+        }
+        assertEquals(listOf("Hello."), notes)
+        assertTrue(state.hasRescued)
+        assertEquals(emptyList<String>(), app.filesDir.resolve("recordings").list()?.toList())
+        service.create()
     }
 
     @Test

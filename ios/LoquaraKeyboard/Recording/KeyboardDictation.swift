@@ -6,8 +6,10 @@ import Observation
 @Observable
 final class KeyboardDictation {
     private(set) var status = DictationStatus()
-    /// Loudness from 0 to 1, `LevelMeter.levelsPerSecond` times a second, newest last.
-    private(set) var levels: [Float] = []
+    /// Loudness from 0 to 1, `LevelMeter.levelsPerSecond` times a second, newest last. Of a long dictation only the
+    /// end.
+    var levels: [Float] { history.recent }
+    private var history = LevelHistory()
     private(set) var isStarting = false
 
     /// What was said, once, if the user finished here and the keyboard did not leave since, with the field in which
@@ -42,7 +44,7 @@ final class KeyboardDictation {
     private var takeID = UUID()
     private var isWorthKeeping = false
     /// What the user may still want back.
-    private var discarded: (take: Take, levels: [Float])?
+    private var discarded: (take: Take, history: LevelHistory)?
     private var forgetting: Task<Void, Never>?
     private let timeToRestore: @MainActor () -> TimeInterval
     private var silence = SilenceDetector()
@@ -98,7 +100,7 @@ final class KeyboardDictation {
         // It may be a slip, so the discarded one is not gone yet.
         forgetting?.cancel()
         status = DictationStatus()
-        levels = []
+        history = LevelHistory()
         silence = SilenceDetector()
         isDismissed = false
         self.document = document
@@ -160,7 +162,7 @@ final class KeyboardDictation {
         take.hold()
         recognition.end()
         forgetDiscarded()
-        discarded = (take, levels)
+        discarded = (take, history)
         status = DictationStatus()
         offerDiscarded()
     }
@@ -181,10 +183,10 @@ final class KeyboardDictation {
     /// Goes on as if the user had finished the dictation instead of discarding it. Nil if it is gone.
     @discardableResult
     func restore(in document: UUID? = nil) -> Task<Void, Never>? {
-        guard status.phase == .idle, !isStarting, let (take, levels) = discarded else { return nil }
+        guard status.phase == .idle, !isStarting, let (take, history) = discarded else { return nil }
         discarded = nil
         forgetting?.cancel()
-        self.levels = levels
+        self.history = history
         self.document = document
         recognition.begin()
         take.restore()
@@ -243,10 +245,13 @@ final class KeyboardDictation {
         return settings.value.activeLanguages.filter { core.catalogue.isReady($0, installed: installed) }
     }
 
-    private func stream(in languages: [String]) -> @Sendable () throws -> SpeechStream {
+    private func stream(in languages: [String]) -> Take.OpenStream {
         let vocabulary = settings.value.vocabulary
         let languages = shared.likeliestFirst(languages)
-        return { [core] in try core.openStream(languages: languages, vocabulary: vocabulary) }
+        return { [core] spoken in
+            let known = languages.filter { $0 == spoken }
+            return try core.openStream(languages: known.isEmpty ? languages : known, vocabulary: vocabulary)
+        }
     }
 
     private func handle(_ event: MicrophoneEvent) {
@@ -322,13 +327,14 @@ final class KeyboardDictation {
         guard id == takeID else { return }
         switch event {
         case .levels(let new):
-            levels += new
+            history.add(new)
             guard !isWorthKeeping, let take, Discarding.canRestore(recorded: take.recording.duration) else { return }
             isWorthKeeping = true
             forgetDiscarded()
             onWorthKeeping()
         case .text(let phrases, _): if status.phrases != phrases { status.phrases = phrases }
         case .advice(let advice): if status.phase == .recording { status.advice = advice }
+        case .room: break
         case .full: finish(isTapped: false)
         }
     }
@@ -341,12 +347,18 @@ final class KeyboardDictation {
 
     private func finish(_ take: Take, isTapped: Bool) async {
         let finishedAt = clock()
+        let spokenLanguages = languages
         let transcript = try? await take.finish()
         MemoryUse.log("after recognition")
         recognition.end()
         // The recording stays, and the app tries again.
         guard let transcript else { return fail(.recognitionFailed) }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty, Discarding.canRestore(recorded: take.recording.duration) {
+            // The app tries again when its language is added.
+            take.recording.setForeign(to: spokenLanguages, now: finishedAt)
+            return fail(.nothingRecognized)
+        }
         guard !text.isEmpty else {
             take.discard()
             return fail(.noSpeech)
@@ -362,7 +374,7 @@ final class KeyboardDictation {
                 createdAt: finishedAt,
                 duration: take.recording.duration,
                 language: transcript.language,
-                trace: VoiceTrace(levels: levels).bars
+                trace: VoiceTrace(levels: history.all).bars
             )
         )
         // Otherwise the recording stays, and the app makes the note later.

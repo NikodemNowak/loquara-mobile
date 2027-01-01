@@ -124,12 +124,18 @@ loquara_stream *loquara_stream_start(
 /**
  * Adds 16 kHz mono samples in [-1, 1], as many as there are. Never waits for the recognition; what
  * it cannot keep up with is kept for later.
- * Returns JSON {"phrases", "tentative", "level", "advice"} or NULL on failure:
+ * Returns JSON {"phrases", "tentative", "level", "advice", "waiting", "parts"} or NULL on failure:
  * - "phrases": new pieces of the text, without spaces around them. They are final.
  * - "tentative": the text after all phrases so far, without spaces around it; "" when there is none.
  *   It replaces the one before and may still change. What became a phrase is no longer in it.
  * - "level": loudness from 0 to 1.
  * - "advice": null, "silent" (the microphone delivers nothing), "tooQuiet", "tooNoisy" or "tooLoud".
+ * - "waiting": seconds of audio kept for later. Whoever reads a long recording from a file should wait
+ *   while this is more than a few seconds, or all of it ends up in memory.
+ * - "parts": finished parts of the text, every few minutes, as {"text", "language", "end"}. A part is
+ *   the same as its phrases, with paragraphs. "end" counts the samples from the beginning of the stream
+ *   up to its end: a new stream can go on from there after a crash. The whole text is all parts and
+ *   what came after them, with empty lines in between.
  */
 char *loquara_stream_push(
     const loquara_stream *stream,
