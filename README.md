@@ -1,10 +1,20 @@
-# Loquara for iOS and Android
+<p align="center"><img src="https://raw.githubusercontent.com/NikodemNowak/loquara/main/native/ui/icons/icon-256.png" width="112" alt=""></p>
 
-Speak anywhere, get text. Private dictation that runs entirely on your own phone.
+<h1 align="center">Loquara for iOS and Android</h1>
+
+<p align="center">Speak anywhere, get text. Private dictation that runs entirely on your own phone.</p>
+
+<p align="center">
+  <a href="https://loquara.app">loquara.app</a> ·
+  <a href="https://github.com/NikodemNowak/loquara">Windows, macOS and Linux</a> ·
+  <a href="LICENSE">Apache-2.0</a>
+</p>
+
+<p align="center"><img src="https://raw.githubusercontent.com/NikodemNowak/loquara/main/docs/loquara.jpg" alt="Loquara on phones, laptops and a monitor, joined by the light of a voice"></p>
 
 Speech is recognized on the device and is never sent anywhere: no account, no ads, no analytics. The internet is used only to download a language, 30–40 MB each. About 75 are available.
 
-**Coming soon.** The apps work and the code is all here; the first release is being finished. · [Loquara for Windows, macOS and Linux](https://github.com/NikodemNowak/loquara)
+**Coming soon.** The apps work and the code is all here; the first release is being finished.
 
 - **Android**: a keyboard that listens, the app with your notes, and a Quick Settings tile.
 - **iOS**: a keyboard that listens, the app with your notes, the Action Button, Control Center and Live Activities. Loquara is not in the App Store; build it yourself or sideload the unsigned IPA.
