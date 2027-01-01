@@ -356,7 +356,7 @@ final class KeyboardDictation {
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty, Discarding.canRestore(recorded: take.recording.duration) {
             // The app tries again when its language is added.
-            take.recording.setForeign(to: spokenLanguages, now: finishedAt)
+            take.recording.setForeign(to: spokenLanguages)
             return fail(.nothingRecognized)
         }
         guard !text.isEmpty else {

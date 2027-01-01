@@ -14,8 +14,8 @@ android {
         applicationId = "io.loquara.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.4.9"
+        versionCode = 11
+        versionName = "0.15.0"
 
         testInstrumentationRunner = "io.loquara.mobile.StrictRunner"
 
