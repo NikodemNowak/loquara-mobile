@@ -7,7 +7,7 @@ sdk="${ANDROID_HOME:?}"
 dexdump=$(find "$sdk/build-tools" -name 'dexdump' -o -name 'dexdump.exe' | sort -V | tail -1)
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-unzip -q -o "$1" '*.dex' -d "$folder"
+unzip -q -o "$1" -d "$folder"
 
 found=$(find "$folder" -name '*.dex' -exec "$dexdump" {} \; | awk '
   /Class descriptor/ { inside = /Lio\/loquara\/mobile\/speech\/DownloadProgress;/ }
