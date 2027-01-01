@@ -39,15 +39,15 @@ struct RootView: View {
                 levels: levels,
                 startedFromKeyboard: startedFromKeyboard
             )
-                .navigationDestination(for: Screen.self) { screen in
-                    switch screen {
-                    case .note(let id): NoteView(id: id)
-                    case .settings: SettingsView()
-                    case .languages: LanguagesView()
-                    case .vocabulary: VocabularyView()
-                    case .anywhere: AnywhereView()
-                    }
+            .navigationDestination(for: Screen.self) { screen in
+                switch screen {
+                case .note(let id): NoteView(id: id)
+                case .settings: SettingsView()
+                case .languages: LanguagesView()
+                case .vocabulary: VocabularyView()
+                case .anywhere: AnywhereView()
                 }
+            }
         }
     }
 
