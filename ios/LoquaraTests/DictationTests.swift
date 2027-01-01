@@ -24,6 +24,7 @@ final class DictationTests: XCTestCase {
         signal: signal,
         recordings: recordings,
         copy: { [unowned self] in copied.append($0) },
+        patience: .zero,
         clock: { [unowned self] in now }
     )
 
@@ -48,6 +49,28 @@ final class DictationTests: XCTestCase {
         XCTAssertTrue(condition())
     }
 
+    func testTextThatCameIntoItsFieldIsNotCopied() async {
+        core.transcript = Transcript(text: "Hello.", language: "en")
+        let field = TextTarget(document: UUID())
+        shared.pending.expect(field)
+        await dictate()
+        XCTAssertEqual(shared.pending.take(at: field, now: now), "Hello.")
+        await dictation.copyIfWaiting()
+        XCTAssertEqual(copied, [])
+        XCTAssertFalse(dictation.state.isCopied)
+    }
+
+    func testTextThatDidNotGetIntoItsFieldIsCopied() async {
+        core.transcript = Transcript(text: "Hello.", language: "en")
+        shared.pending.expect(TextTarget(document: UUID()))
+        await dictate()
+        XCTAssertEqual(copied, [])
+        for _ in 0..<2 { await dictation.copyIfWaiting() }
+        XCTAssertEqual(copied, ["Hello."])
+        XCTAssertTrue(dictation.state.isCopied)
+        XCTAssertTrue(shared.pending.isWaiting(now: now), "the user can still paste it")
+    }
+
     func testSpeechBecomesACopiedNote() async throws {
         core.transcript = Transcript(text: " Cześć. ", language: "pl")
         settings.update { $0.withTerm("Łucja") }
@@ -65,7 +88,7 @@ final class DictationTests: XCTestCase {
         let trace = VoiceTrace(levels: dictation.levels)
         let note = Note(id: 1, text: "Cześć.", createdAt: now, duration: 2, language: "pl", trace: trace)
         XCTAssertEqual(notes.notes, [note])
-        XCTAssertEqual(dictation.state, DictationState(lastNote: note))
+        XCTAssertEqual(dictation.state, DictationState(lastNote: note, isCopied: true))
         XCTAssertEqual(copied, ["Cześć."])
         XCTAssertEqual(core.heardLanguages, ["pl", "en"])
         XCTAssertEqual(core.heardVocabulary, ["Łucja"])

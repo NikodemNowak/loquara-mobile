@@ -79,7 +79,7 @@ private struct Headline: View {
         case .recording where state.isPaused: localized("record_ios_paused")
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
-        case .done: localized(SettingsStore.saved.copyNotes ? "record_copied" : "record_finish")
+        case .done: localized(state.isCopied ? "record_copied" : "record_finish")
         case .failed, .discarded: "Loquara"
         }
     }

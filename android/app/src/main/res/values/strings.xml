@@ -56,8 +56,8 @@
     <string name="vocabulary_add">Add a word or name</string>
     <string name="vocabulary_remove">Remove %1$s</string>
     <string name="settings_title">Settings</string>
-    <string name="settings_copy">Copy every note</string>
-    <string name="settings_copy_body">New text goes straight to the clipboard.</string>
+    <string name="settings_copy">Copy new notes</string>
+    <string name="settings_copy_body">Text that the keyboard has inserted is not copied.</string>
     <string name="settings_app_language">App language</string>
     <string name="settings_export">Export notes</string>
     <string name="settings_delete_all">Delete all notes</string>
@@ -88,9 +88,10 @@
     <string name="keyboard_switch">Previous keyboard</string>
     <string name="keyboard_paste">Paste</string>
     <string name="keyboard_style">Text style</string>
+    <string name="keyboard_android_password">Passwords are not for dictating.</string>
     <string name="notification_channel">Dictation</string>
     <string name="notification_listening">Loquara is listening</string>
-    <string name="notification_body">The text will be copied and saved as a note.</string>
+    <string name="notification_body">The text will be saved as a note.</string>
     <string name="tile_label">Dictate</string>
     <string name="error_microphone_denied">Loquara is not allowed to use the microphone. You can change this in the phone’s settings.</string>
     <string name="error_microphone_blocked">The phone blocked the microphone in the background. Tap the microphone here instead.</string>

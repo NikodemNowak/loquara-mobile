@@ -43,7 +43,7 @@ final class AppModel {
             shared: state,
             signal: .group,
             recordings: .app,
-            copy: { UIPasteboard.general.string = $0 }
+            copy: { UIPasteboard.general.copyByItself($0) }
         )
         recording = DictationController(
             dictation: dictation,

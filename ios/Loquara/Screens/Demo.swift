@@ -90,7 +90,7 @@
             state.phase = .transcribing
             try? await Task.sleep(for: .milliseconds(200))
             let note = Note(text: TextPieces.join(Self.phrases), createdAt: .now, duration: 7, language: "pl")
-            state = DictationState(lastNote: try? AppModel.shared.notes.add(note))
+            state = DictationState(lastNote: try? AppModel.shared.notes.add(note), isCopied: true)
         }
 
         private func showActivity(_ name: String) async {
@@ -99,7 +99,7 @@
                 switch name {
                 case "activityPaused": .init(stage: .recording, isPaused: true)
                 case "activityTranscribing": .init(stage: .transcribing)
-                case "activityDone": .init(stage: .done, text: Self.notes[0])
+                case "activityDone": .init(stage: .done, text: Self.notes[0], isCopied: true)
                 case "activityDiscarded": .init(stage: .discarded, text: localized("record_discarded"))
                 default: .init(stage: .recording)
                 }

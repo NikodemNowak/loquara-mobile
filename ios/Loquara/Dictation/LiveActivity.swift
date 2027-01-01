@@ -113,13 +113,14 @@ final class LiveActivity {
     ) -> ActivityContent<DictationActivity.ContentState> {
         if let error = state.error { return content(.failed, error.message, standsByUntil: standsByUntil) }
         let preview = String((state.lastNote?.text ?? "").prefix(Self.previewLength))
-        return content(.done, preview, standsByUntil: standsByUntil)
+        return content(.done, preview, isCopied: state.isCopied, standsByUntil: standsByUntil)
     }
 
     private func content(
         _ stage: DictationActivity.Stage,
         _ text: String = "",
         isPaused: Bool = false,
+        isCopied: Bool = false,
         standsByUntil: Date? = nil
     ) -> ActivityContent<DictationActivity.ContentState> {
         let state = DictationActivity.ContentState(
@@ -127,6 +128,7 @@ final class LiveActivity {
             text: text,
             startedAt: startedAt,
             isPaused: isPaused,
+            isCopied: isCopied,
             standsByUntil: standsByUntil
         )
         return ActivityContent(state: state, staleDate: nil)

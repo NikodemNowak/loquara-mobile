@@ -41,13 +41,14 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
     val deleted = actions.deleted
     val download = settings.languages.firstNotNullOfOrNull { app.packs.downloadOf(it, packs) }
     when {
-        state.error != null -> ErrorNotice(app, state.error, onAddLanguage)
-
+        // Goes by itself, the error does not.
         state.canRestore -> Notice(stringResource(R.string.record_discarded)) {
             TextAction(stringResource(R.string.record_restore), Modifier.padding(end = 14.dp)) {
                 DictationService.restore(context)
             }
         }
+
+        state.error != null -> ErrorNotice(app, state.error, onAddLanguage)
 
         deleted != null -> {
             LaunchedEffect(deleted) {

@@ -49,7 +49,7 @@ import io.loquara.mobile.ui.theme.Theme
  * threw it away. So a second tap on the cross does not start the next dictation.
  */
 @Composable
-fun VoiceStrip(app: LoquaraApp, onDictate: () -> Unit, modifier: Modifier = Modifier) {
+fun VoiceStrip(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state by app.dictation.state.collectAsStateWithLifecycle()
     val isRecording = state.phase == Phase.Recording
@@ -68,12 +68,13 @@ fun VoiceStrip(app: LoquaraApp, onDictate: () -> Unit, modifier: Modifier = Modi
             // Once the cross and the voice are out of the way.
             fadeIn(tween(200, delayMillis = 200)),
             fadeOut()
-        ) { Discarded { DictationService.restore(context) } }
+        ) { Discarded(actions.onRestore) }
         DictateCapsule(
             state.phase,
+            isEnabled = isRecording || state.phase == Phase.Idle && !isPassword,
             isRound = state.phase != Phase.Idle || state.canRestore,
             Modifier.align(Alignment.CenterEnd),
-            onDictate
+            actions.onDictate
         )
     }
 }
@@ -87,7 +88,13 @@ private fun Discarded(onRestore: () -> Unit) = Row(verticalAlignment = Alignment
 }
 
 @Composable
-private fun DictateCapsule(phase: Phase, isRound: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun DictateCapsule(
+    phase: Phase,
+    isEnabled: Boolean,
+    isRound: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
     val look = Theme.look
     val round by animateFloatAsState(if (isRound) 1f else 0f, tween(260), label = "capsule")
     val busy by animateFloatAsState(if (phase == Phase.Idle) 0f else 1f, tween(260), label = "sign")
@@ -100,10 +107,10 @@ private fun DictateCapsule(phase: Phase, isRound: Boolean, modifier: Modifier, o
                 layout(width, placeable.height) { placeable.place(0, 0) }
             }
             .height(CAPSULE)
-            .pressable(enabled = phase != Phase.Transcribing, onClick = onClick)
+            .pressable(enabled = isEnabled, onClick = onClick)
             // Not beside the words below: a reader would get the label as a separate node that never changes.
             .clearAndSetSemantics { contentDescription = label }
-            .alpha(if (phase == Phase.Transcribing) 0.4f else 1f)
+            .alpha(if (isEnabled) 1f else 0.4f)
             .background(look.text, CircleShape),
         Alignment.Center
     ) {

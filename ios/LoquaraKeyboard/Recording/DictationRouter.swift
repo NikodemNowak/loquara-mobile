@@ -36,8 +36,9 @@ final class DictationRouter {
         self.shared = shared
         self.host = host
         self.patience = patience
-        dictation.onText = { [weak self] in self?.host?.insertDictated($0) }
+        dictation.onText = { [weak self] in self?.insert($0, in: $1) ?? false }
         dictation.onUnavailable = { [weak self] in self?.recordInApp() }
+        dictation.onWorthKeeping = { [weak self] in self?.forgetDiscardedInApp() }
     }
 
     func onAppear() {
@@ -58,7 +59,7 @@ final class DictationRouter {
         guard !dictation.isStarting, asking == nil else { return }
         switch model.status.phase {
         case .recording where dictation.status.phase == .recording:
-            dictation.finish(isTapped: true)
+            dictation.finish(isTapped: true, in: host?.document)
         case .recording:
             // It may have started anywhere, but the text is wanted here.
             if let id = model.status.id { shared.orders.finish(id, for: here) }
@@ -109,6 +110,13 @@ final class DictationRouter {
         return text != nil
     }
 
+    /// The cursor may be in another field by now.
+    private func insert(_ text: String, in document: UUID?) -> Bool {
+        guard let host, TextTarget(keyboard: appearance, document: document).matches(here) else { return false }
+        host.insertDictated(text)
+        return true
+    }
+
     private var here: TextTarget { TextTarget(keyboard: appearance, document: host?.document) }
 
     private var isAppRecording: Bool {
@@ -117,7 +125,6 @@ final class DictationRouter {
     }
 
     private func start() {
-        forgetDiscarded()
         guard model.appStatus.isStandingBy else { return startWithoutStandby() }
         leaveRequest()
         DarwinNotification.startRequested.post()
@@ -130,9 +137,9 @@ final class DictationRouter {
         }
     }
 
-    /// The next dictation begins, so the last one is gone for good.
-    private func forgetDiscarded() {
-        dictation.forgetDiscarded()
+    /// The dictation here is no slip, so the last one is gone for good.
+    private func forgetDiscardedInApp() {
+        model.refresh()
         guard model.appStatus.restorableUntil != nil, let id = model.appStatus.id else { return }
         // Otherwise the app has not even seen the first order yet.
         guard !shared.orders.isDiscarded(id) else { return }

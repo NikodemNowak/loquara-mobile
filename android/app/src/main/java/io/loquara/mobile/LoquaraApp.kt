@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.PersistableBundle
 import io.loquara.mobile.dictation.Dictation
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.notes.NoteStore
@@ -29,7 +30,7 @@ open class LoquaraApp : Application() {
     /** One thread, so changes reach the database in order. */
     val notes by lazy { NoteStore(this, CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))) }
     val packs by lazy { LanguagePacks(core, settings, background) }
-    val dictation by lazy { Dictation(core, packs, settings, notes, ::copy) }
+    val dictation by lazy { Dictation(core, packs, settings, notes, ::copyByItself) }
 
     override fun onCreate() {
         super.onCreate()
@@ -37,8 +38,16 @@ open class LoquaraApp : Application() {
         packs.downloadMissing()
     }
 
-    fun copy(text: String) =
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Loquara", text))
+    fun copy(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("Loquara", text))
+
+    /** Nobody asked for this copy, so Android does not show the words on the screen, and keyboards do not keep them. */
+    fun copyByItself(text: String) {
+        val clip = ClipData.newPlainText("Loquara", text)
+        clip.description.extras = PersistableBundle().apply { putBoolean(IS_SENSITIVE, true) }
+        clipboard.setPrimaryClip(clip)
+    }
+
+    private val clipboard get() = getSystemService(ClipboardManager::class.java)
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -46,6 +55,11 @@ open class LoquaraApp : Application() {
         if (level >= TRIM_MEMORY_BACKGROUND && dictation.state.value.phase == Phase.Idle) {
             background.launch { core.unload() }
         }
+    }
+
+    private companion object {
+        /** ClipDescription.EXTRA_IS_SENSITIVE, which has a name only since Android 13. */
+        const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
     }
 }
 

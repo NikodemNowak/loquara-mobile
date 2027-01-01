@@ -32,11 +32,15 @@ final class KeyboardDictationTests: XCTestCase {
                 availableMemory: { [unowned self] in memory }
             ),
             copy: { [unowned self] in copied.append($0) },
+            copyPatience: .zero,
             maxSamples: maxSamples,
             timeToRestore: { [unowned self] in timeToRestore },
             clock: { Date(timeIntervalSince1970: 5) }
         )
-        dictation.onText = { [unowned self] in inserted.append($0) }
+        dictation.onText = { [unowned self] text, _ in
+            inserted.append(text)
+            return true
+        }
         dictation.onUnavailable = { [unowned self] in appRequests += 1 }
         return dictation
     }
@@ -62,13 +66,13 @@ final class KeyboardDictationTests: XCTestCase {
         for _ in 0..<100 where dictation.levels.count < 30 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(dictation.levels.count, 30)
         let task = dictation.finish(isTapped: true)
-        XCTAssertFalse(microphone.isOn)
         XCTAssertEqual(dictation.status.phase, .transcribing)
         XCTAssertNil(dictation.finish(isTapped: true))
         await task?.value
+        XCTAssertFalse(microphone.isOn)
 
         XCTAssertEqual(inserted, ["Cześć."])
-        XCTAssertEqual(copied, ["Cześć."])
+        XCTAssertEqual(copied, [])
         XCTAssertEqual(shared.lastNote, "Cześć.")
         XCTAssertEqual(core.heard, 30 * 533)
         XCTAssertEqual(dictation.status, DictationStatus())
@@ -121,12 +125,69 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertNil(dictation.restore())
     }
 
-    func testNextDictationReplacesTheDiscardedOne() async throws {
+    func testNextLongDictationReplacesTheDiscardedOne() async throws {
+        try await recordForLong()
+        dictation.discard()
+        record(80_000)
+        for _ in 0..<100 where dictation.levels.count < 150 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(dictation.restore(), "not while the user speaks")
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertNil(dictation.status.restorableUntil)
+        XCTAssertNil(dictation.restore())
+        XCTAssertEqual(takeNotes(), ["Cześć."])
+    }
+
+    func testASlipDoesNotEndTheTimeToRestore() async throws {
         try await recordForLong()
         dictation.discard()
         record(500)
-        XCTAssertNil(dictation.restore())
-        XCTAssertEqual(dictation.status.phase, .recording)
+        XCTAssertNil(dictation.status.restorableUntil)
+        dictation.discard()
+        XCTAssertNotNil(dictation.status.restorableUntil)
+        record(500)
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertNotNil(dictation.status.restorableUntil)
+        await dictation.restore(in: field.document)?.value
+        XCTAssertEqual(core.heard, 80_000)
+        XCTAssertEqual(takeNotes(), ["Cześć.", "Cześć."])
+    }
+
+    func testTheLastWordIsStillHeardAfterTheTap() async {
+        record(1_000)
+        let finishing = dictation.finish(isTapped: true)
+        XCTAssertEqual(dictation.status.phase, .transcribing)
+        microphone.onEvent(.samples([Float](repeating: 0.25, count: 500)))
+        await finishing?.value
+        XCTAssertEqual(core.heard, 1_500)
+        XCTAssertFalse(microphone.isOn)
+    }
+
+    func testLeavingTheScreenAfterTheTapWaitsForTheNote() async {
+        record()
+        dictation.finish(isTapped: true)
+        await dictation.dismiss()
+        XCTAssertFalse(microphone.isOn)
+        XCTAssertEqual(inserted, [], "there is no field")
+        XCTAssertEqual(takeNotes(), ["Cześć."])
+        XCTAssertEqual(core.unloads, 1)
+    }
+
+    func testTextThatCameIntoItsFieldIsNotCopied() async {
+        record()
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertEqual(inserted, ["Cześć."])
+        XCTAssertEqual(copied, [])
+    }
+
+    func testTheSoundStaysWhenTheNoteCannotBeSaved() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Stands in for a phone without space.
+        try Data().write(to: inbox.folder)
+        record()
+        await dictation.finish(isTapped: true)?.value
+        XCTAssertEqual(inserted, ["Cześć."])
+        XCTAssertEqual(recordings.ids.count, 1, "the app makes the note later")
+        XCTAssertEqual(dictation.status.error, .notSaved)
     }
 
     func testLeavingTheScreenForgetsTheDiscardedOne() async throws {
@@ -161,6 +222,7 @@ final class KeyboardDictationTests: XCTestCase {
         record()
         await dictation.dismiss()
         XCTAssertFalse(microphone.isOn)
+        XCTAssertEqual(copied, ["Cześć."])
         XCTAssertEqual(inserted, [], "there is no field")
         let soon = Date(timeIntervalSince1970: 6)
         XCTAssertEqual(shared.pending.take(at: field, now: soon), "Cześć.", "the keyboard may be back")

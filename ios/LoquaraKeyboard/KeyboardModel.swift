@@ -12,7 +12,12 @@ final class KeyboardModel {
     private static let levelPatience: Duration = .milliseconds(500)
 
     /// The keyboard's own dictation, or the one that runs in the app.
-    var status: DictationStatus { dictation.status == DictationStatus() ? appStatus : dictation.status }
+    var status: DictationStatus {
+        let here = dictation.status
+        // What is left of an older dictation here must not hide a running one there.
+        let isOverHere = here.phase == .idle && appStatus.phase != .idle
+        return isOverHere || here == DictationStatus() ? appStatus : here
+    }
     /// Loudness of the running recording from 0 to 1, about 30 times a second, newest last. Empty while
     /// nothing is heard.
     var levels: [Float] { dictation.status.phase == .recording ? dictation.levels : appLevels }

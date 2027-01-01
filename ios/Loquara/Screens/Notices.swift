@@ -6,12 +6,13 @@ struct Notices: View {
     let state: DictationState
 
     var body: some View {
-        if let error = state.error {
-            ErrorNotice(error: error)
-        } else if state.restorableUntil != nil {
+        // Goes by itself, the error does not.
+        if state.restorableUntil != nil {
             Notice(text: localized("record_discarded")) {
                 Button(localized("record_restore")) { app.recording.restore() }
             }
+        } else if let error = state.error {
+            ErrorNotice(error: error)
         } else if let deleted = app.deletedNote {
             Notice(text: localized("notes_deleted")) {
                 Button(localized("common_undo")) { app.restoreDeletedNote() }

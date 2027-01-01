@@ -19,6 +19,8 @@ struct DictationActivity: ActivityAttributes {
         var isPaused = false
         /// Somebody speaks.
         var isHeard = false
+        /// The text went to the clipboard by itself.
+        var isCopied = false
         /// The microphone stays open until then. `EndStandbyIntent` closes it earlier.
         var standsByUntil: Date?
     }

@@ -28,11 +28,15 @@ final class DictationController {
     private let trustsURLs: @MainActor () -> Bool
     private let isActive: @MainActor () -> Bool
     private let timeToRestore: @MainActor () -> TimeInterval
+    /// How long to go on listening: people tap Done while they still say the last word.
+    private let tail: Duration
     private let clock: () -> Date
     /// The user gave up while the dictation was starting.
     private var isDiscarded = false
     /// Of the dictation that starts or runs.
     private var id = UUID()
+    /// Another app or a call holds the microphone.
+    private var isInterrupted = false
     private var watch = AdviceWatch()
     private var standby: Task<Void, Never>?
     /// Until a discarded dictation is gone for good.
@@ -50,6 +54,7 @@ final class DictationController {
         trustsURLs: @escaping @MainActor () -> Bool = { false },
         isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         timeToRestore: @escaping @MainActor () -> TimeInterval = { Discarding.timeToRestore },
+        tail: Duration = .milliseconds(250),
         clock: @escaping () -> Date = { .now }
     ) {
         self.dictation = dictation
@@ -61,6 +66,7 @@ final class DictationController {
         self.trustsURLs = trustsURLs
         self.isActive = isActive
         self.timeToRestore = timeToRestore
+        self.tail = tail
         self.clock = clock
         microphone.onPaused = { [weak self] in self?.onPaused($0) }
         microphone.beforeResuming = { [weak self] in self?.obeyKeyboard() }
@@ -187,9 +193,10 @@ final class DictationController {
         let requestedAt = ContinuousClock.now
         isStarting = true
         isDiscarded = false
+        isInterrupted = false
         // Its activity stays for this one, as iOS allows no new one in the background.
         regret?.cancel()
-        dictation.forgetDiscarded()
+        dictation.withdrawOffer()
         id = request?.id ?? UUID()
         standby?.cancel()
         defer { isStarting = false }
@@ -227,10 +234,11 @@ final class DictationController {
     private var isAbandoned: Bool { isDiscarded || shared.orders.isDiscarded(id) }
 
     private func abandonStart() -> Bool {
+        isDiscarded = true
         microphone.stop()
         dictation.discard()
         standsByUntil = nil
-        activity?.discard()
+        if !offerAgain() { activity?.discard() }
         return false
     }
 
@@ -246,19 +254,27 @@ final class DictationController {
         let requestedAt = ContinuousClock.now
         // Without the running microphone iOS would suspend the app before it is done.
         let time = BackgroundTask("transcribe")
-        let standsBy = releaseMicrophone()
+        // Nobody hears the user during a pause, and the microphone must not come back.
+        let isPaused = isInterrupted
+        if isPaused { microphone.stop() }
         dictation.onTranscribing()
-        return transcribe(standsBy: standsBy, since: requestedAt, time)
+        return transcribe(since: requestedAt, time) { [self] in
+            if isPaused { return false }
+            try? await Task.sleep(for: tail)
+            return releaseMicrophone()
+        }
     }
 
+    /// `hearTheEnd` returns whether the microphone stays open.
     private func transcribe(
-        standsBy: Bool,
         since requestedAt: ContinuousClock.Instant,
-        _ time: BackgroundTask
+        _ time: BackgroundTask,
+        hearTheEnd: @escaping @MainActor () async -> Bool
     ) -> Task<Void, Never> {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         return Task {
             await activity?.showTranscribing()
+            let standsBy = await hearTheEnd()
             await dictation.finish()
             Self.log("Done to text", since: requestedAt)
             let succeeded = dictation.state.error == nil
@@ -271,6 +287,8 @@ final class DictationController {
                 await activity?.finish(dictation.state)
                 if !isActive() { await dictation.unloadIfIdle() }
             }
+            offerAgain()
+            await dictation.copyIfWaiting()
             time.end()
         }
     }
@@ -288,15 +306,33 @@ final class DictationController {
         let isLate = orderedAt.map { Date.now.timeIntervalSince($0) > time } ?? false
         microphone.stop()
         dictation.discard(restorableUntil: isLate ? nil : clock() + time)
-        if dictation.state.restorableUntil != nil { waitForRegret(time) } else { activity?.discard() }
+        if isLate { dictation.forgetDiscarded() }
+        if dictation.state.restorableUntil != nil {
+            waitForRegret(time)
+        } else if !offerAgain() {
+            activity?.discard()
+        }
+    }
+
+    /// The dictation after the discarded one was a slip or a few words, so all of the time to restore begins anew.
+    /// False if there is nothing to restore.
+    @discardableResult
+    private func offerAgain() -> Bool {
+        let time = timeToRestore()
+        guard let old = dictation.offerAgain(until: clock() + time) else { return false }
+        id = old
+        waitForRegret(time)
+        return true
     }
 
     private func waitForRegret(_ seconds: TimeInterval) {
         // Without the running microphone iOS would suspend the app.
         let time = BackgroundTask("discarded")
+        regret?.cancel()
         regret = Task {
             defer { time.end() }
-            if !Task.isCancelled { await activity?.showDiscarded() }
+            // A standby shows that the microphone is open.
+            if !Task.isCancelled, standsByUntil == nil { await activity?.showDiscarded() }
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             forgetDiscarded()
@@ -304,8 +340,8 @@ final class DictationController {
         }
     }
 
-    /// Goes on as if the user had finished the dictation instead of discarding it. The microphone is off, so there
-    /// is none to keep open.
+    /// Goes on as if the user had finished the dictation instead of discarding it. The microphone stays as it is: off,
+    /// or standing by.
     @discardableResult
     func restore() -> Task<Void, Never>? {
         guard !isStarting, dictation.restore() else { return nil }
@@ -314,14 +350,13 @@ final class DictationController {
         regret?.cancel()
         // Without an order the text stays with the field where dictation started.
         if let target = shared.orders.finishTarget(id) { shared.pending.expect(target) }
-        return transcribe(standsBy: false, since: requestedAt, time)
+        return transcribe(since: requestedAt, time) { [self] in standsByUntil != nil }
     }
 
     private func forgetDiscarded() {
-        guard dictation.state.restorableUntil != nil else { return }
+        guard dictation.forgetDiscarded() else { return }
         regret?.cancel()
-        dictation.forgetDiscarded()
-        activity?.discard()
+        if dictation.state.phase == .idle, !isStarting, standsByUntil == nil { activity?.discard() }
     }
 
     func endStandby() {
@@ -361,7 +396,7 @@ final class DictationController {
     /// Keeps the microphone open if the next dictation is likely to come from the keyboard too.
     private func releaseMicrophone() -> Bool {
         let minutes = settings.value.standbyMinutes
-        guard minutes > 0, shared.pending.expected != nil, !dictation.state.isPaused else {
+        guard minutes > 0, shared.pending.expected != nil, !isInterrupted else {
             microphone.stop()
             return false
         }
@@ -375,6 +410,7 @@ final class DictationController {
     }
 
     private func onPaused(_ isPaused: Bool) {
+        isInterrupted = isPaused
         guard dictation.state.phase == .recording else { return endStandby() }
         dictation.onPaused(isPaused)
         Task { await activity?.showPaused(isPaused) }
@@ -389,7 +425,7 @@ final class DictationController {
     private func fail(_ error: DictationError) -> Bool {
         dictation.fail(error)
         endStandby()
-        activity?.discard()
+        if !offerAgain() { activity?.discard() }
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         return false
     }

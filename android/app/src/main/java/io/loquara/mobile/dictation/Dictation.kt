@@ -44,6 +44,7 @@ enum class DictationError(@StringRes val message: Int) {
  * @property tentative what follows them and may still change
  * @property error why the last dictation failed, until dismissed or the next one starts
  * @property lastNote the note made by the last dictation
+ * @property isCopied whether that note went to the clipboard by itself
  * @property canRestore the last dictation was thrown away, but can still be brought back
  */
 data class DictationState(
@@ -54,6 +55,7 @@ data class DictationState(
     val advice: SoundAdvice? = null,
     val error: DictationError? = null,
     val lastNote: Note? = null,
+    val isCopied: Boolean = false,
     val canRestore: Boolean = false
 )
 
@@ -79,8 +81,10 @@ class Dictation(
     @Volatile
     private var live: LiveText? = null
 
-    /** As it was when the user threw it away. */
-    private var discarded = DictationState()
+    /** What the user threw away, as it was then. */
+    private class Discarded(val state: DictationState, val levels: List<Float>, val target: Any?)
+
+    private var discarded: Discarded? = null
 
     /** Text for the keyboard to insert. */
     val pending = PendingText()
@@ -100,19 +104,34 @@ class Dictation(
     }
 
     fun onDiscarded(canRestore: Boolean = false) {
-        discarded = if (canRestore) current.value else DictationState()
+        if (canRestore) discarded = Discarded(current.value, synchronized(levels) { levels.toList() }, pending.target)
         current.value = DictationState(canRestore = canRestore)
     }
 
+    /** The user wants it back in another field, [target]. */
+    fun redirectDiscarded(target: Any) {
+        discarded = discarded?.let { Discarded(it.state, it.levels, target) }
+    }
+
+    /** The user may want it back after all: what they did next is over. */
+    fun onOffered() = current.update { it.copy(canRestore = true) }
+
     /** From here on it goes the way of any finished dictation. */
     fun onRestored() {
-        current.value = discarded
+        val restored = discarded ?: return
+        discarded = null
+        synchronized(levels) {
+            levels.clear()
+            levels += restored.levels
+        }
+        pending.expect(restored.target)
+        current.value = restored.state
         onTranscribing()
     }
 
     /** Nobody wanted it back. */
     fun onGone() {
-        discarded = DictationState()
+        discarded = null
         current.update { it.copy(canRestore = false) }
     }
 
@@ -135,7 +154,7 @@ class Dictation(
     }
 
     fun fail(error: DictationError) {
-        current.value = DictationState(error = error)
+        current.update { DictationState(error = error, canRestore = it.canRestore) }
     }
 
     fun dismissError() = current.update { it.copy(error = null) }
@@ -179,9 +198,22 @@ class Dictation(
                 trace = VoiceTrace.of(synchronized(levels) { levels.toList() })
             )
         )
-        if (settings.settings.value.copyNotes) copy(text)
+        val hasField = pending.target != null
         pending.offer(note.id, text, clock())
-        current.value = DictationState(lastNote = note)
+        current.value = DictationState(lastNote = note, isCopied = !hasField && copyByItself(text))
+    }
+
+    /** Text that could not get into its field goes to the clipboard after all. */
+    fun onFieldTried() {
+        val note = current.value.lastNote ?: return
+        if (current.value.isCopied || !pending.isWaiting.value || !copyByItself(note.text)) return
+        current.update { if (it.lastNote == note) it.copy(isCopied = true) else it }
+    }
+
+    private fun copyByItself(text: String): Boolean {
+        val isWanted = settings.settings.value.copyNotes
+        if (isWanted) copy(text)
+        return isWanted
     }
 
     companion object {

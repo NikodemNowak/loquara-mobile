@@ -10,11 +10,13 @@ final class KeyboardDictation {
     private(set) var levels: [Float] = []
     private(set) var isStarting = false
 
-    /// What was said, once, if the user finished here and the keyboard did not leave since. Otherwise the
-    /// text becomes a `PendingText`.
-    @ObservationIgnored var onText: (String) -> Void = { _ in }
+    /// What was said, once, if the user finished here and the keyboard did not leave since, with the field in which
+    /// they did. False if the text has no place there any more, so that it becomes a `PendingText`.
+    @ObservationIgnored var onText: (String, UUID?) -> Bool = { _, _ in false }
     /// The microphone does not work here, so the app has to record.
     @ObservationIgnored var onUnavailable: () -> Void = {}
+    /// The dictation is no slip, so nobody wants an earlier one back.
+    @ObservationIgnored var onWorthKeeping: () -> Void = {}
 
     private let core: SpeechCore
     private let microphone: KeyboardMicrophone
@@ -23,17 +25,24 @@ final class KeyboardDictation {
     private let inbox: NoteInbox
     private let recordings: RecordingFolder
     private let copy: (String) -> Void
+    /// How long this keyboard or its successor may take to insert the text.
+    private let copyPatience: Duration
     private let recognition: RecognitionGuard
     private let maxSamples: Int
     /// How long the first sound may take before the app records instead.
     private let patience: Duration
     private var waiting: Task<Void, Never>?
+    /// How long to go on listening: people tap Done while they still say the last word.
+    private let tail: Duration
+    private var listening: Task<Void, Never>?
+    private var finishing: Task<Void, Never>?
     private let clock: () -> Date
     private let worker = Worker("recognition")
     private var take: Take?
     private var takeID = UUID()
+    private var isWorthKeeping = false
     /// What the user may still want back.
-    private var discarded: Take?
+    private var discarded: (take: Take, levels: [Float])?
     private var forgetting: Task<Void, Never>?
     private let timeToRestore: @MainActor () -> TimeInterval
     private var silence = SilenceDetector()
@@ -51,8 +60,10 @@ final class KeyboardDictation {
         recordings: RecordingFolder,
         recognition: RecognitionGuard,
         copy: @escaping (String) -> Void,
+        copyPatience: Duration = .seconds(1),
         maxSamples: Int = Take.maxSamples,
         patience: Duration = .seconds(3),
+        tail: Duration = .milliseconds(250),
         timeToRestore: @escaping @MainActor () -> TimeInterval = { Discarding.timeToRestore },
         clock: @escaping () -> Date = { .now }
     ) {
@@ -64,8 +75,10 @@ final class KeyboardDictation {
         self.recordings = recordings
         self.recognition = recognition
         self.copy = copy
+        self.copyPatience = copyPatience
         self.maxSamples = maxSamples
         self.patience = patience
+        self.tail = tail
         self.timeToRestore = timeToRestore
         self.clock = clock
         microphone.onEvent = { [weak self] in self?.handle($0) }
@@ -74,7 +87,6 @@ final class KeyboardDictation {
     /// False when the app has to record instead. `document` is the field that waits for the text.
     func start(in document: UUID? = nil) -> Bool {
         guard status.phase == .idle, !isStarting else { return true }
-        forgetDiscarded()
         languages = usableLanguages()
         guard !isMicrophoneBroken, recognition.isAllowed, !languages.isEmpty else {
             Diary.note(
@@ -83,6 +95,8 @@ final class KeyboardDictation {
             )
             return false
         }
+        // It may be a slip, so the discarded one is not gone yet.
+        forgetting?.cancel()
         status = DictationStatus()
         levels = []
         silence = SilenceDetector()
@@ -106,14 +120,33 @@ final class KeyboardDictation {
         }
     }
 
-    /// `isTapped` when the user wants the text right here.
+    /// `isTapped` when the user wants the text right here, in `document`.
     @discardableResult
-    func finish(isTapped: Bool) -> Task<Void, Never>? {
-        guard status.phase == .recording, let take = close() else { return nil }
-        microphone.stop()
+    func finish(isTapped: Bool, in document: UUID? = nil) -> Task<Void, Never>? {
+        guard status.phase == .recording, let take else { return nil }
+        if let document { self.document = document }
         status.phase = .transcribing
         status.advice = nil
-        return Task { await finish(take, isTapped: isTapped) }
+        listening = nil
+        if isTapped {
+            listening = Task { [tail] in _ = try? await Task.sleep(for: tail) }
+        } else {
+            endRecording()
+        }
+        let finishing = Task { [listening] in
+            if let listening {
+                await listening.value
+                endRecording()
+            }
+            await deliver(take, isTapped: isTapped)
+        }
+        self.finishing = finishing
+        return finishing
+    }
+
+    private func endRecording() {
+        microphone.stop()
+        _ = close()
     }
 
     /// A long recording can be brought back for a moment.
@@ -126,9 +159,19 @@ final class KeyboardDictation {
         _ = close()
         take.hold()
         recognition.end()
-        discarded = take
+        forgetDiscarded()
+        discarded = (take, levels)
+        status = DictationStatus()
+        offerDiscarded()
+    }
+
+    /// Gives the user all of the time to restore what they threw away, if there is something.
+    private func offerDiscarded() {
+        guard status.phase == .idle, !isDismissed, let discarded else { return }
         let seconds = timeToRestore()
-        status = DictationStatus(id: take.recording.id, restorableUntil: clock() + seconds)
+        status.id = discarded.take.recording.id
+        status.restorableUntil = clock() + seconds
+        forgetting?.cancel()
         forgetting = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { self?.forgetDiscarded() }
@@ -138,23 +181,28 @@ final class KeyboardDictation {
     /// Goes on as if the user had finished the dictation instead of discarding it. Nil if it is gone.
     @discardableResult
     func restore(in document: UUID? = nil) -> Task<Void, Never>? {
-        guard let take = discarded else { return nil }
+        guard status.phase == .idle, !isStarting, let (take, levels) = discarded else { return nil }
         discarded = nil
         forgetting?.cancel()
+        self.levels = levels
         self.document = document
         recognition.begin()
         take.restore()
         status = DictationStatus(phase: .transcribing)
-        return Task { await finish(take, isTapped: true) }
+        let finishing = Task { await deliver(take, isTapped: true) }
+        self.finishing = finishing
+        return finishing
     }
 
     /// Nobody wanted it back.
     func forgetDiscarded() {
-        guard let take = discarded else { return }
-        discarded = nil
+        guard let discarded else { return }
+        self.discarded = nil
         forgetting?.cancel()
-        take.discard()
-        status = DictationStatus()
+        discarded.take.discard()
+        guard status.restorableUntil != nil else { return }
+        status.id = nil
+        status.restorableUntil = nil
     }
 
     private func abandon() {
@@ -165,6 +213,7 @@ final class KeyboardDictation {
         recognition.end()
         isStarting = false
         status = DictationStatus()
+        offerDiscarded()
     }
 
     /// The user chose another language.
@@ -182,7 +231,10 @@ final class KeyboardDictation {
         // iOS may suspend the keyboard for long, and the sound with it.
         forgetDiscarded()
         if isStarting { abandon() }
-        await finish(isTapped: false)?.value
+        finish(isTapped: false)
+        // Without the screen there is no microphone.
+        listening?.cancel()
+        await finishing?.value
         if status.phase == .idle { await worker.run { [core] in core.unload() } }
     }
 
@@ -204,6 +256,9 @@ final class KeyboardDictation {
             begin()
         case .samples(let samples) where status.phase == .recording:
             hear(samples)
+        case .samples(let samples):
+            // The last word. There is none without a take.
+            take?.append(samples)
         case .stopped(let reason):
             Diary.note("keyboard: microphone stopped, \(reason)")
             if isStarting || (status.phase == .recording && !silence.hasHeardSound) {
@@ -218,6 +273,7 @@ final class KeyboardDictation {
 
     private func begin() {
         recognition.begin()
+        isWorthKeeping = false
         let id = UUID()
         takeID = id
         let recording = recordings.begin(now: clock())
@@ -265,11 +321,22 @@ final class KeyboardDictation {
     private func handle(_ event: Take.Event, of id: UUID) {
         guard id == takeID else { return }
         switch event {
-        case .levels(let new): levels += new
+        case .levels(let new):
+            levels += new
+            guard !isWorthKeeping, let take, Discarding.canRestore(recorded: take.recording.duration) else { return }
+            isWorthKeeping = true
+            forgetDiscarded()
+            onWorthKeeping()
         case .text(let phrases, _): if status.phrases != phrases { status.phrases = phrases }
-        case .advice(let advice): status.advice = advice
+        case .advice(let advice): if status.phase == .recording { status.advice = advice }
         case .full: finish(isTapped: false)
         }
+    }
+
+    private func deliver(_ take: Take, isTapped: Bool) async {
+        await finish(take, isTapped: isTapped)
+        offerDiscarded()
+        await copyIfWaiting()
     }
 
     private func finish(_ take: Take, isTapped: Bool) async {
@@ -279,14 +346,17 @@ final class KeyboardDictation {
         recognition.end()
         // The recording stays, and the app tries again.
         guard let transcript else { return fail(.recognitionFailed) }
-        defer { take.discard() }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return fail(.noSpeech) }
+        guard !text.isEmpty else {
+            take.discard()
+            return fail(.noSpeech)
+        }
         if shared.isDeleted(spokenUntil: finishedAt) {
+            take.discard()
             status = DictationStatus()
             return
         }
-        inbox.put(
+        let isSaved = inbox.put(
             NoteInbox.Entry(
                 text: text,
                 createdAt: finishedAt,
@@ -295,13 +365,12 @@ final class KeyboardDictation {
                 trace: VoiceTrace(levels: levels).bars
             )
         )
+        // Otherwise the recording stays, and the app makes the note later.
+        if isSaved { take.discard() }
         shared.lastNote = text
         shared.lastLanguage = transcript.language
-        if settings.value.copyNotes { copy(text) }
-        status = DictationStatus()
-        if isTapped, !isDismissed {
-            onText(text)
-        } else {
+        status = DictationStatus(error: isSaved ? nil : .notSaved)
+        if !isTapped || isDismissed || !onText(text, document) {
             shared.pending.offer(text, to: TextTarget(document: document), now: clock())
             // This keyboard or its successor may be on the screen again.
             DarwinNotification.stateChanged.post()
@@ -311,6 +380,14 @@ final class KeyboardDictation {
             shared.lastNote = nil
             shared.pending.forgetOffer()
         }
+    }
+
+    /// Text that did not get into its field goes to the clipboard after all.
+    private func copyIfWaiting() async {
+        guard settings.value.copyNotes, shared.pending.isWaiting(now: clock()) else { return }
+        // Off the screen iOS may suspend the keyboard at any time.
+        if !isDismissed { try? await Task.sleep(for: copyPatience) }
+        if let text = shared.pending.waiting(now: clock()) { copy(text) }
     }
 
     private func fail(_ error: DictationError) {

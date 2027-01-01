@@ -19,6 +19,8 @@ struct DictationState: Equatable {
     var error: DictationError?
     /// The note made by the last dictation.
     var lastNote: Note?
+    /// It went to the clipboard by itself.
+    var isCopied = false
     /// Long enough to be brought back if it is discarded now.
     var isWorthRestoring = false
     /// The dictation `id` was discarded and can be brought back until then.
@@ -62,6 +64,8 @@ final class Dictation {
     private let signal: LiveSignal
     private let recordings: RecordingFolder
     private let copy: (String) -> Void
+    /// How long the keyboard may take to insert the text.
+    private let patience: Duration
     private let clock: () -> Date
 
     /// Apart from downloads, which would keep recognition waiting.
@@ -74,8 +78,15 @@ final class Dictation {
     private weak var active: Recording?
     private var languages: [String] = []
     private var recovered: Take?
-    /// What the user may still want back, with the words that were on the screen.
-    private var discarded: (take: Take, phrases: [String])?
+    /// What the user may still want back, with what was on the screen and where its text belongs.
+    private struct Discarded {
+        let take: Take
+        let phrases: [String]
+        let levels: [Float]
+        let target: TextTarget?
+    }
+
+    private var discarded: Discarded?
 
     init(
         core: SpeechCore,
@@ -86,6 +97,7 @@ final class Dictation {
         signal: LiveSignal,
         recordings: RecordingFolder,
         copy: @escaping (String) -> Void,
+        patience: Duration = .seconds(1),
         clock: @escaping () -> Date = { .now }
     ) {
         self.core = core
@@ -96,6 +108,7 @@ final class Dictation {
         self.signal = signal
         self.recordings = recordings
         self.copy = copy
+        self.patience = patience
         self.clock = clock
         // If iOS killed the app while it was recording, the keyboard would show that forever.
         shared.status = DictationStatus()
@@ -105,7 +118,6 @@ final class Dictation {
     func open(_ languages: [String], id: UUID = UUID()) -> SampleSink {
         // Recognizing an old recording would keep the new one waiting.
         recovered?.cancel()
-        dropDiscarded()
         levels = []
         self.languages = languages
         self.id = id
@@ -139,7 +151,8 @@ final class Dictation {
         let take = close()
         if let take, let end, Discarding.canRestore(recorded: take.recording.duration) {
             take.hold()
-            discarded = (take, phrases)
+            forgetDiscarded()
+            discarded = Discarded(take: take, phrases: phrases, levels: levels, target: shared.pending.expected)
             state = DictationState(id: id, restorableUntil: end)
         } else {
             take?.discard()
@@ -149,28 +162,46 @@ final class Dictation {
         shared.orders.forget(id)
     }
 
+    /// The next dictation begins. It may be a slip, so the discarded one is not gone yet.
+    func withdrawOffer() {
+        state.id = nil
+        state.restorableUntil = nil
+    }
+
+    /// The next dictation is over before it was worth much, so the user may still want the discarded one. Returns
+    /// its ID.
+    func offerAgain(until end: Date) -> UUID? {
+        guard state.phase == .idle, let discarded else { return nil }
+        id = discarded.take.recording.id
+        state.id = id
+        state.restorableUntil = end
+        return id
+    }
+
     /// Brings the discarded dictation back, as if the user had finished it. False if it is gone.
     func restore() -> Bool {
-        guard let discarded else { return false }
+        guard state.phase == .idle, let discarded else { return false }
         self.discarded = nil
         recovered?.cancel()
         discarded.take.restore()
         take = discarded.take
+        active = discarded.take.recording
+        id = discarded.take.recording.id
+        levels = discarded.levels
+        shared.pending.expect(discarded.target)
         state = DictationState(phase: .transcribing, id: id, phrases: discarded.phrases)
         return true
     }
 
-    /// Nobody wanted it back.
-    func forgetDiscarded() {
-        guard discarded != nil else { return }
-        dropDiscarded()
-        shared.orders.forget(id)
-        if state.phase == .idle { state = DictationState(error: state.error, lastNote: state.lastNote) }
-    }
-
-    private func dropDiscarded() {
-        discarded?.take.discard()
-        discarded = nil
+    /// Nobody wanted it back. False if there was none.
+    @discardableResult
+    func forgetDiscarded() -> Bool {
+        guard let discarded else { return false }
+        self.discarded = nil
+        discarded.take.discard()
+        shared.orders.forget(discarded.take.recording.id)
+        if state.restorableUntil != nil { withdrawOffer() }
+        return true
     }
 
     func onTranscribing() {
@@ -181,7 +212,6 @@ final class Dictation {
 
     func fail(_ error: DictationError) {
         close()?.discard()
-        dropDiscarded()
         state = DictationState(error: error)
     }
 
@@ -233,7 +263,7 @@ final class Dictation {
             return
         }
         shared.lastLanguage = transcript.language
-        if settings.value.copyNotes { copy(text) }
+        let isCopied = shared.pending.expected == nil && copyByItself(text)
         let note = save(
             Note(
                 text: text,
@@ -245,7 +275,25 @@ final class Dictation {
             from: take
         )
         shared.pending.offer(text, now: clock())
-        state = DictationState(lastNote: note)
+        state = DictationState(lastNote: note, isCopied: isCopied)
+    }
+
+    /// Text that the keyboard does not insert soon goes to the clipboard after all.
+    func copyIfWaiting() async {
+        guard let note = state.lastNote, !state.isCopied, isWaiting(note) else { return }
+        try? await Task.sleep(for: patience)
+        // Another dictation may have ended meanwhile.
+        guard state.lastNote == note, isWaiting(note), copyByItself(note.text) else { return }
+        state.isCopied = true
+    }
+
+    private func isWaiting(_ note: Note) -> Bool {
+        settings.value.copyNotes && shared.pending.isWaiting(now: clock())
+    }
+
+    private func copyByItself(_ text: String) -> Bool {
+        if settings.value.copyNotes { copy(text) }
+        return settings.value.copyNotes
     }
 
     /// Makes notes of recordings that a crash cut off.
@@ -363,15 +411,18 @@ final class Dictation {
             levels += new
             if !state.isWorthRestoring, let take, Discarding.canRestore(recorded: take.recording.duration) {
                 state.isWorthRestoring = true
+                // This one is no slip.
+                forgetDiscarded()
             }
-            onSound(state.advice)
+            if state.phase == .recording { onSound(state.advice) }
         case .text(let phrases, let tentative):
             var new = state
             new.phrases = phrases
             new.tentative = tentative
             state = new
         case .advice(let advice):
-            state.advice = advice
+            // After Done the last word is still heard, but there is nothing to do better any more.
+            if state.phase == .recording { state.advice = advice }
         case .full:
             onFull()
         }

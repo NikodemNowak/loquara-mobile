@@ -17,13 +17,17 @@ struct NoteInbox {
 
     static let group = NoteInbox(folder: AppGroup.container.appending(path: "inbox"))
 
-    func put(_ entry: Entry) {
+    /// False if the note could not be written, most likely because the phone is full.
+    @discardableResult
+    func put(_ entry: Entry) -> Bool {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appending(path: "\(UUID().uuidString).json")
             try JSONEncoder().encode(entry).write(to: file, options: .atomic)
+            return true
         } catch {
             Logger.loquara.error("A note could not be left for the app: \(error)")
+            return false
         }
     }
 

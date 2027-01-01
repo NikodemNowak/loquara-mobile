@@ -55,7 +55,7 @@ private enum class Shown { Chips, Words, Message }
 
 /** What to dictate in and how, then the words as they come, then a short word about the outcome. */
 @Composable
-fun KeyboardWords(app: LoquaraApp, actions: KeyboardActions, modifier: Modifier = Modifier) {
+fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions, modifier: Modifier = Modifier) {
     val state by app.dictation.state.collectAsStateWithLifecycle()
     // Every dictation starts without an error, so the same one shows again after the next.
     var isErrorOver by remember(state.error) { mutableStateOf(false) }
@@ -70,6 +70,7 @@ fun KeyboardWords(app: LoquaraApp, actions: KeyboardActions, modifier: Modifier 
         state.phase == Phase.Recording -> state.advice?.let { stringResource(it.message) }
             ?: stringResource(R.string.record_listening).takeIf { words.isEmpty() }
         else -> state.error?.takeUnless { isErrorOver }?.let { stringResource(it.message) }
+            ?: stringResource(R.string.keyboard_android_password).takeIf { isPassword }
     }
     val shown = when {
         message != null -> Shown.Message
@@ -128,6 +129,7 @@ private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
     val context = LocalContext.current
     val settings by app.settings.settings.collectAsStateWithLifecycle()
     val notes by app.notes.notes.collectAsStateWithLifecycle()
+    val isWaiting by app.dictation.pending.isWaiting.collectAsStateWithLifecycle()
     var isChoosingStyle by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
@@ -152,8 +154,8 @@ private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
         }
         Chip(stringResource(settings.style.title), stringResource(R.string.keyboard_style)) { isChoosingStyle = true }
         val last = notes?.firstOrNull() ?: return@Row
-        Chip(stringResource(R.string.keyboard_paste), stringResource(R.string.keyboard_paste_last)) {
-            actions.onInsert(last.text)
+        Chip(stringResource(R.string.keyboard_paste), stringResource(R.string.keyboard_paste_last), isOn = isWaiting) {
+            actions.onPaste(last.text)
         }
     }
 }

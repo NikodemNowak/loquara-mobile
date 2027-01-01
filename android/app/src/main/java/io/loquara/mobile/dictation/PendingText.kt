@@ -1,20 +1,31 @@
 package io.loquara.mobile.dictation
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
- * Text dictated with the keyboard, on its way into the field. It goes only to the app it was
+ * Text dictated with the keyboard, on its way into the field. It goes only to the field it was
  * dictated for, once and soon, so it never appears where the user does not expect it.
  */
 class PendingText {
     private var id = 0L
-    private var target: String? = null
+
+    /** The field that the text is for, if any. */
+    var target: Any? = null
+        private set
     private var text: String? = null
     private var offeredAt = 0L
+    private val waiting = MutableStateFlow(false)
 
-    /** A dictation for the app [target] begins, or one that only makes a note when null. */
+    /** Whether there is text that did not get into its field yet. */
+    val isWaiting: StateFlow<Boolean> = waiting.asStateFlow()
+
+    /** The next text is for [target], a visit of the user to a field, or only makes a note when null. */
     @Synchronized
-    fun expect(target: String?) {
+    fun expect(target: Any?) {
+        clear()
         this.target = target
-        text = null
     }
 
     @Synchronized
@@ -23,15 +34,16 @@ class PendingText {
         this.id = id
         this.text = text
         offeredAt = now
+        waiting.value = true
     }
 
     /** Passes the text meant for [target] to [insert] and forgets it if that succeeds. */
     @Synchronized
-    fun deliver(target: String?, now: Long, insert: (String) -> Boolean) {
-        val waiting = text ?: return
+    fun deliver(target: Any?, now: Long, insert: (String) -> Boolean) {
+        val offered = text ?: return
         if (now - offeredAt !in 0..MAX_AGE_MS) {
             clear()
-        } else if (target == this.target && insert(waiting)) {
+        } else if (target == this.target && insert(offered)) {
             clear()
         }
     }
@@ -46,6 +58,7 @@ class PendingText {
     fun clear() {
         text = null
         target = null
+        waiting.value = false
     }
 
     companion object {

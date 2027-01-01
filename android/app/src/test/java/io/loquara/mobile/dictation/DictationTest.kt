@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -60,7 +62,7 @@ class DictationTest {
             listOf("Cześć.", 5_000L, 2_000L, "pl"),
             listOf(note.text, note.createdAt, note.durationMs, note.language)
         )
-        assertEquals(DictationState(lastNote = note), dictation.state.value)
+        assertEquals(DictationState(lastNote = note, isCopied = true), dictation.state.value)
         assertEquals(listOf("Cześć."), copied)
         assertEquals(listOf("pl", "en"), core.heardLanguages)
         assertEquals(listOf("Łucja"), core.heardVocabulary)
@@ -72,6 +74,24 @@ class DictationTest {
         core.transcript = Transcript("Hi.", "en")
         dictation.transcribe(twoSeconds)
         assertEquals(emptyList<String>(), copied)
+    }
+
+    @Test
+    fun `text for a field is copied only when it did not get there`() {
+        core.transcript = Transcript("Hi.", "en")
+        dictation.pending.expect("field")
+        dictation.transcribe(twoSeconds)
+        dictation.pending.deliver("field", 5_000) { true }
+        dictation.onFieldTried()
+        assertEquals(emptyList<String>(), copied)
+        assertFalse(dictation.state.value.isCopied)
+
+        dictation.pending.expect("field")
+        dictation.transcribe(twoSeconds)
+        assertEquals(emptyList<String>(), copied)
+        repeat(2) { dictation.onFieldTried() }
+        assertEquals(listOf("Hi."), copied)
+        assertTrue(dictation.state.value.isCopied)
     }
 
     @Test

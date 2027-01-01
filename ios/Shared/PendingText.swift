@@ -55,8 +55,10 @@ struct PendingText {
     }
 
     /// There is text that only the user can place.
-    func isWaiting(now: Date = .now) -> Bool {
-        offer?.isFresh(at: now) == true
+    func isWaiting(now: Date = .now) -> Bool { waiting(now: now) != nil }
+
+    func waiting(now: Date = .now) -> String? {
+        offer.flatMap { $0.isFresh(at: now) ? $0.text : nil }
     }
 
     /// Forgets the text of a deleted note.

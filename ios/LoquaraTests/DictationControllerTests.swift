@@ -81,7 +81,8 @@ final class DictationControllerTests: XCTestCase {
         shared: shared,
         signal: LiveSignal(file: sandbox.folder.appending(path: "signal")),
         recordings: recordings,
-        copy: { _ in }
+        copy: { _ in },
+        patience: .zero
     )
     private lazy var controller = DictationController(
         dictation: dictation,
@@ -140,6 +141,17 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertNil(controller.standsByUntil)
     }
 
+    func testACallDuringTheLastWordEndsTheStandby() async {
+        await controller.start(request)
+        microphone.hear()
+        let finishing = controller.finish()
+        microphone.onPaused(true)
+        await finishing?.value
+        XCTAssertEqual(shared.pending.take(at: field), "Hello.")
+        XCTAssertEqual(microphone.use, .off)
+        XCTAssertNil(controller.standsByUntil)
+    }
+
     func testReturningToTheAppOrKeyboardTriesToResume() async {
         await controller.start()
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -187,6 +199,44 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(microphone.use, .standby, "the next one is as usual")
     }
 
+    func testTheLastWordIsStillHeardAfterTheTap() async {
+        await controller.start()
+        microphone.hear()
+        let finishing = controller.finish()
+        XCTAssertEqual(dictation.state.phase, .transcribing)
+        microphone.hear()
+        await finishing?.value
+        XCTAssertEqual(core.heardSamples, 2 * Recording.sampleRate / 10)
+        XCTAssertEqual(microphone.use, .off)
+    }
+
+    func testASlipDoesNotEndTheTimeToRestore() async throws {
+        try await dictateForLong(from: request)
+        let id = dictation.state.id
+        controller.discard()
+        await controller.start()
+        microphone.hear(seconds: 1)
+        XCTAssertNil(dictation.state.restorableUntil)
+        XCTAssertNil(controller.restore(), "not while the user speaks")
+        controller.discard()
+        XCTAssertEqual(dictation.state, DictationState(id: id, restorableUntil: now + 60))
+        await controller.restore()?.value
+        XCTAssertEqual(notes.notes.map(\.duration), [5])
+        XCTAssertEqual(shared.pending.take(at: field), "Hello.", "in the field of the first one")
+    }
+
+    func testASlipThatBecomesANoteDoesNotEndTheTimeToRestore() async throws {
+        try await dictateForLong()
+        controller.discard()
+        await controller.start()
+        microphone.hear(seconds: 1)
+        await controller.finish()?.value
+        XCTAssertNotNil(dictation.state.lastNote)
+        XCTAssertNotNil(dictation.state.restorableUntil)
+        await controller.restore()?.value
+        XCTAssertEqual(notes.notes.map(\.duration).sorted(), [1, 5])
+    }
+
     func testShortDictationIsGoneAtOnce() async throws {
         await controller.start()
         microphone.hear(seconds: 4.9)
@@ -207,7 +257,17 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(notes.notes, [])
     }
 
-    func testNextDictationReplacesTheDiscardedOne() async throws {
+    func testNextLongDictationReplacesTheDiscardedOne() async throws {
+        try await dictateForLong()
+        controller.discard()
+        try await dictateForLong()
+        await controller.finish()?.value
+        XCTAssertNil(dictation.state.restorableUntil)
+        XCTAssertNil(controller.restore())
+        XCTAssertEqual(notes.notes.count, 1)
+    }
+
+    func testTheEndOfTheTimeToRestoreDoesNotConcernTheNextDictation() async throws {
         timeToRestore = 0.2
         try await dictateForLong()
         controller.discard()
@@ -265,13 +325,18 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertNil(controller.restore())
     }
 
-    func testFailedStartEndsTheOfferToo() async throws {
+    func testFailedStartDoesNotEndTheTimeToRestore() async throws {
         try await dictateForLong()
+        let id = dictation.state.id
         controller.discard()
         microphone.isBroken = true
         await controller.start()
-        XCTAssertEqual(dictation.state, DictationState(error: .microphoneFailed))
-        XCTAssertNil(controller.restore())
+        XCTAssertEqual(
+            dictation.state,
+            DictationState(id: id, error: .microphoneFailed, restorableUntil: now + 60)
+        )
+        await controller.restore()?.value
+        XCTAssertEqual(notes.notes.map(\.duration), [5])
     }
 
     func testDiscardingAStartKeepsTheMicrophoneOff() async {

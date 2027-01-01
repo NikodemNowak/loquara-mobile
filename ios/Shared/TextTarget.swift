@@ -8,6 +8,8 @@ struct TextTarget: Codable, Equatable {
     var document: UUID?
 
     func matches(_ place: TextTarget) -> Bool {
-        (keyboard != nil && keyboard == place.keyboard) || (document != nil && document == place.document)
+        // One appearance of a keyboard may go from field to field, but iOS does not always name them.
+        if let document, let current = place.document { return document == current }
+        return keyboard != nil && keyboard == place.keyboard
     }
 }

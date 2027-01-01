@@ -56,8 +56,8 @@
     <string name="vocabulary_add">Dodaj słowo lub nazwę</string>
     <string name="vocabulary_remove">Usuń: %1$s</string>
     <string name="settings_title">Ustawienia</string>
-    <string name="settings_copy">Kopiuj każdą notatkę</string>
-    <string name="settings_copy_body">Nowy tekst od razu trafia do schowka.</string>
+    <string name="settings_copy">Kopiuj nowe notatki</string>
+    <string name="settings_copy_body">Tekst, który wpisała klawiatura, nie trafia do schowka.</string>
     <string name="settings_app_language">Język aplikacji</string>
     <string name="settings_export">Eksportuj notatki</string>
     <string name="settings_delete_all">Usuń wszystkie notatki</string>
@@ -88,9 +88,10 @@
     <string name="keyboard_switch">Poprzednia klawiatura</string>
     <string name="keyboard_paste">Wklej</string>
     <string name="keyboard_style">Styl tekstu</string>
+    <string name="keyboard_android_password">Haseł się nie dyktuje.</string>
     <string name="notification_channel">Dyktowanie</string>
     <string name="notification_listening">Loquara słucha</string>
-    <string name="notification_body">Tekst trafi do schowka i do notatek.</string>
+    <string name="notification_body">Tekst trafi do notatek.</string>
     <string name="tile_label">Dyktuj</string>
     <string name="error_microphone_denied">Loquara nie ma dostępu do mikrofonu. Możesz to zmienić w ustawieniach telefonu.</string>
     <string name="error_microphone_blocked">Telefon zablokował mikrofon w tle. Dotknij mikrofonu tutaj.</string>
