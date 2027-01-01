@@ -198,10 +198,14 @@ fn a_long_recording_can_go_on_after_a_crash() {
     for languages in [&["pl"][..], &["pl", "en"]] {
         let (parts, text) = listen(&audio, languages);
         assert_eq!(parts.len(), 2);
-        let sentences = |text: &str| text.matches("Jakiekolwiek korekty").count();
+        // Whole ones but for the first word, which now and then loses a letter.
+        let sentences = |text: &str| {
+            text.matches("korekty lub żądania powinny trafiać najpierw do biura podróży, a nie bezpośrednio do hotelu.").count()
+        };
         assert_eq!(
             sentences(&text),
-            audio.len() / (wav("pl.wav").len() + 16_000)
+            audio.len() / (wav("pl.wav").len() + 16_000),
+            "{text}"
         );
         let mut known = Vec::new();
         for part in &parts {
@@ -211,7 +215,11 @@ fn a_long_recording_can_go_on_after_a_crash() {
             assert!(text.starts_with(&start));
             // Everything after the part, and nothing of it again.
             let (_, rest) = listen(&audio[part.end..], &["pl"]);
-            assert_eq!(sentences(&start) + sentences(&rest), sentences(&text));
+            assert_eq!(
+                sentences(&start) + sentences(&rest),
+                sentences(&text),
+                "{rest}"
+            );
         }
     }
 }

@@ -504,23 +504,25 @@ impl<'a> Live<'a> {
             let old = self.recent.len().saturating_sub(Self::OVERLAP);
             self.recent.drain(..old);
             if self.idle >= Self::PAUSE {
-                self.restart(true)?;
-            } else if self.length >= Self::LONG && self.is_between {
-                self.restart(false)?;
+                self.restart()?;
+            } else if self.length >= Self::LONG
+                && self.is_between
+                && let Some(next) = self.next_sentence()
+            {
+                self.divide(next)?;
             }
         }
         Ok(())
     }
 
-    /// `is_late` when the session may have missed the beginning of speech during a long pause.
-    fn restart(&mut self, is_late: bool) -> Result<(), String> {
+    /// During a long pause. The session may have missed the beginning of speech.
+    fn restart(&mut self) -> Result<(), String> {
         let next = session(self.models, self.language, &self.vocabulary, &self.pace)?;
         let events = std::mem::replace(&mut self.session, next).finish();
-        let is_silent = !events
+        let hears_again = !events
             .iter()
             .any(|e| matches!(e, Event::Commit(w) if !w.is_empty()));
         self.take(events);
-        let hears_again = is_late && is_silent;
         let again = if hears_again { self.recent.len() } else { 0 };
         self.end_session(self.position - again);
         self.idle = 0;
@@ -530,6 +532,55 @@ impl<'a> Live<'a> {
             let events = self.session.push(&self.recent);
             self.take(events);
         }
+        Ok(())
+    }
+
+    /// How many of the last samples belong after the last sentence. The next one may have begun
+    /// before the session tells, so this looks for the quietest moment since. None when the pause
+    /// is too short or long gone.
+    fn next_sentence(&self) -> Option<usize> {
+        let end = self.words.last()?.end * SECOND as f32;
+        let frames: Vec<&[f32]> = self
+            .recent
+            .rchunks_exact(Self::FRAME)
+            .zip(1..)
+            .take_while(|(_, frame)| (self.length - frame * Self::FRAME) as f32 >= end)
+            .map(|(samples, _)| samples)
+            .collect();
+        let (quietest, _) = frames
+            .windows(4)
+            .map(|frames| {
+                frames
+                    .iter()
+                    .copied()
+                    .flatten()
+                    .map(|sample| sample * sample)
+                    .sum()
+            })
+            .enumerate()
+            .min_by(|(_, a): &(usize, f32), (_, b)| a.total_cmp(b))?;
+        Some((quietest + 2) * Self::FRAME)
+    }
+
+    /// Ends the session after the last sentence. The next one hears what came after it.
+    fn divide(&mut self, next: usize) -> Result<(), String> {
+        let end = (self.length - next) as f32 / SECOND as f32;
+        let fresh = session(self.models, self.language, &self.vocabulary, &self.pace)?;
+        for event in std::mem::replace(&mut self.session, fresh).finish() {
+            // With paragraphs, and without what it made of the beginning of the next sentence.
+            if let Event::Replace(mut words) = event {
+                words.retain(|word| word.start < end);
+                self.words = words;
+            }
+        }
+        self.end_session(self.position - next);
+        self.idle = 0;
+        self.length = next;
+        self.is_between = false;
+        let again = self.recent.split_off(self.recent.len() - next);
+        let events = self.session.push(&again);
+        self.take(events);
+        self.recent = again;
         Ok(())
     }
 

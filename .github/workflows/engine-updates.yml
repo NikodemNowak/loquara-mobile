@@ -1,0 +1,49 @@
+name: Engine updates
+
+# Looks for changes in the original TinyASR that crates/tinyasr does not have yet, and keeps one open issue about them.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare with the original
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: New changes in TinyASR
+        run: |
+          ours=$(grep -oP 'from commit `\K[0-9a-f]{7,40}' crates/tinyasr/README.md)
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr original
+          base=$(git -C original rev-parse --verify "$ours^{commit}")
+          # Backticks would end the code marks around the titles, which other people write.
+          git -C original log --reverse --format='%h %s' "$base..origin/HEAD" -- src models | tr -d '`' > new.txt
+          issue=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ ! -s new.txt ]; then
+            echo "Nothing new since $ours." >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$issue" ]; then gh issue close "$issue" --comment "crates/tinyasr has them all now."; fi
+            exit
+          fi
+          {
+            echo "\`crates/tinyasr\` comes from \`$ours\`. Changes to the engine or the models since then:"
+            echo
+            head -n 100 new.txt | sed 's/.*/- `&`/'
+            echo
+            echo "[All the differences](https://github.com/dkaraush/tinyasr/compare/$base...HEAD)"
+          } > body.md
+          cat body.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --body-file body.md
+          fi

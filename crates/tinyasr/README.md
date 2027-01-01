@@ -1,6 +1,6 @@
 # TinyASR for Loquara
 
-A copy of [TinyASR](https://github.com/dkaraush/tinyasr) by dkaraush (Apache-2.0), from commit `c2e03f2`, with the changes that
+A copy of [TinyASR](https://github.com/dkaraush/tinyasr) by dkaraush (Apache-2.0), from commit `82df8aa`, with the changes that
 Loquara needs until they are offered upstream:
 
 - faster kernels for Intel and AMD (AVX2, AVX-VNNI) and for the matrix unit (SME2) of new Apple processors, which is used only
