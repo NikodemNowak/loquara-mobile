@@ -195,7 +195,7 @@ final class FirstStartTests: XCTestCase {
         expect("onboarding_keyboard_title")
     }
 
-    /// The very last, as the keyboard stays on. iOS closes the app when the switches change.
+    /// Nearly the last, as the keyboard stays on. iOS closes the app when the switches change.
     func testZZKeyboardTurnedOnInSettings() {
         ask("network on")
         open()
@@ -240,6 +240,19 @@ final class FirstStartTests: XCTestCase {
         // Only the keyboard can tell that it has full access, so it has to appear first.
         expect("onboarding_ios_keyboard_access_title", 15)
         picture("keyboard-access")
+        tap("onboarding_later")
+        expect("onboarding_ios_button_title")
+    }
+
+    /// The app stays where it is, and the words arrive in its own field. The keyboard stays on, so this is the very last.
+    func testZZZKeyboardInItsOwnApp() {
+        ask("network on")
+        ask("keyboard")
+        open()
+        tap("common_continue")
+        startDownload()
+        allowMicrophone()
+        expect("onboarding_ios_keyboard_access_title")
         app.textFields.firstMatch.exists ? app.textFields.firstMatch.tap() : app.textViews.firstMatch.tap()
         if !app.keyboards.firstMatch.waitForExistence(timeout: 10) { app.textFields.firstMatch.tap() }
         print("FIRST: a keyboard is on the screen: \(app.keyboards.firstMatch.waitForExistence(timeout: 10))")
@@ -250,8 +263,9 @@ final class FirstStartTests: XCTestCase {
         }
         expect("onboarding_ios_keyboard_try_title")
         picture("keyboard-on")
+        let ready = label(texts["onboarding_ios_keyboard_try_body"]!)
+        XCTAssertTrue(ready.waitForExistence(timeout: Self.downloadTime), "the language is not ready")
 
-        // The app stays where it is, and the words arrive in its own field.
         button("record_start").tap()
         ask("say \(language)")
         sleep(8)

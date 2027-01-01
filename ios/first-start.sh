@@ -57,6 +57,13 @@ serve() {
           simctl install "$UDID" "$bundle"
           ;;
         allow) simctl privacy "$UDID" grant microphone $app ;;
+        # As the switches in Settings, which the simulator shows only now and then.
+        keyboard)
+          simctl spawn "$UDID" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic" $app.keyboard
+          sqlite3 "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db" \
+            "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
+             VALUES ('kTCCServiceKeyboardNetwork', '$app.keyboard', 0, 2, 3, 1, 0)"
+          ;;
         light | dark) simctl ui "$UDID" appearance "$what" ;;
         text) simctl ui "$UDID" content_size "$value" ;;
         # Again and again, as the first sound may come late.
