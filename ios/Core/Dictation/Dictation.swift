@@ -300,7 +300,8 @@ final class Dictation {
             from: take
         )
         shared.pending.offer(text, now: clock())
-        state = note.map { DictationState(lastNote: $0, isCopied: isCopied, ending: ending) }
+        state =
+            note.map { DictationState(lastNote: $0, isCopied: isCopied, ending: ending) }
             ?? DictationState(error: .notSaved)
     }
 

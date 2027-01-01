@@ -76,7 +76,7 @@ jobs:
         timeout-minutes: 12
         run: |
           mkdir -p ios/long
-          IPHONE=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
+          IPHONE=$(xcrun simctl list devices available | grep iPhone | grep -oE '[0-9A-F-]{36}' | sort | head -n 1)
           echo "IPHONE=$IPHONE" >> $GITHUB_ENV
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
@@ -118,7 +118,7 @@ jobs:
           run() {
             for TRY in 1 2; do
               start $1
-              for I in $(seq 30); do
+              for _ in $(seq 30); do
                 sleep 10
                 grep -q "^Test Case" long/$1.txt && break
                 kill -0 $! 2> /dev/null || break
