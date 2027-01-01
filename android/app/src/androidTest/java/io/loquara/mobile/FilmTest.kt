@@ -73,14 +73,17 @@ class FilmTest {
         open()
         pause(2_000)
         mark("app")
-        tap(By.desc(context.getString(R.string.record_start)))
+        val button = device.wait(Until.findObject(By.desc(context.getString(R.string.record_start))), WAIT_MS).visibleCenter
+        device.click(button.x, button.y)
         speak("app")
-        tap(By.desc(context.getString(R.string.record_finish)))
+        device.click(button.x, button.y)
+        mark("done-app")
         waitForNote()
         pause(3_000)
     }
 
     private fun tile() {
+        closePreview()
         mark("tile")
         other()
         pause(1_500)
@@ -102,6 +105,7 @@ class FilmTest {
         waitForNote()
         shell("cmd statusbar collapse")
         pause(2_000)
+        closePreview()
         mark("paste")
         picture("before-paste")
         field().click()
@@ -111,6 +115,13 @@ class FilmTest {
         picture("paste")
         tap(By.text("Paste"))
         pause(2_500)
+    }
+
+    /** What was copied is shown over the text field. */
+    private fun closePreview() {
+        instrumentation.uiAutomation.clearCache()
+        device.wait(Until.findObject(By.res(SYSTEM, "dismiss_button")), 1_500)?.click()
+        pause(1_000)
     }
 
     private fun keyboard() {

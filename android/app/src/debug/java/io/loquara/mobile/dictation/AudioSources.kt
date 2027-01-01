@@ -66,7 +66,7 @@ private class RepeatedWav(private val samples: ShortBuffer) {
 
     fun fill(buffer: ShortArray, count: Int) {
         for (index in 0 until count) {
-            buffer[index] = if (position < samples.limit()) samples.get(position) else 0
+            buffer[index] = if (position < samples.limit()) samples.get(position) else (-24..24).random().toShort()
             position = minOf(position + 1, length)
         }
     }
