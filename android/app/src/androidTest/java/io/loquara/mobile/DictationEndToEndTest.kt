@@ -43,7 +43,7 @@ class DictationEndToEndTest {
         open()
         tap(R.string.common_continue)
         app.packs.add(listOf("en", "pl"))
-        app.settings.update { it.copy(onboarded = true) }
+        app.introduction.finish()
         waitUntil(DOWNLOAD_MS) { app.packs.usableLanguages().size == 2 }
 
         app()

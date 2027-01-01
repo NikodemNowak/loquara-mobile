@@ -40,6 +40,20 @@ final class LanguagePacksTests: XCTestCase {
         XCTAssertTrue(packs.isReady("pl"))
     }
 
+    func testOnlyALostConnectionGoesOnWhenTheInternetIsBack() async {
+        core.downloadFailure = .storage
+        await packs.add(["en"]).value
+        core.downloadFailure = nil
+        await packs.onConnected()?.value
+        XCTAssertEqual(packs.firstDownload(of: ["pl", "en"]), .failed(.storage))
+
+        core.downloadFailure = .network
+        await packs.add(["pl"]).value
+        core.downloadFailure = nil
+        await packs.onConnected()?.value
+        XCTAssertTrue(packs.isReady("pl"))
+    }
+
     func testRemovingLanguageCancelsItsDownload() async {
         core.duringDownload = { [packs] in
             DispatchQueue.main.sync { MainActor.assumeIsolated { _ = packs.remove("pl") } }

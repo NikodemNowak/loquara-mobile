@@ -84,6 +84,11 @@ struct SettingsView: View {
         .padding(.top, 32)
         Link(destination: Self.repository) { Row(title: localized("settings_source")) }
         web("settings_licenses", "THIRD_PARTY.md")
+        Button {
+            app.introduction.restart()
+        } label: {
+            Row(title: localized("settings_introduction"))
+        }
         ShareLink(item: Report(), preview: SharePreview("Loquara")) {
             Row(title: localized("settings_ios_diary"), detail: localized("settings_ios_diary_body"))
         }

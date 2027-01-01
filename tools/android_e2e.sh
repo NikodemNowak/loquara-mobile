@@ -10,7 +10,7 @@ adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 # This also closes a message that was there before.
 adb shell am force-stop com.google.android.apps.nexuslauncher
 adb logcat -c
-adb shell am instrument -w $app.test/androidx.test.runner.AndroidJUnitRunner | tee e2e/result.txt
+adb shell am instrument -w -e class $app.DictationEndToEndTest $app.test/androidx.test.runner.AndroidJUnitRunner | tee e2e/result.txt
 adb logcat -d > e2e/logcat.txt
 adb pull /sdcard/Android/data/$app/files/pictures e2e/
 grep -q "^OK (" e2e/result.txt

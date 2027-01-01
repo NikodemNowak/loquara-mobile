@@ -30,6 +30,8 @@ import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.dictation.DictationError
 import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.introduction.Introduction
+import io.loquara.mobile.introduction.Step
 import io.loquara.mobile.ui.screens.AnywhereScreen
 import io.loquara.mobile.ui.screens.HomeScreen
 import io.loquara.mobile.ui.screens.LanguagesScreen
@@ -88,6 +90,8 @@ fun LoquaraUi(app: LoquaraApp, shouldDictate: Boolean, onDictateHandled: () -> U
     val spoken = remember { Spoken() }
     val actions = remember { NoteActions(app, context) }
     val isBusy = dictation.phase != Phase.Idle
+    val keptStep by app.introduction.kept.collectAsStateWithLifecycle()
+    val step = Introduction.step(keptStep, settings.onboarded)
 
     LaunchedEffect(shouldDictate) {
         if (!shouldDictate) return@LaunchedEffect
@@ -105,18 +109,27 @@ fun LoquaraUi(app: LoquaraApp, shouldDictate: Boolean, onDictateHandled: () -> U
         navigator.home()
         actions.forgetDeleted()
     }
+    // Android may have stopped the download with the app.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { app.packs.downloadMissing() }
     // The next visit starts with the plain list.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (app.dictation.state.value.phase == Phase.Idle) spoken.clear()
     }
 
     Box(Modifier.fillMaxSize().background(Theme.look.background)) {
-        // Dictation can start from anywhere, even before the introduction is over.
+        // Dictation can start from anywhere, even before the introduction is over. Its last step shows one itself.
         AnimatedContent(
-            settings.onboarded || isBusy,
+            step == null || (isBusy && step != Step.Trial),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "introduction"
-        ) { isReady -> if (isReady) Screens(app, navigator, actions, spoken, dictate) else OnboardingScreen(app) }
+        ) { isReady ->
+            if (isReady) {
+                Screens(app, navigator, actions, spoken, dictate)
+            } else {
+                // While it fades away, it keeps its last step.
+                OnboardingScreen(app, step ?: Step.Trial, spoken, dictate)
+            }
+        }
     }
 }
 

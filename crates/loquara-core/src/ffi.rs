@@ -192,9 +192,9 @@ unsafe fn store_call(
         Ok(Err(e)) => {
             let code = match e {
                 StoreError::Cancelled => CANCELLED,
-                StoreError::Network(_) | StoreError::Corrupted => NETWORK,
+                StoreError::Network(_) => NETWORK,
                 StoreError::Storage(_) => STORAGE,
-                StoreError::UnknownPack => FAILED,
+                StoreError::UnknownPack | StoreError::Corrupted => FAILED,
             };
             (code, e.to_string())
         }
