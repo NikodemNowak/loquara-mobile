@@ -556,6 +556,34 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(notes.notes.map(\.text), ["Hello."])
     }
 
+    func testKeyboardUsedInTheAppItselfLeavesItsFieldOnTheScreen() async {
+        _ = controller
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        request.askedAt = .now + 5
+        shared.keyboardRequest.leave(request)
+        await controller.open(AppURL.start)?.value
+        XCTAssertEqual(dictation.state.phase, .recording)
+        XCTAssertTrue(controller.isForOwnField)
+        XCTAssertFalse(controller.startedFromKeyboard)
+        microphone.hear()
+        await controller.finish()?.value
+        XCTAssertEqual(shared.pending.take(at: field), "Hello.")
+    }
+
+    func testKeyboardUsedInAnotherAppShowsTheWayBack() async {
+        _ = controller
+        let center = NotificationCenter.default
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // Asked while the app was away, which it comes back for.
+        request.askedAt = .now
+        shared.keyboardRequest.leave(request)
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await controller.open(AppURL.start)?.value
+        XCTAssertTrue(controller.startedFromKeyboard)
+        XCTAssertFalse(controller.isForOwnField)
+    }
+
     func testKeyboardIsRememberedUntilTheAppIsActive() async {
         isActive = false
         shared.keyboardRequest.leave(request)

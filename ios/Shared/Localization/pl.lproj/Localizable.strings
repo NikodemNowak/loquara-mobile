@@ -19,9 +19,10 @@
 "onboarding_keyboard_title" = "Włącz klawiaturę";
 "onboarding_ios_keyboard_body" = "Dzięki niej podyktujesz tekst w każdej aplikacji. Zrób w Ustawieniach te trzy rzeczy i wróć tutaj.";
 "onboarding_ios_keyboard_try_title" = "Teraz ją wypróbuj";
-"onboarding_ios_keyboard_try_body" = "Przytrzymaj globus i wybierz Loquara głosowa. Potem dotknij mikrofonu i powiedz coś.";
-"onboarding_ios_keyboard_wait_body" = "Przytrzymaj globus i wybierz Loquara głosowa. Podyktujesz nią tekst, gdy tylko pobierze się Twój język.";
-"onboarding_ios_keyboard_access_body" = "Loquara głosowa jest włączona. Żeby Cię słyszeć, potrzebuje jeszcze pełnego dostępu: Ustawienia, Klawiatury, Pełny dostęp.";
+"onboarding_ios_keyboard_try_body" = "Dotknij mikrofonu na klawiaturze Loquara i powiedz coś. Klawiaturę zmienisz, przytrzymując globus.";
+"onboarding_ios_keyboard_wait_body" = "Klawiatura jest gotowa. Podyktujesz nią tekst, gdy tylko pobierze się Twój język.";
+"onboarding_ios_keyboard_access_title" = "Zezwól na pełny dostęp";
+"onboarding_ios_keyboard_access_body" = "Bez niego klawiatura Cię nie słyszy. Włącz go w Ustawieniach, jeśli jeszcze jest wyłączony. Potem dotknij pola poniżej, przytrzymaj globus i wybierz Loquara głosowa. Loquara sama to zauważy.";
 "onboarding_ios_keyboard_done" = "Działa. Klawiatura jest gotowa w każdej aplikacji.";
 "onboarding_later" = "Później";
 "onboarding_ios_row_keyboards" = "Klawiatury";

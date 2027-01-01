@@ -232,9 +232,29 @@ final class FirstStartTests: XCTestCase {
         picture("settings-keyboards")
         print("FIRST: after the switches the app is in state \(app.state.rawValue)")
         app.activate()
-        expect("onboarding_ios_keyboard_try_title", 15)
-        sleep(2)
+        // Only the keyboard can tell that it has full access, so it has to appear first.
+        expect("onboarding_ios_keyboard_access_title", 15)
+        picture("keyboard-access")
+        app.textFields.firstMatch.exists ? app.textFields.firstMatch.tap() : app.textViews.firstMatch.tap()
+        for _ in 0..<5 where !title("onboarding_ios_keyboard_try_title").waitForExistence(timeout: 4) {
+            picture("keyboard-next")
+            let next = app.buttons["Next keyboard"].firstMatch
+            if next.exists { next.tap() }
+        }
+        expect("onboarding_ios_keyboard_try_title")
         picture("keyboard-on")
+
+        // The app stays where it is, and the words arrive in its own field.
+        button("record_start").tap()
+        ask("say \(language)")
+        sleep(8)
+        picture("keyboard-speaking")
+        XCTAssertTrue(title("onboarding_ios_keyboard_try_title").exists, "the field is gone")
+        tap("record_finish")
+        ask("quiet")
+        let isDone = label(texts["onboarding_ios_keyboard_done"]!).waitForExistence(timeout: 60)
+        picture("keyboard-done")
+        XCTAssertTrue(isDone, app.debugDescription)
         tap("common_continue")
         expect("onboarding_ios_button_title")
     }

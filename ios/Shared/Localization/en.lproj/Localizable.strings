@@ -19,9 +19,10 @@
 "onboarding_keyboard_title" = "Turn on the keyboard";
 "onboarding_ios_keyboard_body" = "Then you can dictate in every app. In Settings, do these three things and come back here.";
 "onboarding_ios_keyboard_try_title" = "Now try it";
-"onboarding_ios_keyboard_try_body" = "Hold the globe key and choose Loquara voice. Then tap the microphone and say something.";
-"onboarding_ios_keyboard_wait_body" = "Hold the globe key and choose Loquara voice. You can dictate with it as soon as your language is downloaded.";
-"onboarding_ios_keyboard_access_body" = "Loquara voice is on. To hear you, it also needs full access: Settings, Keyboards, Allow Full Access.";
+"onboarding_ios_keyboard_try_body" = "Tap the microphone on the Loquara keyboard and say something. To switch keyboards, hold the globe key.";
+"onboarding_ios_keyboard_wait_body" = "The keyboard is ready. You can dictate with it as soon as your language is downloaded.";
+"onboarding_ios_keyboard_access_title" = "Allow full access";
+"onboarding_ios_keyboard_access_body" = "Without it the keyboard cannot hear you. Turn it on in Settings if it is still off. Then tap the field below, hold the globe key and choose Loquara voice. Loquara notices by itself.";
 "onboarding_ios_keyboard_done" = "It works. The keyboard is ready in every app.";
 "onboarding_later" = "Later";
 "onboarding_ios_row_keyboards" = "Keyboards";

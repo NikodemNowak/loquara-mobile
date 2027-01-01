@@ -100,6 +100,8 @@ struct SharedState {
         /// The keyboard chooses it, to be able to take the dictation back before the app answers.
         let id: UUID
         let target: TextTarget
+        /// Tells the app whether it was on the screen at that moment.
+        var askedAt = Date.now
     }
 
     struct StartRequest {

@@ -4,10 +4,11 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
 
     private var isDictating: Bool { state.phase != .idle }
+    private var isForOwnField: Bool { app.recording.isForOwnField }
     private var isIntroduced: Bool { app.introduction.step == nil }
     /// The last step of the introduction shows a dictation itself, except for the keyboard.
     private var hidesIntroduction: Bool {
-        isDictating && (app.introduction.step != .trial || startedFromKeyboard)
+        isDictating && !isForOwnField && (app.introduction.step != .trial || startedFromKeyboard)
     }
 
     var body: some View {
@@ -22,7 +23,8 @@ struct RootView: View {
         .tint(Theme.text)
         .background(Theme.background.ignoresSafeArea())
         .onChange(of: isDictating) {
-            guard isDictating else { return }
+            // The keyboard types into a field on the screen, which has to stay.
+            guard isDictating, !isForOwnField else { return }
             app.path = []
             app.deletedNote = nil
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -32,7 +34,11 @@ struct RootView: View {
     private var screens: some View {
         @Bindable var app = app
         return NavigationStack(path: $app.path) {
-            HomeView(state: state, levels: levels, startedFromKeyboard: startedFromKeyboard)
+            HomeView(
+                state: isForOwnField ? DictationState() : state,
+                levels: levels,
+                startedFromKeyboard: startedFromKeyboard
+            )
                 .navigationDestination(for: Screen.self) { screen in
                     switch screen {
                     case .note(let id): NoteView(id: id)
