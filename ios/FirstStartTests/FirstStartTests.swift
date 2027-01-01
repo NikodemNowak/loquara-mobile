@@ -210,6 +210,8 @@ final class FirstStartTests: XCTestCase {
         // The simulator does not always open the page of the app.
         if !keyboards.waitForExistence(timeout: 8) {
             for row in [row("Apps", in: settings), settings.buttons["io.loquara.mobile"].firstMatch] {
+                // A simulator that has just started needs a while to list its apps.
+                _ = row.waitForExistence(timeout: 30)
                 // The search field covers the end of the page.
                 let end = settings.frame.height * 0.8
                 for _ in 0..<8 where !row.exists || row.frame.maxY > end { settings.swipeUp(velocity: .slow) }
