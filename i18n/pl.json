@@ -15,7 +15,7 @@
   "onboarding_languages_body": "Loquara pobierze dla każdego mały model mowy, a potem działa bez internetu.",
   "onboarding_download": "Pobierz {size}",
   "onboarding_microphone_title": "Zezwól na mikrofon",
-  "onboarding_microphone_body": "Loquara słucha tylko wtedy, gdy dyktujesz.",
+  "onboarding_microphone_body": "Loquara słucha tylko wtedy, gdy dyktujesz, także w innej aplikacji.",
   "onboarding_keyboard_title": "Włącz klawiaturę",
   "onboarding_ios_keyboard_body": "Dzięki niej podyktujesz tekst w każdej aplikacji. Zrób w Ustawieniach te trzy rzeczy i wróć tutaj.",
   "onboarding_ios_keyboard_try_title": "Teraz ją wypróbuj",

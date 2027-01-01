@@ -15,7 +15,7 @@
 "onboarding_languages_body" = "Loquara downloads a small speech model for each, then works without internet.";
 "onboarding_download" = "Download %1$@";
 "onboarding_microphone_title" = "Allow the microphone";
-"onboarding_microphone_body" = "Loquara listens only while you dictate.";
+"onboarding_microphone_body" = "Loquara listens only while you dictate, also when you dictate into another app.";
 "onboarding_keyboard_title" = "Turn on the keyboard";
 "onboarding_ios_keyboard_body" = "Then you can dictate in every app. In Settings, do these three things and come back here.";
 "onboarding_ios_keyboard_try_title" = "Now try it";

@@ -17,7 +17,7 @@
     <string name="onboarding_languages_body">Loquara downloads a small speech model for each, then works without internet.</string>
     <string name="onboarding_download">Download %1$s</string>
     <string name="onboarding_microphone_title">Allow the microphone</string>
-    <string name="onboarding_microphone_body">Loquara listens only while you dictate.</string>
+    <string name="onboarding_microphone_body">Loquara listens only while you dictate, also when you dictate into another app.</string>
     <string name="onboarding_keyboard_title">Turn on the keyboard</string>
     <string name="onboarding_later">Later</string>
     <string name="onboarding_android_keyboard_on_body">Switch to it whenever you want to speak instead of type.</string>
