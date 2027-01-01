@@ -183,7 +183,9 @@ class DiscardingTest {
         service.get().onStartCommand(sent, 0, 1)
         assertEquals(DictationState(), state)
         assertFalse(isRunning)
+    }
 
+    @Test
     fun `a slip does not end the time to restore`() {
         dictate(6_000)
         send("DISCARD")
