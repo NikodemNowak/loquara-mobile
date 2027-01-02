@@ -1352,6 +1352,7 @@ impl Tpnc {
         let mut kh = vec![0.0f32; t * dh];
         let mut attn_out = vec![0.0f32; t * d];
         let mut scores = vec![0.0f32; t];
+        let mut keys = vec![0.0f32; t * dh]; // kh transposed
         let mut ff_mid = vec![0.0f32; t * d_ff];
         let inv_sqrt_dh = 1.0 / (dh as f32).sqrt();
 
@@ -1390,17 +1391,24 @@ impl Tpnc {
                     }
                 }
 
-                // Bidirectional scaled dot-product attention
+                // Bidirectional scaled dot-product attention: a row of scores at once (the keys transposed), each still
+                // summed in the order of c
+                for (j, k) in kh.chunks_exact(dh).enumerate() {
+                    for (c, &v) in k.iter().enumerate() {
+                        keys[c * t + j] = v;
+                    }
+                }
                 kernels::vector(#[inline(always)] || {
                     for i in 0..t {
                         let qi = &qh[i * dh..(i + 1) * dh];
-                        for j in 0..t {
-                            let kj = &kh[j * dh..(j + 1) * dh];
-                            let mut dot = 0.0f32;
-                            for c in 0..dh {
-                                dot += qi[c] * kj[c];
+                        scores.fill(0.0);
+                        for (&q, k) in qi.iter().zip(keys.chunks_exact(t)) {
+                            for (s, &k) in scores.iter_mut().zip(k) {
+                                *s += q * k;
                             }
-                            scores[j] = dot * inv_sqrt_dh;
+                        }
+                        for s in &mut scores {
+                            *s *= inv_sqrt_dh;
                         }
                         kernels::softmax_inplace(&mut scores);
                         let dst = &mut attn_out[i * d + ho..i * d + ho + dh];
@@ -1543,6 +1551,7 @@ impl Tpnc {
 
     /// Update `words` in-place with explicit [`TpncOptions`], preserving `start`, `end`, `join` 1:1.
     pub fn apply_words_with_options(&self, words: &mut [Word], opts: TpncOptions) {
+        crate::prof::prof!("punctuation");
         // Collect indices of non-empty, non-newline words so layout tokens stay untouched.
         let mut active_idx: Vec<usize> = Vec::with_capacity(words.len());
         let mut clean_words: Vec<String> = Vec::with_capacity(words.len());
