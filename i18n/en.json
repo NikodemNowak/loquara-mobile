@@ -196,5 +196,6 @@
   "theme_android_title": "Theme",
   "theme_android_system": "System",
   "theme_android_light": "Light",
-  "theme_android_dark": "Dark"
+  "theme_android_dark": "Dark",
+  "settings_android_auto_start": "Start listening as soon as the keyboard opens"
 }

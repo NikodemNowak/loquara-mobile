@@ -36,7 +36,8 @@ data class Settings(
     val onboarded: Boolean = false,
     val microphone: MicrophoneChoice = MicrophoneChoice.Automatic,
     val style: TextStyle = TextStyle.Plain,
-    val theme: ThemeChoice = ThemeChoice.System
+    val theme: ThemeChoice = ThemeChoice.System,
+    val autoStartKeyboard: Boolean = false
 ) {
     val detectsLanguage get() = language == null && languages.size > 1
 
@@ -71,6 +72,7 @@ data class Settings(
         .put("microphone", microphone.name)
         .put("style", style.name)
         .put("theme", theme.name)
+        .put("autoStartKeyboard", autoStartKeyboard)
         .toString()
 
     companion object {
@@ -85,7 +87,8 @@ data class Settings(
                 onboarded = root.optBoolean("onboarded", false),
                 microphone = root.choice("microphone", MicrophoneChoice.Automatic),
                 style = root.choice("style", TextStyle.Plain),
-                theme = root.choice("theme", ThemeChoice.System)
+                theme = root.choice("theme", ThemeChoice.System),
+                autoStartKeyboard = root.optBoolean("autoStartKeyboard", false)
             )
         }
 

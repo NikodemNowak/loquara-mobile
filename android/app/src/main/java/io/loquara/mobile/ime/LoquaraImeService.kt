@@ -1,8 +1,14 @@
 package io.loquara.mobile.ime
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Configuration
+import android.database.ContentObserver
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -42,6 +48,12 @@ class LoquaraImeService :
     private var field = Any()
     private var fieldLook: List<Any?> = emptyList()
     private var isPassword by mutableStateOf(false)
+    private var shouldAutoStart = false
+    private var lastDefaultIme: String? = null
+    private var lastOrientation = 0
+    private val defaultImeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = onDefaultImeChanged(readDefaultIme())
+    }
 
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry get() = savedState.savedStateRegistry
@@ -50,7 +62,23 @@ class LoquaraImeService :
         super.onCreate()
         savedState.performRestore(null)
         registry.currentState = Lifecycle.State.CREATED
+        lastOrientation = resources.configuration.orientation
+        lastDefaultIme = readDefaultIme()
+        shouldAutoStart = true
+        contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
+            false,
+            defaultImeObserver
+        )
         lifecycleScope.launch { app.dictation.state.collect { insertPending() } }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            shouldAutoStart = false
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -94,8 +122,37 @@ class LoquaraImeService :
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         registry.currentState = Lifecycle.State.RESUMED
+        val orientation = resources.configuration.orientation
+        val rotated = orientation != lastOrientation
+        lastOrientation = orientation
+        if (shouldAutoStart) {
+            shouldAutoStart = false
+            if (!restarting && !rotated) tryAutoStart()
+        }
         // The text may have been dictated while the keyboard was hidden.
         insertPending()
+    }
+
+    private fun tryAutoStart() {
+        if (isPassword) return
+        if (!app.settings.settings.value.autoStartKeyboard) return
+        if (app.dictation.state.value.phase != Phase.Idle) return
+        if (!DictationService.canStart(this)) return
+        DictationService.start(this, field, OfferSurface.Keyboard)
+    }
+
+    internal fun onDefaultImeChanged(id: String?) {
+        if (!isMe(lastDefaultIme) && isMe(id)) shouldAutoStart = true
+        if (!isMe(id)) shouldAutoStart = false
+        lastDefaultIme = id
+    }
+
+    private fun readDefaultIme(): String? =
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+
+    private fun isMe(id: String?): Boolean {
+        val component = ComponentName(this, javaClass)
+        return id == component.flattenToShortString() || id == component.flattenToString()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -114,6 +171,7 @@ class LoquaraImeService :
     }
 
     override fun onDestroy() {
+        contentResolver.unregisterContentObserver(defaultImeObserver)
         registry.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
     }

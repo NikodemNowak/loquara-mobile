@@ -196,5 +196,6 @@
   "theme_android_title": "Motyw",
   "theme_android_system": "Systemowy",
   "theme_android_light": "Jasny",
-  "theme_android_dark": "Ciemny"
+  "theme_android_dark": "Ciemny",
+  "settings_android_auto_start": "Zacznij słuchać od razu po otwarciu klawiatury"
 }

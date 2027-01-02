@@ -151,4 +151,5 @@
     <string name="theme_android_system">Systemowy</string>
     <string name="theme_android_light">Jasny</string>
     <string name="theme_android_dark">Ciemny</string>
+    <string name="settings_android_auto_start">Zacznij słuchać od razu po otwarciu klawiatury</string>
 </resources>

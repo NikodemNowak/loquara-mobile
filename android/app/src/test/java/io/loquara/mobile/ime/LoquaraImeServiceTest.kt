@@ -3,6 +3,8 @@ package io.loquara.mobile.ime
 import android.Manifest
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Looper
 import android.text.InputType
@@ -102,10 +104,21 @@ class LoquaraImeServiceTest {
     }
 
     /** The user taps the field, and the keyboard comes. */
-    private fun enter(field: Field) {
-        method.startInput(field, field.info)
-        show()
+    private fun enter(field: Field, restarting: Boolean = false) {
+        if (restarting) {
+            method.restartInput(field, field.info)
+        } else {
+            method.startInput(field, field.info)
+        }
+        ReflectionHelpers.setField(InputMethodService::class.java, keyboard.get(), "mDecorViewVisible", true)
+        keyboard.get().onStartInputView(keyboard.get().currentInputEditorInfo, restarting)
         settle()
+    }
+
+    private fun switchFromOtherKeyboard() {
+        val me = ComponentName(app, LoquaraImeService::class.java).flattenToShortString()
+        keyboard.get().onDefaultImeChanged("com.other.keyboard/.Ime")
+        keyboard.get().onDefaultImeChanged(me)
     }
 
     private fun tapMicrophone() {
@@ -242,5 +255,103 @@ class LoquaraImeServiceTest {
 
         hide()
         assertEquals(null, state.offer)
+    }
+
+    @Test
+    fun `auto start is off by default`() {
+        switchFromOtherKeyboard()
+        enter(Field(1))
+        assertEquals(Phase.Idle, state.phase)
+    }
+
+    @Test
+    fun `auto start listens once when switching to the keyboard`() {
+        app.settings.update { it.copy(autoStartKeyboard = true) }
+        switchFromOtherKeyboard()
+        enter(Field(1))
+        assertEquals(Phase.Recording, state.phase)
+
+        // Stop dictation, hide and reopen in the same or another field without switching keyboards.
+        DictationService.finish(app)
+        settle()
+        waitForNote()
+        hide()
+        enter(Field(1))
+        assertEquals(Phase.Idle, state.phase)
+        hide()
+        enter(Field(2, app = "com.example.mail"))
+        assertEquals(Phase.Idle, state.phase)
+    }
+
+    @Test
+    fun `auto start never runs after discarding`() {
+        app.settings.update { it.copy(autoStartKeyboard = true) }
+        switchFromOtherKeyboard()
+        enter(Field(1))
+        assertEquals(Phase.Recording, state.phase)
+
+        DictationService.discard(app)
+        settle()
+        assertEquals(Phase.Idle, state.phase)
+        hide()
+        enter(Field(1))
+        assertEquals(Phase.Idle, state.phase)
+    }
+
+    @Test
+    fun `auto start never runs in password fields`() {
+        app.settings.update { it.copy(autoStartKeyboard = true) }
+        switchFromOtherKeyboard()
+        enter(Field(1, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD))
+        assertEquals(Phase.Idle, state.phase)
+
+        // Consumed on the switch, so leaving the password field does not start either.
+        enter(Field(2))
+        assertEquals(Phase.Idle, state.phase)
+    }
+
+    @Test
+    fun `auto start never opens a screen or records without microphone permission`() {
+        app.settings.update { it.copy(autoStartKeyboard = true) }
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        switchFromOtherKeyboard()
+        enter(Field(1))
+        assertEquals(Phase.Idle, state.phase)
+        assertEquals(null, shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun `auto start never runs when already recording or transcribing`() {
+        app.settings.update { it.copy(autoStartKeyboard = true) }
+        app.dictation.onRecordingStarted(startedAt = 1)
+        switchFromOtherKeyboard()
+        enter(Field(1))
+        assertEquals(Phase.Recording, state.phase)
+        assertEquals(1L, state.startedAt)
+
+        app.dictation.onTranscribing()
+        switchFromOtherKeyboard()
+        enter(Field(2))
+        assertEquals(Phase.Transcribing, state.phase)
+    }
+
+    @Test
+    fun `auto start never runs after rotation or restart`() {
+        app.settings.update { it.copy(autoStartKeyboard = true) }
+        switchFromOtherKeyboard()
+        val rotated = Configuration(app.resources.configuration).apply {
+            orientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                Configuration.ORIENTATION_PORTRAIT
+            } else {
+                Configuration.ORIENTATION_LANDSCAPE
+            }
+        }
+        keyboard.get().onConfigurationChanged(rotated)
+        enter(Field(1))
+        assertEquals(Phase.Idle, state.phase)
+
+        switchFromOtherKeyboard()
+        enter(Field(1), restarting = true)
+        assertEquals(Phase.Idle, state.phase)
     }
 }

@@ -513,6 +513,8 @@ class ScreensTest(private val look: String) {
         picture("20-vocabulary")
         compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
         pass(1_000)
+        scrollTo(hasText(text(R.string.settings_android_auto_start)))
+        picture("47-auto-start-setting")
         tap(R.string.anywhere_title)
         picture("21-in-other-apps")
     }

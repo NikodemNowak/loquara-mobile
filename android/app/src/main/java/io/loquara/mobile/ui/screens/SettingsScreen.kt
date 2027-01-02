@@ -66,8 +66,13 @@ fun SettingsScreen(app: LoquaraApp, navigator: Navigator, actions: NoteActions) 
     Page(stringResource(R.string.settings_title), navigator::back) {
         item { DictationSettings(app, navigator) }
         item {
+            val settings by app.settings.settings.collectAsStateWithLifecycle()
             GroupTitle(stringResource(R.string.settings_other_apps))
             PageRow(stringResource(R.string.anywhere_title), onClick = { navigator.open(Screen.Anywhere) })
+            SwitchRow(
+                stringResource(R.string.settings_android_auto_start),
+                isOn = settings.autoStartKeyboard
+            ) { isOn -> app.settings.update { it.copy(autoStartKeyboard = isOn) } }
         }
         item {
             GroupTitle(stringResource(R.string.notes_title))

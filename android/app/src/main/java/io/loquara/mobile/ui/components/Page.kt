@@ -138,7 +138,7 @@ fun GroupTitle(text: String) = Caption(text, Modifier.padding(top = 32.dp, botto
 
 /** A switch in the colours of the text. */
 @Composable
-fun SwitchRow(title: String, detail: String, isOn: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, detail: String? = null, isOn: Boolean, onChange: (Boolean) -> Unit) {
     val look = Theme.look
     val place by animateDpAsState(if (isOn) 24.dp else 4.dp, label = "switch")
     PageRow(title, Modifier.toggleable(isOn, role = Role.Switch, onValueChange = onChange), detail) {
