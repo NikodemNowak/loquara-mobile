@@ -601,7 +601,7 @@ mod four {
         // SAFETY: NEON is mandatory on aarch64.
         unsafe {
             let i: V<W> = each(|l| vrndmq_f32(t[l]));
-            let p = horner(each(|l| vsubq_f32(t[l], i[l])), 0.001_333_355, &C);
+            let p = horner::<W, 5>(each(|l| vsubq_f32(t[l], i[l])), 0.001_333_355, &C);
             each(|l| vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(p[l]), vcvtq_n_s32_f32::<23>(i[l]))))
         }
     }
@@ -640,7 +640,7 @@ fn swoosh_affine4(x: &mut [f32], a: f32, b: f32, shift: f32, c: f32) {
             // SAFETY: NEON is mandatory on aarch64.
             four::map::<$w>($x, |v| unsafe {
                 let y: four::V<$w> = each(|l| vfmaq_f32(again(&v_nshift), v[l], v_b));
-                let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vabsq_f32(y[l]), v_nlog2e), v_n126)));
+                let e = four::exp2::<$w>(each(|l| vmaxq_f32(vmulq_f32(vabsq_f32(y[l]), v_nlog2e), v_n126)));
                 let q = four::horner(e, -0.006_452_612_6, &C);
                 let sp: four::V<$w> = each(|l| vfmaq_f32(vmaxq_f32(y[l], v_zero), e[l], q[l]));
                 each(|l| vfmsq_f32(vfmaq_f32(again(&v_nc), v_a, sp[l]), v_008, v[l]))
@@ -721,7 +721,7 @@ fn logistic_neon(x: &mut [f32], mul_x: bool) {
     let (v_nlog2e, v_126, v_n126, v_one) = (splat(-core::f32::consts::LOG2_E), splat(126.0), splat(-126.0), splat(1.0));
     // SAFETY: NEON is mandatory on aarch64.
     let n16 = four::map::<4>(x, |v| unsafe {
-        let e = four::exp2(each(|l| vmaxq_f32(vminq_f32(vmulq_f32(v[l], v_nlog2e), v_126), v_n126)));
+        let e = four::exp2::<4>(each(|l| vmaxq_f32(vminq_f32(vmulq_f32(v[l], v_nlog2e), v_126), v_n126)));
         each(|l| vdivq_f32(if mul_x { v[l] } else { v_one }, vaddq_f32(v_one, e[l])))
     });
     for v in &mut x[n16..] {
@@ -911,7 +911,7 @@ pub fn gelu_inplace(x: &mut [f32]) {
             let z: four::V<4> = each(|l| vmulq_f32(x[l], v_inv_sqrt2));
             let t: four::V<4> = each(|l| vdivq_f32(v_one, vfmaq_f32(again(&v_one), v_p, vabsq_f32(z[l]))));
             // exp(-z^2)
-            let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vmulq_f32(z[l], z[l]), v_nlog2e), v_n126)));
+            let e = four::exp2::<4>(each(|l| vmaxq_f32(vmulq_f32(vmulq_f32(z[l], z[l]), v_nlog2e), v_n126)));
             let q = four::horner(t, 1.061_405_4, &C);
             let erf: four::V<4> = each(|l| vfmsq_f32(again(&v_one), vmulq_f32(t[l], q[l]), e[l]));
             // copysign(erf, z) via sign bit of z
