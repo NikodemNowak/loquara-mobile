@@ -491,8 +491,14 @@ final class Dictation {
     func forget(_ note: Note) -> Bool {
         let offered = [state.foreignOffer?.noteID, state.foreignOffer?.createdNoteID, checkingNoteID]
         if offered.contains(note.id) { endOffer() }
-        if let text = shared.foreignOffer?.previousText, text == note.text { shared.foreignOffer = nil }
-        if shared.lastInsertion?.text.contains(note.text) == true { shared.lastInsertion = nil }
+        if let kept = shared.foreignOffer,
+            kept.noteID == note.id || kept.createdNoteID == note.id || kept.text == note.text
+                || kept.previousText == note.text
+        {
+            shared.foreignOffer = nil
+        }
+        // Only to replace words in place, so not worth telling whose they were.
+        shared.lastInsertion = nil
         guard let last = state.lastNote, last.id == note.id else { return false }
         // The note may have been edited since.
         shared.pending.forget(last.text)
