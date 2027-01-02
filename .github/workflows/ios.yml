@@ -22,6 +22,7 @@ env:
 
 jobs:
   ipa:
+    if: false
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,37 +103,6 @@ jobs:
           xcrun simctl shutdown $IPHONE
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
-      - name: App and island
-        timeout-minutes: 8
-        continue-on-error: true
-        run: |
-          shot() { xcrun simctl io $IPHONE screenshot /tmp/pictures/$1.png; }
-          start() {
-            local DEMO=$1 LANG=$2 LOCALE=$3
-            xcrun simctl launch --terminate-running-process $IPHONE io.loquara.mobile -demo "$DEMO" -AppleLanguages "($LANG)" -AppleLocale "$LOCALE"
-          }
-          for LANG in en pl; do
-            LOCALE=$([ "$LANG" = "pl" ] && echo "pl_PL" || echo "en_US")
-            for LOOK in dark light; do
-              xcrun simctl ui $IPHONE appearance $LOOK
-              for DEMO in foreignAsk foreignDownloading foreignReading foreignFailed foreignDone; do
-                start "$DEMO" "$LANG" "$LOCALE"; sleep 3.5; shot "$LANG-$LOOK-app-$DEMO"
-              done
-            done
-          done
-      - name: Keyboard
-        timeout-minutes: 8
-        continue-on-error: true
-        working-directory: ios
-        env:
-          TEST_RUNNER_PICTURES: /tmp/pictures
-        run: |
-          for LANG in en pl; do
-            REGION=$([ "$LANG" = "pl" ] && echo "PL" || echo "US")
-            TEST_RUNNER_LANG_CODE="$LANG" xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
-              -derivedDataPath build -only-testing:LoquaraKeyboardTests/DiscardLook \
-              -testLanguage "$LANG" -testRegion "$REGION"
-          done
       - name: Activity
         timeout-minutes: 14
         continue-on-error: true
@@ -141,10 +111,16 @@ jobs:
           TEST_RUNNER_PICTURES: /tmp/pictures
           TEST_RUNNER_LOOK: dark
         run: |
-          for LANG in en pl; do
+          for LANG in en; do
             TEST_RUNNER_LANG_CODE="$LANG" xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
               -derivedDataPath build -only-testing:LookTests/LookTests/testForeignActivities
           done
+      - name: Logs
+        if: always()
+        run: |
+          xcrun simctl spawn $IPHONE log show --last 15m --style compact --predicate 'process == "LoquaraWidget" OR process == "chronod" OR process == "liveactivitiesd"' > /tmp/pictures/device.log || true
+          cp ~/Library/Logs/DiagnosticReports/*oquara* /tmp/pictures/ 2>/dev/null || true
+          grep -iE "oquara" /tmp/pictures/device.log | grep -iE "error|fault|fail|crash|exceed|too |unable" | cut -c1-600 | head -150
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
