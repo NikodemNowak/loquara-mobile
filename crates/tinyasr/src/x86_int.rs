@@ -39,6 +39,7 @@ impl Act {
             match x86() {
                 X86::Avx512 => act_avx512(a, m, k, g, &mut q, &mut s, &mut off),
                 X86::Avx2 | X86::Avx => act_avx(a, m, k, g, &mut q, &mut s, &mut off),
+                X86::Ssse3 => act_sse(a, m, k, g, &mut q, &mut s, &mut off),
                 X86::Sse2 => act_plain(a, m, k, g, &mut q, &mut s, &mut off),
             }
         }
@@ -106,6 +107,45 @@ pub(super) unsafe fn act_avx512(a: &[f32], m: usize, k: usize, g: usize, q: &mut
     }
 }
 
+/// `act_avx` on xmm, for CPUs without AVX. SSE2 only.
+unsafe fn act_sse(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i8], s: &mut [f32], sum: &mut [i32]) {
+    let ng = k / g;
+    assert!(g % 16 == 0 && a.len() >= m * k && q.len() >= m * k && s.len() >= m * ng && sum.len() >= m * ng);
+    // SAFETY: as `act_avx512`.
+    unsafe {
+        let (ap, qp) = (a.as_ptr(), q.as_mut_ptr());
+        let (half, sign) = (_mm_set1_ps(0.5), _mm_set1_ps(-0.0));
+        for i in 0..m * ng {
+            let x = ap.add(i * g);
+            let mut mx = [_mm_setzero_ps(); 4];
+            for j in (0..g).step_by(16) {
+                for h in 0..4 {
+                    mx[h] = _mm_max_ps(_mm_andnot_ps(sign, _mm_loadu_ps(x.add(j + 4 * h))), mx[h]);
+                }
+            }
+            let m4 = _mm_max_ps(_mm_max_ps(mx[0], mx[1]), _mm_max_ps(mx[2], mx[3]));
+            let m2 = _mm_max_ps(m4, _mm_movehl_ps(m4, m4));
+            let max = _mm_cvtss_f32(_mm_max_ss(m2, _mm_shuffle_ps::<1>(m2, m2)));
+            let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+            let vi = _mm_set1_ps(inv);
+            let mut s4 = _mm_setzero_si128();
+            for j in (0..g).step_by(16) {
+                let mut t = [_mm_setzero_si128(); 4];
+                for h in 0..4 {
+                    let r = _mm_mul_ps(_mm_loadu_ps(x.add(j + 4 * h)), vi);
+                    t[h] = _mm_cvttps_epi32(_mm_add_ps(r, _mm_or_ps(half, _mm_and_ps(r, sign))));
+                }
+                s4 = _mm_add_epi32(s4, _mm_add_epi32(_mm_add_epi32(t[0], t[1]), _mm_add_epi32(t[2], t[3])));
+                let p8 = _mm_packs_epi16(_mm_packs_epi32(t[0], t[1]), _mm_packs_epi32(t[2], t[3]));
+                _mm_storeu_si128(qp.add(i * g + j) as *mut _, p8);
+            }
+            *s.get_unchecked_mut(i) = max / 127.0;
+            let s2 = _mm_add_epi32(s4, _mm_unpackhi_epi64(s4, s4));
+            *sum.get_unchecked_mut(i) = _mm_cvtsi128_si32(_mm_add_epi32(s2, _mm_shuffle_epi32::<1>(s2)));
+        }
+    }
+}
+
 /// `act_avx512` on AVX (integer steps on xmm halves).
 #[target_feature(enable = "avx")]
 pub(super) unsafe fn act_avx(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i8], s: &mut [f32], sum: &mut [i32]) {
@@ -155,6 +195,8 @@ pub(super) unsafe fn act_avx(a: &[f32], m: usize, k: usize, g: usize, q: &mut [i
 /// The x86-64 integer kernel of this CPU (`Path::X86`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IntX86 {
+    /// SSSE3 without AVX: the AVX kernel's integer steps, float on xmm.
+    Ssse3,
     /// AVX without AVX2 (Sandy Bridge, Ivy Bridge, Bulldozer): `vpmaddubsw` + `vpmaddwd` on xmm.
     Avx,
     /// AVX2: `vpmaddubsw` (unsigned weight x signed activation pairs into int16) + `vpmaddwd`.
@@ -179,8 +221,10 @@ pub fn int_x86() -> IntX86 {
                 IntX86::AvxVnni
             } else if lvl >= X86::Avx2 {
                 IntX86::Avx2
-            } else {
+            } else if lvl >= X86::Avx {
                 IntX86::Avx
+            } else {
+                IntX86::Ssse3
             }
         })
     }
@@ -191,8 +235,10 @@ pub fn int_x86() -> IntX86 {
         IntX86::AvxVnni
     } else if cfg!(all(target_feature = "avx2", target_feature = "fma")) {
         IntX86::Avx2
-    } else {
+    } else if cfg!(target_feature = "avx") {
         IntX86::Avx
+    } else {
+        IntX86::Ssse3
     }
 }
 
@@ -417,6 +463,84 @@ unsafe fn avx<const R: usize, const U: usize, const INT4: bool>(t: Tile) {
     }
 }
 
+/// The first `cols` of 4 sums, + init.
+#[inline(always)]
+unsafe fn store4<const R: usize>(t: &Tile, h: usize, f: &[__m128; R]) {
+    // SAFETY: the caller's tile (`Tile`).
+    unsafe {
+        let init = _mm_loadu_ps(t.init.add(4 * h));
+        let cols = t.cols.saturating_sub(4 * h);
+        for r in 0..R {
+            let v = _mm_add_ps(f[r], init);
+            let op = t.o.add(r * t.stride + 4 * h);
+            if cols >= 4 {
+                _mm_storeu_ps(op, v);
+            } else if cols > 0 {
+                let mut part = [0f32; 4];
+                _mm_storeu_ps(part.as_mut_ptr(), v);
+                core::ptr::copy_nonoverlapping(part.as_ptr(), op, cols);
+            }
+        }
+    }
+}
+
+/// `avx` without AVX: integer steps on xmm (SSSE3), float steps on xmm.
+#[target_feature(enable = "ssse3")]
+unsafe fn ssse3<const R: usize, const U: usize, const INT4: bool>(t: Tile) {
+    // SAFETY: as `avx`; codes are 4 bytes broadcast with `set1`, not `broadcast_ss`.
+    unsafe {
+        let (m0f, m88, ones) = (_mm_set1_epi8(0x0f), _mm_set1_epi8(0x88u8 as i8), _mm_set1_epi16(1));
+        let codes = |r: usize, kk: usize| _mm_set1_epi32((t.q.add(r * t.k + kk) as *const i32).read_unaligned());
+        let mut f = [[_mm_setzero_ps(); R]; 2];
+        for c in 0..t.ng {
+            let mut acc = [[_mm_setzero_si128(); R]; 2];
+            for (h, acc) in acc.iter_mut().enumerate() {
+                let w = t.w.add(16 * h);
+                *acc = core::array::from_fn(|r| _mm_set1_epi32(*t.off.add(r * t.ng + c)));
+                if INT4 {
+                    let (mut b, end) = (c * t.g / 8, (c + 1) * t.g / 8);
+                    while b < end {
+                        let be = (b + 4).min(end);
+                        let mut s16 = [_mm_setzero_si128(); R];
+                        for b in b..be {
+                            let v = _mm_xor_si128(_mm_loadu_si128(w.add(b * 32) as *const _), m88);
+                            let (lo, hi) = (_mm_and_si128(v, m0f), _mm_and_si128(_mm_srli_epi16::<4>(v), m0f));
+                            for r in 0..R {
+                                s16[r] = _mm_add_epi16(s16[r], _mm_maddubs_epi16(lo, codes(r, b * 8)));
+                                s16[r] = _mm_add_epi16(s16[r], _mm_maddubs_epi16(hi, codes(r, b * 8 + 4)));
+                            }
+                        }
+                        for r in 0..R {
+                            acc[r] = _mm_add_epi32(acc[r], _mm_madd_epi16(s16[r], ones));
+                        }
+                        b = be;
+                    }
+                } else {
+                    for b in c * t.g / 4..(c + 1) * t.g / 4 {
+                        let v = _mm_loadu_si128(w.add(b * 32) as *const _);
+                        let va = _mm_abs_epi8(v);
+                        for r in 0..R {
+                            acc[r] = _mm_add_epi32(acc[r], _mm_madd_epi16(_mm_maddubs_epi16(va, _mm_sign_epi8(codes(r, b * 4), v)), ones));
+                        }
+                    }
+                }
+            }
+            for h in 0..2 {
+                let mut sw = _mm_loadu_ps(t.sw.add(c * 8 + 4 * h));
+                if INT4 {
+                    sw = _mm_mul_ps(sw, _mm_set1_ps(16.0));
+                }
+                for r in 0..R {
+                    let sa = _mm_set1_ps(*t.s.add(r * t.ng + c));
+                    f[h][r] = _mm_add_ps(f[h][r], _mm_mul_ps(_mm_cvtepi32_ps(acc[h][r]), _mm_mul_ps(sa, sw)));
+                }
+            }
+        }
+        store4::<R>(&t, 0, &f[0]);
+        store4::<R>(&t, 1, &f[1]);
+    }
+}
+
 /// `vnni256` on AVX-512 VNNI: R rows x two panels. A last panel without a second one pairs with itself (`cols` stops
 /// before its copy).
 #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512vnni,avx2,fma")]
@@ -492,6 +616,7 @@ static VNNI256: [[Kern; MR]; 2] = kernels!(vnni256; 1: 8, 2: 4, 3: 4, 4: 2, 5: 2
 static VNNI512: [[Kern; MR]; 2] = kernels!(vnni512; 1: 8, 2: 4, 3: 4, 4: 4, 5: 2, 6: 2, 7: 2, 8: 2, 9: 1, 10: 1, 11: 1, 12: 1,);
 static AVX2: [[Kern; MR]; 2] = kernels!(avx2; 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 11: 1, 12: 1,);
 static AVX: [[Kern; MR]; 2] = kernels!(avx; 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 11: 1, 12: 1,);
+static SSSE3: [[Kern; MR]; 2] = kernels!(ssse3; 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 11: 1, 12: 1,);
 
 /// Panels jp0..jp1 of q times all rows of `act` into o (row r at r * stride, panel jp at (jp - jp0) * 8, the first
 /// `cols` columns), + init (bias per output).
@@ -583,6 +708,7 @@ pub(super) unsafe fn int_raw(kern: IntX86, q: &Quant, act: &Act, init: &[f32], j
         IntX86::AvxVnni => (&VNNI256, 1),
         IntX86::Avx2 => (&AVX2, 1),
         IntX86::Avx => (&AVX, 1),
+        IntX86::Ssse3 => (&SSSE3, 1),
     };
     let table = &table[q.int4 as usize];
     // the rows in tiles of (nearly) equal height, at most MR
