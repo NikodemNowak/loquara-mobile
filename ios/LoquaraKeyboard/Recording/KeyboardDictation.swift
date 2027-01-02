@@ -365,7 +365,7 @@ final class KeyboardDictation {
         duration: TimeInterval,
         chosen: [String],
         spoken: [String],
-        hadText: Bool
+        text: String
     ) {
         clearForeignOffer(deleteFile: true)
         let checkID = UUID()
@@ -384,6 +384,7 @@ final class KeyboardDictation {
                 if checkID == foreignCheckID { clearForeignOffer(deleteFile: true) }
                 return
             }
+            let hadText = !text.isEmpty
             guard
                 let code = found,
                 !code.isEmpty,
@@ -407,7 +408,7 @@ final class KeyboardDictation {
             let bytes = core.catalogue.downloadBytes(for: [code], installed: installed)
             let downloadMB = bytes > 0 ? max(1, Int((bytes + 999_999) / 1_000_000)) : 0
             if !hadText { status.error = nil }
-            shared.foreignOffer = ForeignOffer(
+            var offer = ForeignOffer(
                 recordingID: recording.id,
                 noteID: nil,
                 createdAt: createdAt,
@@ -415,10 +416,11 @@ final class KeyboardDictation {
                 code: code,
                 languageName: language.sentenceName(),
                 downloadMB: downloadMB,
-                step: .asking,
-                surface: .keyboard,
-                expiresAt: clock() + 15
+                surface: .keyboard
             )
+            offer.fromKeyboard = true
+            offer.previousText = text
+            shared.foreignOffer = offer
         }
     }
 
@@ -447,7 +449,7 @@ final class KeyboardDictation {
                     duration: take.recording.duration,
                     chosen: chosenLanguages,
                     spoken: spokenLanguages,
-                    hadText: false
+                    text: ""
                 )
             } else {
                 // The app tries again when its language is added.
@@ -465,7 +467,7 @@ final class KeyboardDictation {
                     duration: take.recording.duration,
                     chosen: chosenLanguages,
                     spoken: spokenLanguages,
-                    hadText: false
+                    text: ""
                 )
             } else {
                 take.discard()
@@ -518,7 +520,7 @@ final class KeyboardDictation {
                 duration: take.recording.duration,
                 chosen: chosenLanguages,
                 spoken: spokenLanguages,
-                hadText: true
+                text: text
             )
         }
     }

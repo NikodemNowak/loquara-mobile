@@ -132,8 +132,9 @@ final class DictationController {
     func obeyKeyboard() -> Task<Void, Never>? {
         if let answer = shared.foreignAnswer {
             shared.foreignAnswer = nil
-            if answer.choice == .decline, shared.foreignOffer?.recordingID == answer.recordingID {
-                dictation.declineOffer()
+            if dictation.state.foreignOffer?.recordingID == answer.recordingID {
+                if answer.choice == .decline { dictation.declineOffer() }
+                if answer.choice == .end { dictation.endOffer() }
             }
         }
         if dictation.state.restorableUntil != nil {
@@ -366,6 +367,10 @@ final class DictationController {
         dictation.copyOffer()
     }
 
+    func undoOffer() {
+        dictation.undoOffer()
+    }
+
     private func beginOfferBackgroundTask(_ name: String, onExpire: @escaping @MainActor () -> Void) {
         offerBackgroundTask?.end()
         offerBackgroundTask = BackgroundTask(name, onExpire: onExpire)
@@ -382,7 +387,8 @@ final class DictationController {
         switch offer.step {
         case .asking:
             shouldEndTask = false
-            beginOfferBackgroundTask("foreignAsk") { [weak self] in self?.dictation.endOffer() }
+            // The question stays on the Lock Screen when iOS suspends the app.
+            beginOfferBackgroundTask("foreignAsk") { [weak self] in self?.endOfferBackgroundTask() }
         case .downloading where !offer.needsResume:
             shouldEndTask = false
             if offerBackgroundTask == nil {
@@ -390,7 +396,7 @@ final class DictationController {
                     self?.dictation.pauseOfferForSuspension()
                 }
             }
-        case .downloading, .done, .failed:
+        case .downloading, .offline, .done, .failed:
             shouldEndTask = true
         case .reading:
             shouldEndTask = false

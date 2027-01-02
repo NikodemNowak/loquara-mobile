@@ -22,7 +22,7 @@ struct KeyboardView: View {
                     hasGlobe: model.needsGlobe,
                     onType: {
                         isExplaining = false
-                        model.dismissForeignOffer()
+                        model.collapseForeignOffer()
                     }
                 )
                 .frame(height: max(0, area.size.height - metrics.strip - metrics.bottom))
@@ -107,7 +107,12 @@ private struct KeyboardStrip: View {
                 middle
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            DictateButton(phase: isRecording ? .recording : status.phase, size: 42, action: toggle)
+            DictateButton(
+                phase: isRecording ? .recording : status.phase,
+                size: 42,
+                isQuiet: shownOffer != nil && !isRecording,
+                action: toggle
+            )
                 .disabled(model.dictation.isStarting)
                 .accessibilityValue(status.isStandingBy ? localized("standby_ios_active") : "")
         }
@@ -117,6 +122,7 @@ private struct KeyboardStrip: View {
         .animation(.easeOut(duration: 0.18), value: result)
         .animation(.easeOut(duration: 0.18), value: status.restorableUntil)
         .animation(.easeOut(duration: 0.18), value: model.foreignOffer)
+        .animation(.easeOut(duration: 0.18), value: model.isForeignCollapsed)
         .onChange(of: status.phase) { old, new in
             isErrorSeen = false
             isChoosingStyle = false
@@ -147,8 +153,8 @@ private struct KeyboardStrip: View {
         } else if status.restorableUntil != nil {
             // Once the cross and the voice are out of the way.
             discarded.transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.15)))
-        } else if let offer = model.foreignOffer, offer.step == .asking {
-            foreignOfferRow(offer).transition(.opacity)
+        } else if let offer = shownOffer {
+            ForeignStrip(offer: offer, model: model, controller: controller).transition(.opacity)
         } else if let error = status.error, !isErrorSeen {
             message(error.message)
         } else if let result {
@@ -180,31 +186,12 @@ private struct KeyboardStrip: View {
         }
     }
 
-    /// One line and two buttons inside the existing strip height.
-    private func foreignOfferRow(_ offer: ForeignOffer) -> some View {
-        HStack(spacing: 6) {
-            Text(offer.questionTitle)
-                .font(Theme.captionFont)
-                .lineLimit(2)
-                .minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onAppear { AccessibilityNotification.Announcement(offer.questionTitle).post() }
-            Button {
-                model.dismissForeignOffer()
-            } label: {
-                Text(localized("foreign_not_now"))
-                    .font(Theme.captionFont)
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 34)
-            }
-            .buttonStyle(PressedStyle())
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(1)
-            chip(offer.addTitle, isOn: true) { controller?.acceptForeignOffer() }
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
-        }
+    /// The language question or its result, unless typing made it small.
+    private var shownOffer: ForeignOffer? {
+        guard !model.isSecureField, !model.isForeignCollapsed, let offer = model.foreignOffer,
+            offer.step == .asking || offer.step == .done
+        else { return nil }
+        return offer
     }
 
     private var chips: some View {
@@ -218,6 +205,16 @@ private struct KeyboardStrip: View {
                         }
                     }
                 } else {
+                    if let offer = model.foreignOffer, model.isForeignCollapsed, !model.isSecureField {
+                        Button {
+                            model.expandForeignOffer()
+                        } label: {
+                            Globe(size: 28)
+                                .frame(width: Theme.minimumTarget, height: Theme.minimumTarget)
+                        }
+                        .buttonStyle(PressedStyle())
+                        .accessibilityLabel(offer.title)
+                    }
                     // Without full access the keyboard cannot save a choice.
                     if model.hasFullAccess {
                         if let language = model.languageName {
@@ -272,11 +269,94 @@ private struct KeyboardStrip: View {
     }
 
     private func toggle() {
-        model.dismissForeignOffer()
+        model.finishForeignOffer()
         if model.hasFullAccess {
             controller?.toggleDictation()
         } else {
             isExplaining = true
         }
+    }
+}
+
+/// A globe, a word or two, a cross and one button. Where that is too narrow the globe goes first.
+private struct ForeignStrip: View {
+    @Environment(\.verticalSizeClass) private var height
+
+    let offer: ForeignOffer
+    let model: KeyboardModel
+    weak var controller: KeyboardViewController?
+
+    var body: some View {
+        Group {
+            if height == .compact {
+                // Lying down there is room for one chip only.
+                HStack(spacing: 4) {
+                    action(title: "\(words) \(label)")
+                    close
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    row(hasGlobe: true, isWide: false)
+                    row(hasGlobe: false, isWide: false)
+                    row(hasGlobe: false, isWide: true)
+                }
+            }
+        }
+        .onChange(of: offer.step, initial: true) {
+            AccessibilityNotification.Announcement(words).post()
+        }
+    }
+
+    private var isDone: Bool { offer.step == .done }
+    private var words: String { isDone ? offer.text : offer.shortQuestion }
+    private var label: String {
+        if !isDone { return localized("foreign_add") }
+        return localized(model.canReplace ? "foreign_replace" : "keyboard_paste")
+    }
+
+    /// `isWide` lets the words wrap as much as they must.
+    private func row(hasGlobe: Bool, isWide: Bool) -> some View {
+        HStack(spacing: 4) {
+            if hasGlobe {
+                Globe(size: 34).accessibilityHidden(true).padding(.trailing, 4)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(words)
+                    .font(isDone ? Theme.captionFont : Theme.labelFont.weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(isWide ? 0.6 : 1)
+                if !isDone, let size = offer.sizeText {
+                    Text(size).font(Theme.cardDetailFont).foregroundStyle(Theme.grey).lineLimit(1)
+                }
+            }
+            .padding(.leading, 2)
+            // A row that fits shows a name on one line, a long text on two.
+            .frame(idealWidth: isDone ? 120 : nil, maxWidth: .infinity, alignment: .leading)
+            .privacySensitive(isDone)
+            close
+            action(title: label)
+        }
+    }
+
+    private var close: some View {
+        Button {
+            model.closeForeignOffer()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Theme.grey)
+                .frame(width: Theme.minimumTarget, height: Theme.minimumTarget)
+        }
+        .buttonStyle(PressedStyle())
+        .accessibilityLabel(localized(isDone ? "common_close" : "foreign_no"))
+    }
+
+    private func action(title: String) -> some View {
+        Button(title) {
+            if isDone { controller?.useCorrection() } else { controller?.acceptForeignOffer() }
+        }
+        .buttonStyle(PillStyle(isMain: true, height: 40))
+        .fixedSize()
     }
 }

@@ -90,8 +90,7 @@ final class Dictation {
     private let isOnboarded: @MainActor () -> Bool
     /// How long the keyboard may take to insert the text.
     private let patience: Duration
-    private let foreignPatience: TimeInterval
-    private let liveActivityPatience: TimeInterval
+    private let isMobileData: () -> Bool
     private let clock: () -> Date
 
     /// Apart from downloads, which would keep recognition waiting.
@@ -116,9 +115,10 @@ final class Dictation {
     private var heldOfferRecording: Recording?
     private var checkingNoteID: Int64?
     private var offerCheckID = UUID()
-    private var offerAddedLanguage = false
-    private var offerTimer: Task<Void, Never>?
-    private var offerReadTask: Task<Void, Never>?
+    /// Set while the recording of an accepted offer is read again.
+    private var reading: StopFlag?
+    /// An accepted job that could not finish is given up after a day.
+    private static let jobAge: TimeInterval = 24 * 60 * 60
     /// Not asked again until the app process restarts.
     private var declinedLanguages: Set<String> = []
 
@@ -145,8 +145,7 @@ final class Dictation {
         copyUser: ((String) -> Void)? = nil,
         isOnboarded: @escaping @MainActor () -> Bool = { true },
         patience: Duration = .seconds(1),
-        foreignPatience: TimeInterval = 15,
-        liveActivityPatience: TimeInterval = 30,
+        isMobileData: @escaping () -> Bool = { false },
         clock: @escaping () -> Date = { .now }
     ) {
         self.core = core
@@ -160,8 +159,7 @@ final class Dictation {
         self.copyUser = copyUser ?? copy
         self.isOnboarded = isOnboarded
         self.patience = patience
-        self.foreignPatience = foreignPatience
-        self.liveActivityPatience = liveActivityPatience
+        self.isMobileData = isMobileData
         self.clock = clock
         // If iOS killed the app while it was recording, the keyboard would show that forever.
         shared.status = DictationStatus()
@@ -172,7 +170,9 @@ final class Dictation {
 
     /// Opens a recording in `languages`. It begins with the first samples given to the returned function.
     func open(_ languages: [String], id: UUID = UUID()) -> SampleSink {
-        endOffer()
+        endQuestion()
+        // The new words come first; reading again starts over afterwards.
+        stopReading()
         // Recognizing an old recording would keep the new one waiting.
         recovered?.cancel()
         history = LevelHistory()
@@ -271,6 +271,7 @@ final class Dictation {
     func fail(_ error: DictationError) {
         close()?.discard()
         state = DictationState(error: error)
+        readIfFree()
     }
 
     /// The user has seen what went wrong or came to an end.
@@ -307,6 +308,7 @@ final class Dictation {
 
     /// Turns what was recorded into a note. `ending` tells why, if it was not the user.
     func finish(_ ending: Ending? = nil) async {
+        defer { readIfFree() }
         guard let take = close() else { return fail(.recognitionFailed) }
         let id = take.recording.id
         let spokenLanguages = languages
@@ -342,13 +344,12 @@ final class Dictation {
                 take.cancel()
                 checkForeignLanguage(
                     recording: take.recording,
-                    noteID: nil,
+                    note: nil,
                     createdAt: finishedAt,
                     duration: take.recording.duration,
                     chosen: chosenLanguages,
                     spoken: spokenLanguages,
-                    wasForKeyboard: wasForKeyboard,
-                    hadText: false
+                    wasForKeyboard: wasForKeyboard
                 )
             } else {
                 state = DictationState(error: keep(take.recording, foreignTo: spokenLanguages))
@@ -375,13 +376,12 @@ final class Dictation {
         if let note, canCheckForeign {
             checkForeignLanguage(
                 recording: take.recording,
-                noteID: note.id,
+                note: note,
                 createdAt: note.createdAt,
                 duration: note.duration,
                 chosen: chosenLanguages,
                 spoken: spokenLanguages,
-                wasForKeyboard: wasForKeyboard,
-                hadText: true
+                wasForKeyboard: wasForKeyboard
             )
         }
     }
@@ -420,7 +420,12 @@ final class Dictation {
         defer { shared.orders.forgetOld(except: Set(folders.flatMap(\.ids)), now: clock()) }
         // Without the App Group both folders are the same one, and nobody wants the same note twice.
         var seen = Set<UUID>()
-        let excluded = heldOfferIDs
+        // Recordings of a question the keyboard shows or of an accepted job are not leftovers.
+        let excluded = heldOfferIDs.union(
+            [shared.foreignOffer, shared.foreignJob].compactMap { offer in
+                offer.flatMap { clock().timeIntervalSince($0.createdAt) < Self.jobAge ? $0.recordingID : nil }
+            }
+        )
         let leftovers = folders.flatMap { $0.leftovers(now: clock(), excluding: excluded) }
             .filter { seen.insert($0.id).inserted }
         for recording in leftovers {
@@ -484,7 +489,8 @@ final class Dictation {
 
     /// Forgets the outcome if it is this note. False if it is another one.
     func forget(_ note: Note) -> Bool {
-        if state.foreignOffer?.noteID == note.id || checkingNoteID == note.id { endOffer() }
+        let offered = [state.foreignOffer?.noteID, state.foreignOffer?.createdNoteID, checkingNoteID]
+        if offered.contains(note.id) { endOffer() }
         guard let last = state.lastNote, last.id == note.id else { return false }
         // The note may have been edited since.
         shared.pending.forget(last.text)
@@ -616,19 +622,24 @@ final class Dictation {
 
     private func checkForeignLanguage(
         recording: Recording,
-        noteID: Int64?,
+        note: Note?,
         createdAt: Date,
         duration: TimeInterval,
         chosen: [String],
         spoken: [String],
-        wasForKeyboard: Bool,
-        hadText: Bool
+        wasForKeyboard: Bool
     ) {
-        endOffer()
+        endQuestion()
+        // One question at a time: an accepted job goes on.
+        guard state.foreignOffer == nil else {
+            if note != nil { delete(recording) } else { _ = keep(recording, foreignTo: spoken) }
+            onForeignCheckNone()
+            return
+        }
         let checkID = UUID()
         offerCheckID = checkID
         heldOfferRecording = recording
-        checkingNoteID = noteID
+        checkingNoteID = note?.id
         let limit = min(recording.count, RecordingFolder.maxForeignSamples)
         Task {
             let found = await worker.run { [core] () -> String? in
@@ -648,70 +659,71 @@ final class Dictation {
                 !declinedLanguages.contains(code)
             else {
                 heldOfferRecording = nil
-                if hadText {
-                    delete(recording)
-                } else {
-                    _ = keep(recording, foreignTo: spoken)
-                }
+                if note != nil { delete(recording) } else { _ = keep(recording, foreignTo: spoken) }
                 onForeignCheckNone()
                 return
             }
             recording.markOffered()
             let installed = packs.installed ?? core.installedPacks()
             let bytes = packs.catalogue.downloadBytes(for: [code], installed: installed)
-            let downloadMB = bytes > 0 ? max(1, Int((bytes + 999_999) / 1_000_000)) : 0
-            let surface = wasForKeyboard ? .keyboard : offerSurface()
-            let patience = surface == .liveActivity ? liveActivityPatience : foreignPatience
-            let offer = ForeignOffer(
+            var offer = ForeignOffer(
                 recordingID: recording.id,
-                noteID: noteID,
+                noteID: note?.id,
                 createdAt: createdAt,
                 duration: duration,
                 code: code,
                 languageName: language.sentenceName(),
-                downloadMB: downloadMB,
-                step: .asking,
-                surface: surface,
-                expiresAt: clock() + patience
+                downloadMB: bytes > 0 ? max(1, Int((bytes + 999_999) / 1_000_000)) : 0,
+                surface: wasForKeyboard ? .keyboard : offerSurface()
             )
+            offer.previousText = note?.text ?? ""
+            offer.previousLanguage = note?.language ?? ""
+            offer.fromKeyboard = wasForKeyboard
+            offer.isMobileData = offer.downloadMB > 0 && isMobileData()
             // Replace the empty-recognition error message with the offer.
-            if !hadText { state.error = nil }
-            state.foreignOffer = offer
-            if surface == .keyboard { shared.foreignOffer = offer }
-            onOfferChanged(offer)
-            scheduleOfferExpiry(after: patience)
+            if note == nil { state.error = nil }
+            show(offer)
         }
+    }
+
+    /// Puts the offer where it is shown, and keeps an accepted job on disk until it ends.
+    private func show(_ offer: ForeignOffer) {
+        state.foreignOffer = offer
+        shared.foreignJob = offer.isAccepted ? offer : nil
+        if offer.surface == .keyboard || (offer.fromKeyboard && offer.step == .done) {
+            shared.foreignOffer = offer
+        } else if shared.foreignOffer?.recordingID == offer.recordingID {
+            shared.foreignOffer = nil
+        }
+        onOfferChanged(offer)
     }
 
     func acceptOffer() {
         guard var offer = state.foreignOffer, offer.step == .asking || offer.step == .failed else { return }
         guard let recording = heldOfferRecording else { return endOffer() }
-        offerTimer?.cancel()
         offer.failure = nil
         offer.needsResume = false
-        offer.expiresAt = nil
+        if offer.acceptedAt == nil { offer.acceptedAt = clock() }
         if !settings.value.languages.contains(offer.code) {
-            offerAddedLanguage = true
+            offer.addedLanguage = true
             packs.add([offer.code])
         } else {
             packs.downloadMissing()
         }
         if packs.isReady(offer.code) {
-            state.foreignOffer = offer
-            readOfferAgain(offer, recording: recording)
+            startReading(offer, recording: recording)
             return
         }
         offer.step = .downloading
         offer.percent = 0
-        state.foreignOffer = offer
-        if offer.surface == .keyboard { shared.foreignOffer = offer }
-        onOfferChanged(offer)
+        show(offer)
     }
 
+    /// No to the question, Cancel for a download, or the cross on the result.
     func declineOffer() {
         guard let offer = state.foreignOffer else { return }
-        declinedLanguages.insert(offer.code)
-        let shouldRemove = offerAddedLanguage && (offer.step == .downloading || offer.step == .failed)
+        if offer.step == .asking { declinedLanguages.insert(offer.code) }
+        let shouldRemove = offer.addedLanguage && offer.step != .done && offer.step != .reading
         endOffer()
         if shouldRemove { packs.remove(offer.code) }
     }
@@ -720,17 +732,21 @@ final class Dictation {
         guard var offer = state.foreignOffer, offer.step == .done, !offer.text.isEmpty else { return }
         copyUser(offer.text)
         offer.isCopied = true
-        offer.expiresAt = clock() + 2
-        state.foreignOffer = offer
-        if offer.surface == .keyboard { shared.foreignOffer = offer }
-        onOfferChanged(offer)
-        scheduleOfferExpiry(after: 2)
+        show(offer)
     }
 
-    /// Quietly ends an unanswered question or finished result when the user leaves or time runs out.
-    func dismissOfferIfLeaving() {
-        guard let offer = state.foreignOffer else { return }
-        if offer.step == .asking || offer.step == .done || offer.step == .failed { endOffer() }
+    /// Brings back the text from before the correction.
+    func undoOffer() {
+        guard let offer = state.foreignOffer, offer.step == .done else { return }
+        if let created = offer.createdNoteID, let note = notes.notes.first(where: { $0.id == created }) {
+            notes.delete(note.id)
+        } else if let noteID = offer.noteID {
+            notes.replace(offer.previousText, language: offer.previousLanguage, of: noteID)
+        }
+        let restored = offer.noteID.flatMap { id in notes.notes.first { $0.id == id } }
+        state.lastNote = restored
+        shared.lastNote = restored?.text
+        endOffer()
     }
 
     /// Called when iOS is about to suspend the app while downloading for an offer.
@@ -738,8 +754,7 @@ final class Dictation {
         guard var offer = state.foreignOffer, offer.step == .downloading else { return }
         offer.needsResume = true
         packs.pauseDownload(of: offer.code)
-        state.foreignOffer = offer
-        onOfferChanged(offer)
+        show(offer)
     }
 
     /// Continues a download that was paused when iOS suspended the app.
@@ -747,60 +762,83 @@ final class Dictation {
         guard var offer = state.foreignOffer, offer.step == .downloading, offer.needsResume else { return }
         offer.needsResume = false
         if packs.isReady(offer.code), let recording = heldOfferRecording {
-            readOfferAgain(offer, recording: recording)
+            startReading(offer, recording: recording)
             return
         }
-        state.foreignOffer = offer
-        onOfferChanged(offer)
+        show(offer)
         packs.downloadMissing()
+    }
+
+    /// Takes up the job that was accepted before the app was closed.
+    func restoreForeignJob(from folders: [RecordingFolder]) {
+        guard state.foreignOffer == nil, heldOfferRecording == nil, var offer = shared.foreignJob else { return }
+        let recording = folders.lazy.compactMap { $0.find(id: offer.recordingID) }.first
+        let age = clock().timeIntervalSince(offer.acceptedAt ?? offer.createdAt)
+        guard let recording, age < Self.jobAge else {
+            recording.map(delete)
+            shared.foreignJob = nil
+            return
+        }
+        heldOfferRecording = recording
+        offer.needsResume = false
+        offer.surface = .app
+        if !settings.value.languages.contains(offer.code) { packs.add([offer.code]) }
+        if offer.step == .failed {
+            show(offer)
+            return
+        }
+        offer.step = .downloading
+        show(offer)
+        Task {
+            _ = await packs.usableLanguages()
+            guard state.foreignOffer?.recordingID == offer.recordingID else { return }
+            if packs.isReady(offer.code) { startReading(offer, recording: recording) } else { packs.downloadMissing() }
+        }
     }
 
     /// Opens an offer handed off from the keyboard when the user tapped Add.
     func adoptOfferFromKeyboard(_ incoming: ForeignOffer, folders: [RecordingFolder]) {
-        if heldOfferRecording?.id == incoming.recordingID, state.foreignOffer?.recordingID == incoming.recordingID {
-            var offer = incoming
-            offer.surface = .app
-            offer.expiresAt = nil
+        var offer = incoming
+        offer.surface = .app
+        offer.fromKeyboard = true
+        if heldOfferRecording?.id == offer.recordingID {
             state.foreignOffer = offer
             acceptOffer()
             return
         }
         endOffer()
-        guard let recording = folders.lazy.compactMap({ $0.find(id: incoming.recordingID) }).first else { return }
+        guard let recording = folders.lazy.compactMap({ $0.find(id: offer.recordingID) }).first else { return }
         recording.markOffered()
         heldOfferRecording = recording
-        let matchingNote =
-            incoming.noteID
-            ?? notes.notes.first { abs($0.createdAt.timeIntervalSince(incoming.createdAt)) < 5 }?.id
-        state.foreignOffer = ForeignOffer(
-            recordingID: incoming.recordingID,
-            noteID: matchingNote,
-            createdAt: incoming.createdAt,
-            duration: incoming.duration,
-            code: incoming.code,
-            languageName: incoming.languageName,
-            downloadMB: incoming.downloadMB,
-            step: incoming.step,
-            percent: incoming.percent,
-            surface: .app,
-            expiresAt: nil
-        )
+        // The keyboard's dictation may have no note here yet.
+        if offer.noteID == nil,
+            let note = notes.notes.first(where: { abs($0.createdAt.timeIntervalSince(offer.createdAt)) < 5 })
+        {
+            offer.noteID = note.id
+            offer.previousText = note.text
+            offer.previousLanguage = note.language
+        }
+        offer.step = .asking
+        state.foreignOffer = offer
         acceptOffer()
+    }
+
+    /// Ends a question or a result that nobody accepted: the next dictation takes its place.
+    private func endQuestion() {
+        if let offer = state.foreignOffer, offer.isAccepted { return }
+        endOffer()
     }
 
     /// Stops any pending check or open offer and deletes its held recording.
     func endOffer() {
         offerCheckID = UUID()
         checkingNoteID = nil
-        offerTimer?.cancel()
-        offerTimer = nil
-        offerReadTask?.cancel()
-        offerReadTask = nil
-        offerAddedLanguage = false
+        stopReading()
         if let recording = heldOfferRecording {
             heldOfferRecording = nil
             delete(recording)
         }
+        shared.foreignJob = nil
         guard let ended = state.foreignOffer else { return }
         state.foreignOffer = nil
         if shared.foreignOffer?.recordingID == ended.recordingID { shared.foreignOffer = nil }
@@ -808,40 +846,49 @@ final class Dictation {
     }
 
     private func handleOfferDownload(pack: String, download: Download?) {
-        guard var offer = state.foreignOffer, offer.step == .downloading, !offer.needsResume else { return }
+        guard var offer = state.foreignOffer, offer.step == .downloading || offer.step == .offline,
+            !offer.needsResume
+        else { return }
         guard packs.catalogue.language(offer.code)?.pack == pack else { return }
         switch download {
         case .waiting:
             return
         case .running(let done, let total):
             let percent = total > 0 ? Int(min(100, max(0, done * 100 / total))) : 0
-            if percent != offer.percent {
-                offer.percent = percent
-                state.foreignOffer = offer
-                onOfferChanged(offer)
-            }
+            guard percent != offer.percent || offer.step == .offline else { return }
+            offer.step = .downloading
+            offer.percent = percent
+            show(offer)
+        case .failed(.network):
+            offer.step = .offline
+            show(offer)
         case .failed(let failure):
             offer.step = .failed
             offer.failure = failure.message
-            offer.expiresAt = nil
-            state.foreignOffer = offer
-            onOfferChanged(offer)
+            show(offer)
         case nil:
             guard packs.isReady(offer.code), let recording = heldOfferRecording else { return }
-            readOfferAgain(offer, recording: recording)
+            startReading(offer, recording: recording)
         }
     }
 
-    private func readOfferAgain(_ initial: ForeignOffer, recording: Recording) {
+    private func startReading(_ initial: ForeignOffer, recording: Recording) {
         var offer = initial
         offer.step = .reading
         offer.percent = 100
-        offer.expiresAt = nil
-        state.foreignOffer = offer
-        onOfferChanged(offer)
+        show(offer)
+        readIfFree()
+    }
+
+    /// Reads the recording again once no dictation needs the engine.
+    private func readIfFree() {
+        guard let offer = state.foreignOffer, offer.step == .reading, let recording = heldOfferRecording,
+            take == nil, reading == nil
+        else { return }
+        let stop = StopFlag()
+        reading = stop
         let vocabulary = settings.value.vocabulary
-        offerReadTask?.cancel()
-        offerReadTask = Task {
+        Task {
             let usable = await packs.usableLanguages()
             let languages = [offer.code] + usable.filter { $0 != offer.code }
             let result = await worker.run { [core] () -> Result<Transcript, Error> in
@@ -849,76 +896,68 @@ final class Dictation {
                     let stream = try core.openStream(languages: languages, vocabulary: vocabulary)
                     var offset = 0
                     let total = recording.count
-                    let piece = Recording.sampleRate
-                    while offset < total {
-                        let samples = recording.read(from: offset, limit: piece)
+                    while offset < total, !stop.isSet {
+                        let samples = recording.read(from: offset, limit: Recording.sampleRate)
                         if samples.isEmpty { break }
                         offset += samples.count
                         var update = try stream.push(samples)
-                        while update.waiting > 5 {
+                        while update.waiting > 5, !stop.isSet {
                             usleep(20_000)
                             update = try stream.push([])
                         }
                     }
+                    if stop.isSet { throw CancellationError() }
                     return try stream.finish()
                 }
             }
-            guard !Task.isCancelled, state.foreignOffer?.recordingID == offer.recordingID else { return }
-            heldOfferRecording = nil
-            delete(recording)
-            offerAddedLanguage = false
-            switch result {
-            case .success(let transcript):
-                let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else {
-                    endOffer()
-                    state.error = .recognitionFailed
-                    return
-                }
-                let language = transcript.language.isEmpty ? offer.code : transcript.language
-                shared.lastLanguage = language
-                shared.lastNote = text
-                if let noteID = offer.noteID {
-                    notes.replace(text, language: language, of: noteID)
-                    if let updated = notes.notes.first(where: { $0.id == noteID }) {
-                        state.lastNote = updated
-                    }
-                } else {
-                    let created = try? notes.add(
-                        Note(
-                            text: text,
-                            createdAt: offer.createdAt,
-                            duration: offer.duration,
-                            language: language
-                        )
-                    )
-                    if let created { state.lastNote = created }
-                }
-                let patience = offer.surface == .liveActivity ? liveActivityPatience : foreignPatience
-                offer.step = .done
-                offer.text = text
-                offer.isCopied = false
-                offer.expiresAt = clock() + patience
-                state.foreignOffer = offer
-                if offer.surface == .keyboard { shared.foreignOffer = offer }
-                onOfferChanged(offer)
-                scheduleOfferExpiry(after: patience)
-            case .failure(let error):
-                Logger.loquara.error("Re-reading failed: \(error)")
-                endOffer()
-                state.error = .recognitionFailed
-            }
+            // A dictation began or the job ended meanwhile.
+            guard reading === stop else { return }
+            reading = nil
+            finishReading(result, of: offer, recording: recording)
         }
     }
 
-    private func scheduleOfferExpiry(after seconds: TimeInterval) {
-        offerTimer?.cancel()
-        guard seconds > 0 else { return }
-        offerTimer = Task {
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-            endOffer()
+    private func stopReading() {
+        reading?.set()
+        reading = nil
+    }
+
+    private func finishReading(_ result: Result<Transcript, Error>, of initial: ForeignOffer, recording: Recording) {
+        var offer = state.foreignOffer ?? initial
+        guard
+            case .success(let transcript) = result,
+            case let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            !text.isEmpty
+        else {
+            if case .failure(let error) = result { Logger.loquara.error("Re-reading failed: \(error)") }
+            // The note stays, and so does the recording to try again.
+            offer.step = .failed
+            offer.failure = localized("foreign_failed")
+            show(offer)
+            return
         }
+        let language = transcript.language.isEmpty ? offer.code : transcript.language
+        shared.lastLanguage = language
+        shared.lastNote = text
+        let note = offer.noteID.flatMap { id in notes.notes.first { $0.id == id } }
+        if let note, note.text == offer.previousText {
+            notes.replace(text, language: language, of: note.id)
+            state.lastNote = notes.notes.first { $0.id == note.id }
+        } else {
+            // Edited meanwhile, or there never was one.
+            let created = try? notes.add(
+                Note(text: text, createdAt: offer.createdAt, duration: offer.duration, language: language)
+            )
+            offer.createdNoteID = created?.id
+            offer.isNewNote = note != nil
+            if let created { state.lastNote = created }
+        }
+        heldOfferRecording = nil
+        delete(recording)
+        offer.step = .done
+        offer.text = text
+        offer.isCopied = false
+        show(offer)
     }
 
     /// Shows a prepared offer directly (used by Demo screenshots).
@@ -928,4 +967,15 @@ final class Dictation {
             onOfferChanged(offer)
         }
     #endif
+}
+
+private final class StopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+
+    var isSet: Bool { lock.withLock { stopped } }
+
+    func set() {
+        lock.withLock { stopped = true }
+    }
 }

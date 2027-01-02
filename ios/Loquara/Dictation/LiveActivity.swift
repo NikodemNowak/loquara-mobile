@@ -113,7 +113,7 @@ final class LiveActivity {
         let alert =
             stageChanged && mapped.state.stage == .foreignAsk
             ? AlertConfiguration(
-                title: LocalizedStringResource(stringLiteral: offer.questionTitle),
+                title: LocalizedStringResource(stringLiteral: offer.title),
                 body: "Loquara",
                 sound: .named("silence.wav")
             )
@@ -121,52 +121,38 @@ final class LiveActivity {
         await current.update(mapped, alertConfiguration: alert)
     }
 
-    private func offerContent(
+    func offerContent(
         _ offer: ForeignOffer,
         now: Date
     ) -> ActivityContent<DictationActivity.ContentState> {
-        let stage: DictationActivity.Stage
-        var text = ""
-        var progress = 0.0
-        var addLabel = ""
-        var isCopied = false
+        var state = DictationActivity.ContentState(stage: .foreignAsk, startedAt: startedAt)
+        state.text = offer.title
+        state.detail = offer.detail ?? ""
+        state.code = offer.code
+        state.progress = Double(offer.percent) / 100
+        state.isCopied = offer.isCopied
         var staleDate: Date?
         switch offer.step {
         case .asking:
-            stage = .foreignAsk
-            text = offer.questionTitle
-            addLabel = offer.addTitle
-            staleDate = offer.expiresAt
+            state.stage = .foreignAsk
         case .downloading where offer.needsResume:
-            stage = .foreignResume
-            text = localized("foreign_resume")
+            state.stage = .foreignResume
+            state.text = localized("foreign_resume")
+            state.detail = ""
         case .downloading:
-            stage = .foreignDownloading
-            text = offer.downloadingTitle
-            progress = Double(offer.percent) / 100
+            state.stage = .foreignDownloading
             staleDate = now + Self.downloadStaleSeconds
+        case .offline:
+            state.stage = .foreignOffline
         case .reading:
-            stage = .foreignReading
-            text = localized("foreign_reading")
+            state.stage = .foreignReading
             staleDate = now + 45
         case .done:
-            stage = .foreignDone
-            text = String(offer.text.prefix(Self.foreignPreviewLength))
-            isCopied = offer.isCopied
-            staleDate = offer.expiresAt
+            state.stage = .foreignDone
+            state.text = String(offer.text.prefix(Self.foreignPreviewLength))
         case .failed:
-            stage = .foreignFailed
-            text = offer.failure ?? localized("error_download")
-            addLabel = localized("common_try_again")
+            state.stage = .foreignFailed
         }
-        let state = DictationActivity.ContentState(
-            stage: stage,
-            text: text,
-            startedAt: startedAt,
-            isCopied: isCopied,
-            progress: progress,
-            addLabel: addLabel
-        )
         return ActivityContent(state: state, staleDate: staleDate)
     }
 

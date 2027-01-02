@@ -40,14 +40,22 @@ private struct UserLanguage: View {
     let language: Language
 
     private var isChosen: Bool { app.settings.value.language == language.code }
+    /// Then the row itself shows how far it is.
+    private var isDownloading: Bool {
+        if case .running = app.packs.download(of: language.code) { return true }
+        return false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 14) {
+                if case .running(let done, let total) = app.packs.download(of: language.code), total > 0 {
+                    Globe(size: 30, progress: Double(done) / Double(total)).accessibilityHidden(true)
+                }
                 Button {
                     app.settings.update { $0.with(\.language, language.code) }
                 } label: {
-                    LanguageRow(language: language) {
+                    LanguageRow(language: language, detail: downloading) {
                         if isChosen { Image(systemName: "checkmark").foregroundStyle(Theme.text) }
                     }
                 }
@@ -56,8 +64,13 @@ private struct UserLanguage: View {
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
                 IconButton(title: removeTitle, symbol: "xmark") { app.packs.remove(language.code) }
             }
-            DownloadStatus(code: language.code).padding(.bottom, 12)
+            if !isDownloading { DownloadStatus(code: language.code).padding(.bottom, 12) }
         }
+    }
+
+    private var downloading: String? {
+        guard isDownloading, let download = app.packs.download(of: language.code) else { return nil }
+        return localized("languages_downloading", String(Int(download.fraction * 100)))
     }
 
     /// Removing a language that still downloads cancels the download.

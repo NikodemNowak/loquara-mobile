@@ -183,8 +183,6 @@
 "foreign_yes" = "Yes, add";
 "foreign_add" = "Add";
 "foreign_replace" = "Replace";
-"foreign_add_size" = "Add, %1$@ MB";
-"foreign_not_now" = "Not now";
 "foreign_downloading" = "Downloading %1$@";
 "foreign_percent" = "%1$@%%";
 "foreign_offline" = "No internet";

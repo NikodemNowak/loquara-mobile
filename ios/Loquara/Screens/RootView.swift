@@ -19,6 +19,10 @@ struct RootView: View {
                 OnboardingView().opacity(hidesIntroduction ? 0 : 1).accessibilityHidden(hidesIntroduction)
             }
         }
+        #if DEBUG
+            // Screenshots of narrow phones.
+            .frame(maxWidth: Demo.width)
+        #endif
         .foregroundStyle(Theme.text)
         .tint(Theme.text)
         .background(Theme.background.ignoresSafeArea())
@@ -52,7 +56,10 @@ struct RootView: View {
     }
 
     #if DEBUG
-        private var state: DictationState { Demo.shared?.state ?? app.dictation.state }
+        private var state: DictationState {
+            if let demo = Demo.shared, !demo.isReal { return demo.state }
+            return app.dictation.state
+        }
         private var levels: [Float] { Demo.shared?.levels ?? app.dictation.levels }
         private var startedFromKeyboard: Bool {
             Demo.shared?.isReturning ?? app.recording.startedFromKeyboard

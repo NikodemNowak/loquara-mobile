@@ -11,10 +11,15 @@
     @Observable
     final class Demo {
         static let shared = UserDefaults.standard.string(forKey: "demo").map { Demo($0) }
+        static let width: CGFloat? = UserDefaults.standard.string(forKey: "width").flatMap(Double.init).map {
+            CGFloat($0)
+        }
 
         private(set) var state = DictationState()
         private(set) var levels: [Float] = []
         private(set) var isReturning = false
+        /// The screen shows what really happens instead of a prepared state.
+        private(set) var isReal = false
 
         private static let isPolish = Bundle.main.preferredLocalizations.first == "pl"
         private static let phrases =
@@ -76,35 +81,14 @@
                 state = DictationState(restorableUntil: .distantFuture)
                 return
             }
+            if name == "real" { return await runForReal() }
+            if name == "notice" {
+                state = DictationState()
+                AppModel.shared.deletedNote = AppModel.shared.notes.notes.first
+                return
+            }
             if name.hasPrefix("foreign") {
-                let german = Language(code: "de", tag: "de", pack: "de").sentenceName()
-                let base = ForeignOffer(
-                    recordingID: UUID(),
-                    noteID: nil,
-                    createdAt: .now,
-                    duration: 6,
-                    code: "de",
-                    languageName: german,
-                    downloadMB: 35,
-                    surface: .app
-                )
-                var offer = base
-                switch name {
-                case "foreignDownloading":
-                    offer.step = .downloading
-                    offer.percent = 42
-                case "foreignReading":
-                    offer.step = .reading
-                case "foreignFailed":
-                    offer.step = .failed
-                    offer.failure = localized("error_network")
-                case "foreignDone":
-                    offer.step = .done
-                    offer.text = "Guten Tag, wie geht es dir?"
-                default:
-                    offer.step = .asking
-                }
-                state = DictationState(foreignOffer: offer)
+                state = DictationState(foreignOffer: Self.offer(name))
                 return
             }
             if name == "hours" || name == "rescued" { return await showHours(isOver: name == "rescued") }
@@ -155,40 +139,82 @@
 
         private func showActivity(_ name: String) async {
             for old in Activity<DictationActivity>.activities { await old.end(nil, dismissalPolicy: .immediate) }
-            let german = Language(code: "de", tag: "de", pack: "de").sentenceName()
-            let content: DictationActivity.ContentState =
-                switch name {
-                case "activityPaused": .init(stage: .recording, isPaused: true)
-                case "activityTranscribing": .init(stage: .transcribing)
-                case "activityDone": .init(stage: .done, text: Self.notes[0], isCopied: true)
-                case "activityDiscarded": .init(stage: .discarded, text: localized("record_discarded"))
-                case "activityForeignAsk":
-                    .init(
-                        stage: .foreignAsk,
-                        text: localized("foreign_question", german),
-                        addLabel: localized("foreign_add_size", "35")
-                    )
-                case "activityForeignDownloading":
-                    .init(
-                        stage: .foreignDownloading,
-                        text: localized("foreign_downloading", german),
-                        progress: 0.42
-                    )
-                case "activityForeignResume":
-                    .init(stage: .foreignResume, text: localized("foreign_resume"))
-                case "activityForeignDone":
-                    .init(stage: .foreignDone, text: "Guten Tag, wie geht es dir?")
-                default: .init(stage: .recording)
-                }
+            let content: ActivityContent<DictationActivity.ContentState>
+            if name.hasPrefix("activityForeign") {
+                let offer = Self.offer("foreign" + name.dropFirst("activityForeign".count))
+                content = LiveActivity().offerContent(offer, now: .now)
+            } else {
+                let state: DictationActivity.ContentState =
+                    switch name {
+                    case "activityPaused": .init(stage: .recording, isPaused: true)
+                    case "activityTranscribing": .init(stage: .transcribing)
+                    case "activityDone": .init(stage: .done, text: Self.notes[0], isCopied: true)
+                    case "activityDiscarded": .init(stage: .discarded, text: localized("record_discarded"))
+                    default: .init(stage: .recording)
+                    }
+                content = ActivityContent(state: state, staleDate: nil)
+            }
             do {
                 let activity = try Activity.request(
                     attributes: DictationActivity(startedAt: .now),
-                    content: ActivityContent(state: content, staleDate: nil)
+                    content: content
                 )
                 print("Demo activity requested for \(name): \(activity.id) state=\(activity.activityState)")
             } catch {
                 print("Demo activity request failed for \(name): \(error)")
             }
+        }
+
+        /// A language offer in the state the name ends with, as in `foreignDownloading`.
+        private static func offer(_ name: String) -> ForeignOffer {
+            let code = name.hasSuffix("Long") ? "pt-BR" : "de"
+            var offer = ForeignOffer(
+                recordingID: UUID(),
+                noteID: nil,
+                createdAt: .now,
+                duration: 6,
+                code: code,
+                languageName: Language(code: code, tag: code, pack: code).sentenceName(),
+                downloadMB: 35
+            )
+            offer.percent = 42
+            switch name {
+            case "foreignDownloading": offer.step = .downloading
+            case "foreignOffline": offer.step = .offline
+            case "foreignReading": offer.step = .reading
+            case "foreignResume":
+                offer.step = .downloading
+                offer.needsResume = true
+            case "foreignFailed":
+                offer.step = .failed
+                offer.failure = localized("foreign_failed")
+            case "foreignDone":
+                offer.step = .done
+                offer.text = "Guten Tag, wie geht es dir?"
+            default: offer.step = .asking
+            }
+            return offer
+        }
+
+        /// From a German recording to the question, with the real engine and real packs. Someone taps the answer.
+        private func runForReal() async {
+            let app = AppModel.shared
+            app.settings.update { $0.with(\.languages, ["en"]) }
+            guard let path = UserDefaults.standard.string(forKey: "wav"),
+                let file = try? Data(contentsOf: URL(filePath: path))
+            else { return print("Demo: no recording") }
+            // 16 kHz mono with the usual header of 44 bytes.
+            let samples = file.dropFirst(44).withUnsafeBytes { bytes in
+                bytes.bindMemory(to: Int16.self).map { Float($0) / 32_768 }
+            }
+            await app.packs.add(["en"]).value
+            isReal = true
+            let sink = app.dictation.open(await app.packs.usableLanguages())
+            app.dictation.onRecordingStarted()
+            samples.withUnsafeBufferPointer(sink)
+            app.dictation.onTranscribing()
+            await app.dictation.finish()
+            print("Demo: finished, \(app.dictation.state.lastNote?.text ?? "nothing")")
         }
 
         /// Something like syllables and pauses.

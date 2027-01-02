@@ -11,7 +11,6 @@ final class ForeignOfferTests: XCTestCase {
     private var isOnboarded = true
     private var surface = ForeignOffer.Surface.app
     private var now = Date(timeIntervalSince1970: 1_000_000)
-    private var foreignPatience: TimeInterval = 15
     private lazy var signal = LiveSignal(file: sandbox.folder.appending(path: "signal"))
     private lazy var recordings = RecordingFolder(url: sandbox.folder.appending(path: "recordings"))
     private lazy var shared = SharedState(defaults: sandbox.defaults)
@@ -34,7 +33,6 @@ final class ForeignOfferTests: XCTestCase {
             copyUser: { [unowned self] in userCopied.append($0) },
             isOnboarded: { [unowned self] in isOnboarded },
             patience: .zero,
-            foreignPatience: foreignPatience,
             clock: { [unowned self] in now }
         )
         dictation.offerSurface = { [unowned self] in surface }
@@ -154,13 +152,13 @@ final class ForeignOfferTests: XCTestCase {
 
     func testFailedDownloadAllowsRetryAndCancelRemovesLanguage() async throws {
         core.foreignLanguageResult = "de"
-        core.downloadFailure = .network
+        core.downloadFailure = .storage
         await dictate(seconds: 4)
         try await wait { dictation.state.foreignOffer != nil }
 
         dictation.acceptOffer()
         try await wait { dictation.state.foreignOffer?.step == .failed }
-        XCTAssertEqual(dictation.state.foreignOffer?.failure, localized("error_network"))
+        XCTAssertEqual(dictation.state.foreignOffer?.failure, localized("error_storage"))
         XCTAssertEqual(savedRecordings, 1, "kept for retry")
 
         // Retry succeeds.
@@ -174,7 +172,7 @@ final class ForeignOfferTests: XCTestCase {
 
     func testCancelDuringFailedDownloadRemovesAddedLanguage() async throws {
         core.foreignLanguageResult = "de"
-        core.downloadFailure = .network
+        core.downloadFailure = .storage
         await dictate(seconds: 4)
         try await wait { dictation.state.foreignOffer != nil }
         dictation.acceptOffer()
@@ -185,18 +183,136 @@ final class ForeignOfferTests: XCTestCase {
         XCTAssertEqual(savedRecordings, 0)
     }
 
-    func testTimeoutEndsQuestionAndDeletesRecording() async throws {
-        foreignPatience = 0.08
-        dictation = makeDictation()
-        core.foreignLanguageResult = "de"
-        await dictate(seconds: 4)
-        try await wait { dictation.state.foreignOffer != nil }
-        try await wait { dictation.state.foreignOffer == nil }
-        XCTAssertEqual(savedRecordings, 0)
+    private func accept(_ text: String = "Richtiger Text.") async throws {
+        core.transcript = Transcript(text: text, language: "de")
+        dictation.acceptOffer()
+        try await wait { dictation.state.foreignOffer?.step == .done }
+    }
 
-        // Timeout does not count as declining.
-        await dictate(seconds: 4)
+    private func ask(_ text: String = "Wrong text.") async throws {
+        core.foreignLanguageResult = "de"
+        await dictate(text: text)
         try await wait { dictation.state.foreignOffer != nil }
+    }
+
+    func testQuestionStaysUntilAnswered() async throws {
+        try await ask()
+        now += 60 * 60
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(dictation.state.foreignOffer?.step, .asking)
+    }
+
+    func testUndoRestoresTextAndLanguage() async throws {
+        try await ask()
+        let original = try XCTUnwrap(notes.notes.first)
+        try await accept()
+        dictation.undoOffer()
+        XCTAssertNil(dictation.state.foreignOffer)
+        XCTAssertEqual(notes.notes.map(\.text), [original.text])
+        XCTAssertEqual(notes.notes.map(\.language), ["en"])
+        XCTAssertEqual(dictation.state.lastNote?.text, original.text)
+    }
+
+    func testEditedNoteIsKeptAndTheCorrectionIsANewOne() async throws {
+        try await ask()
+        let id = try XCTUnwrap(notes.notes.first?.id)
+        notes.replace("Edited by hand.", language: "en", of: id)
+        try await accept()
+        XCTAssertEqual(Set(notes.notes.map(\.text)), ["Edited by hand.", "Richtiger Text."])
+        XCTAssertEqual(dictation.state.foreignOffer?.isNewNote, true)
+
+        dictation.undoOffer()
+        XCTAssertEqual(notes.notes.map(\.text), ["Edited by hand."])
+    }
+
+    func testFailedReadingKeepsTheNoteAndCanBeTriedAgain() async throws {
+        try await ask()
+        let text = notes.notes.first?.text
+        core.transcript = nil
+        dictation.acceptOffer()
+        try await wait { dictation.state.foreignOffer?.step == .failed }
+        XCTAssertEqual(notes.notes.first?.text, text)
+        XCTAssertEqual(savedRecordings, 1)
+
+        try await accept()
+        XCTAssertEqual(notes.notes.map(\.text), ["Richtiger Text."])
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testNoInternetWaitsForTheConnection() async throws {
+        try await ask()
+        core.downloadFailure = .network
+        dictation.acceptOffer()
+        try await wait { dictation.state.foreignOffer?.step == .offline }
+
+        core.downloadFailure = nil
+        core.transcript = Transcript(text: "Richtiger Text.", language: "de")
+        await packs.onConnected()?.value
+        try await wait { dictation.state.foreignOffer?.step == .done }
+    }
+
+    func testAcceptedJobOutlivesTheNextDictationAndChangesOnlyItsNote() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        try await ask("First.")
+        let first = try XCTUnwrap(notes.notes.first?.id)
+        core.duringDownload = { gate.wait() }
+        dictation.acceptOffer()
+        XCTAssertEqual(dictation.state.foreignOffer?.step, .downloading)
+
+        core.foreignLanguageResult = nil
+        await dictate(text: "Second.")
+        XCTAssertEqual(dictation.state.foreignOffer?.step, .downloading)
+        XCTAssertEqual(shared.foreignJob?.noteID, first)
+
+        core.transcript = Transcript(text: "Erste.", language: "de")
+        gate.signal()
+        try await wait { dictation.state.foreignOffer?.step == .done }
+        XCTAssertEqual(notes.notes.first { $0.id == first }?.text, "Erste.")
+        XCTAssertEqual(notes.notes.count, 2)
+        XCTAssertTrue(notes.notes.contains { $0.text.hasPrefix("Second.") })
+        XCTAssertNil(shared.foreignJob)
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testAcceptedJobIsTakenUpAtTheNextStart() async throws {
+        try await ask()
+        core.downloadFailure = .network
+        dictation.acceptOffer()
+        try await wait { dictation.state.foreignOffer?.step == .offline }
+
+        // The app was closed and starts again.
+        core.downloadFailure = nil
+        core.transcript = Transcript(text: "Richtiger Text.", language: "de")
+        dictation = makeDictation()
+        dictation.restoreForeignJob(from: [recordings])
+        await dictation.recover(from: [recordings])
+        try await wait { dictation.state.foreignOffer?.step == .done }
+        XCTAssertEqual(notes.notes.map(\.text), ["Richtiger Text."])
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testAJobThatIsADayOldIsDropped() async throws {
+        try await ask()
+        core.downloadFailure = .network
+        dictation.acceptOffer()
+        try await wait { dictation.state.foreignOffer?.step == .offline }
+
+        now += 25 * 60 * 60
+        dictation = makeDictation()
+        dictation.restoreForeignJob(from: [recordings])
+        XCTAssertNil(dictation.state.foreignOffer)
+        XCTAssertNil(shared.foreignJob)
+        XCTAssertEqual(savedRecordings, 0)
+    }
+
+    func testReplacesOnlyWhatStandsRightBeforeTheCursor() {
+        let field = UUID()
+        let inserted = SharedState.Insertion(text: "Guten tak.", document: field)
+        XCTAssertTrue(inserted.canBeReplaced(before: "Hi. Guten tak.", selected: nil, in: field))
+        XCTAssertFalse(inserted.canBeReplaced(before: "Guten tak. More", selected: nil, in: field))
+        XCTAssertFalse(inserted.canBeReplaced(before: "tak.", selected: nil, in: field))
+        XCTAssertFalse(inserted.canBeReplaced(before: "Guten tak.", selected: "x", in: field))
+        XCTAssertFalse(inserted.canBeReplaced(before: "Guten tak.", selected: nil, in: UUID()))
     }
 
     func testNextDictationEndsOfferAndDeletesRecording() async throws {

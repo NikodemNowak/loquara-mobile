@@ -55,7 +55,7 @@ struct Row<Value: View>: View {
             if let detail { Caption(detail).padding(.trailing, 60) }
         }
         .padding(.vertical, 14)
-        .frame(minHeight: 54)
+        .frame(minHeight: 64)
         .contentShape(.rect)
     }
 }

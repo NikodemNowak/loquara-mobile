@@ -22,7 +22,6 @@ env:
 
 jobs:
   ipa:
-    if: false
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,7 +75,7 @@ jobs:
 
   look:
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,24 +102,74 @@ jobs:
           xcrun simctl shutdown $IPHONE
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
+      - name: App and island
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          shot() { xcrun simctl io $IPHONE screenshot /tmp/pictures/$1.png; }
+          start() {
+            local DEMO=$1 LANG=$2 LOCALE=$3
+            shift 3
+            xcrun simctl launch --terminate-running-process $IPHONE io.loquara.mobile -demo "$DEMO" -AppleLanguages "($LANG)" -AppleLocale "$LOCALE" "$@"
+          }
+          for LANG in en pl; do
+            LOCALE=$([ "$LANG" = "pl" ] && echo "pl_PL" || echo "en_US")
+            for LOOK in dark light; do
+              xcrun simctl ui $IPHONE appearance $LOOK
+              for DEMO in foreignAsk foreignAskLong foreignDownloading foreignOffline foreignReading foreignFailed foreignDone notice; do
+                start "$DEMO" "$LANG" "$LOCALE"; sleep 3.5; shot "$LANG-$LOOK-app-$DEMO"
+              done
+              if [ "$LOOK" = dark ]; then
+                for WIDTH in 320 360; do
+                  start foreignAsk "$LANG" "$LOCALE" -width $WIDTH; sleep 3.5; shot "$LANG-app-width-$WIDTH"
+                done
+                xcrun simctl ui $IPHONE content_size accessibility-large
+                start foreignAskLong "$LANG" "$LOCALE"; sleep 3.5; shot "$LANG-app-large-text"
+                xcrun simctl ui $IPHONE content_size large
+                start foreignAsk "$LANG" "$LOCALE" -AppleTextDirection YES -NSForceRightToLeftWritingDirection YES
+                sleep 3.5; shot "$LANG-app-rtl"
+              fi
+            done
+          done
+      - name: Keyboard
+        timeout-minutes: 8
+        continue-on-error: true
+        working-directory: ios
+        env:
+          TEST_RUNNER_PICTURES: /tmp/pictures
+        run: |
+          for LANG in en pl; do
+            REGION=$([ "$LANG" = "pl" ] && echo "PL" || echo "US")
+            TEST_RUNNER_LANG_CODE="$LANG" xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+              -derivedDataPath build -only-testing:LoquaraKeyboardTests/DiscardLook \
+              -testLanguage "$LANG" -testRegion "$REGION"
+          done
       - name: Activity
-        timeout-minutes: 14
+        timeout-minutes: 22
         continue-on-error: true
         working-directory: ios
         env:
           TEST_RUNNER_PICTURES: /tmp/pictures
           TEST_RUNNER_LOOK: dark
         run: |
-          for LANG in en; do
+          for LANG in en pl; do
             TEST_RUNNER_LANG_CODE="$LANG" xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
               -derivedDataPath build -only-testing:LookTests/LookTests/testForeignActivities
           done
+      - name: A real run
+        timeout-minutes: 12
+        continue-on-error: true
+        working-directory: ios
+        env:
+          TEST_RUNNER_PICTURES: /tmp/pictures
+          TEST_RUNNER_LOOK: dark
+        run: |
+          TEST_RUNNER_WAV="$GITHUB_WORKSPACE/crates/loquara-core/tests/audio/de.wav" TEST_RUNNER_LANG_CODE=pl xcodebuild test-without-building \
+            -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" -derivedDataPath build \
+            -only-testing:LookTests/LookTests/testRealRun
       - name: Logs
         if: always()
-        run: |
-          xcrun simctl spawn $IPHONE log show --last 15m --style compact --predicate 'process == "LoquaraWidget" OR process == "chronod" OR process == "liveactivitiesd"' > /tmp/pictures/device.log || true
-          cp ~/Library/Logs/DiagnosticReports/*oquara* /tmp/pictures/ 2>/dev/null || true
-          grep -iE "oquara" /tmp/pictures/device.log | grep -iE "error|fault|fail|crash|exceed|too |unable" | cut -c1-600 | head -150
+        run: cp ~/Library/Logs/DiagnosticReports/*oquara* /tmp/pictures/ 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

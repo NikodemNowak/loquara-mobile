@@ -68,6 +68,12 @@ struct SharedState {
         }
     }
 
+    /// An accepted offer until it ends, so that the app can take it up again.
+    var foreignJob: ForeignOffer? {
+        get { read("foreignJob") }
+        nonmutating set { write(newValue, "foreignJob") }
+    }
+
     /// The user's answer to a foreign-language offer shown in the keyboard.
     var foreignAnswer: ForeignAnswer? {
         get { read("foreignAnswer") }
@@ -75,6 +81,12 @@ struct SharedState {
             write(newValue, "foreignAnswer")
             DarwinNotification.ordered.post()
         }
+    }
+
+    /// What the keyboard last inserted, which it may replace with a corrected text.
+    var lastInsertion: Insertion? {
+        get { read("lastInsertion") }
+        nonmutating set { write(newValue, "lastInsertion") }
     }
 
     /// When the user last deleted all notes. The keyboard may have been transcribing at that moment.
@@ -86,6 +98,17 @@ struct SharedState {
     /// Whether the user deleted what was said. Speech that went on afterwards is still wanted.
     func isDeleted(spokenUntil end: Date) -> Bool {
         notesDeletedAt.map { end <= $0 } ?? false
+    }
+
+    struct Insertion: Codable, Equatable {
+        let text: String
+        let document: UUID?
+
+        /// Whether `text` still stands right before the cursor of this field, so that it may be replaced.
+        func canBeReplaced(before: String?, selected: String?, in field: UUID?) -> Bool {
+            guard let document, document == field, selected?.isEmpty ?? true, !text.isEmpty else { return false }
+            return before?.hasSuffix(text) ?? false
+        }
     }
 
     private func read<Value: Decodable>(_ key: String) -> Value? {

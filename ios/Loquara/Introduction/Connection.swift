@@ -7,7 +7,10 @@ final class Connection {
     private static let settling: Duration = .seconds(2)
     private let monitor = NWPathMonitor()
 
-    init(onReturn: @escaping @MainActor @Sendable () -> Void) {
+    /// Mobile data or a hotspot, where a download may cost money.
+    var isMetered: Bool { monitor.currentPath.isExpensive }
+
+    func watch(onReturn: @escaping @MainActor @Sendable () -> Void) {
         monitor.pathUpdateHandler = { path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in

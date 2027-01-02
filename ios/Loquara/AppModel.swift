@@ -28,7 +28,7 @@ final class AppModel {
 
     private let state = SharedState.group
     private var observers: [NSObjectProtocol] = []
-    private var connection: Connection?
+    private let connection = Connection()
 
     private init() {
         let folder = URL.applicationSupportDirectory
@@ -49,7 +49,8 @@ final class AppModel {
             recordings: .app,
             copy: { UIPasteboard.general.copyByItself($0) },
             copyUser: { UIPasteboard.general.string = $0 },
-            isOnboarded: { settings.value.onboarded }
+            isOnboarded: { settings.value.onboarded },
+            isMobileData: { [connection] in connection.isMetered }
         )
         recording = DictationController(
             dictation: dictation,
@@ -71,8 +72,9 @@ final class AppModel {
         packs.onInstalled = { [weak self] in self?.recoverRecordings() }
         informKeyboard()
         observeSystem()
-        connection = Connection { [weak self] in _ = self?.packs.onConnected() }
+        connection.watch { [weak self] in _ = self?.packs.onConnected() }
         takeKeyboardNotes()
+        dictation.restoreForeignJob(from: [.app, .keyboard])
         recoverRecordings()
     }
 

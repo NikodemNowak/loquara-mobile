@@ -48,6 +48,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         _ = Self.receiveOnce
         observer = NotificationCenter.default.observe(DarwinNotification.stateChanged.name) { [weak self] _ in
             self?.router.onStateChanged()
+            self?.followField()
         }
     }
 
@@ -65,6 +66,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         super.viewDidAppear(animated)
         // Only now the field is known for certain.
         router.onStateChanged()
+        followField()
     }
 
     override func viewWillLayoutSubviews() {
@@ -75,6 +77,37 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         onTextChange()
+        followField()
+    }
+
+    /// What the strip may offer depends on the field.
+    private func followField() {
+        model.isSecureField = textDocumentProxy.isSecureTextEntry ?? false
+        model.canReplace =
+            shared.lastInsertion?.canBeReplaced(
+                before: textDocumentProxy.documentContextBeforeInput,
+                selected: textDocumentProxy.selectedText,
+                in: document
+            ) ?? false
+    }
+
+    /// Puts the corrected text where the first one was inserted, or else at the cursor.
+    func useCorrection() {
+        guard let offer = model.foreignOffer, offer.step == .done else { return }
+        followField()
+        var previous = textDocumentProxy.documentContextBeforeInput
+        if model.canReplace, let old = shared.lastInsertion?.text {
+            previous = previous.map { String($0.dropLast(old.count)) }
+            for _ in 0..<old.count { deleteBackward() }
+        }
+        type(offer.text, after: previous?.last)
+        model.finishForeignOffer()
+    }
+
+    private func type(_ text: String, after previous: Character?) {
+        let inserted = model.settings.value.style.insertion(of: text, after: previous)
+        insert(inserted)
+        shared.lastInsertion = SharedState.Insertion(text: inserted, document: document)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -172,7 +205,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
 
     func insertDictated(_ text: String) {
         Diary.note("keyboard: inserts text")
-        let previous = textDocumentProxy.documentContextBeforeInput?.last
-        insert(model.settings.value.style.insertion(of: text, after: previous))
+        type(text, after: textDocumentProxy.documentContextBeforeInput?.last)
     }
 }

@@ -66,24 +66,46 @@ final class DiscardLook: XCTestCase {
             snap(window, "\(name)-keyboard-6-after")
             let langCode = ProcessInfo.processInfo.environment["LANG_CODE"] ?? "en"
             let locale = Locale(identifier: langCode)
-            for (suffix, code, mb) in [("foreign-ask", "de", 35), ("foreign-long", "pt-BR", 35)] {
-                let spoken = Language(code: code, tag: code, pack: code).sentenceName(in: locale)
-                shared.foreignOffer = ForeignOffer(
+            func offer(_ code: String, _ step: ForeignOffer.Step) {
+                var offer = ForeignOffer(
                     recordingID: UUID(),
                     noteID: nil,
                     createdAt: .now,
                     duration: 6,
                     code: code,
-                    languageName: spoken,
-                    downloadMB: mb,
-                    step: .asking,
-                    surface: .keyboard,
-                    expiresAt: .distantFuture
+                    languageName: Language(code: code, tag: code, pack: code).sentenceName(in: locale),
+                    downloadMB: 35,
+                    step: step,
+                    surface: .keyboard
                 )
+                offer.fromKeyboard = true
+                offer.text = "Guten Tag, wie geht es dir?"
+                shared.foreignOffer = offer
                 model.refresh()
+                model.canReplace = true
+            }
+            func picture(_ suffix: String) async throws {
                 try await Task.sleep(for: .milliseconds(500))
                 snap(window, "\(langCode)-\(name)-keyboard-\(suffix)")
             }
+            let full = window.frame
+            for width in [full.width, 360, 320] {
+                window.frame = CGRect(x: 0, y: 0, width: width, height: full.height)
+                let narrow = width == full.width ? "" : "-\(Int(width))"
+                offer("de", .asking)
+                try await picture("foreign-ask\(narrow)")
+                offer("pt-BR", .asking)
+                try await picture("foreign-long\(narrow)")
+                offer("de", .done)
+                try await picture("foreign-done\(narrow)")
+            }
+            window.frame = full
+            offer("de", .asking)
+            model.collapseForeignOffer()
+            try await picture("foreign-collapsed")
+            model.expandForeignOffer()
+            window.traitOverrides.verticalSizeClass = .compact
+            try await picture("foreign-landscape")
             window.isHidden = true
         }
     }

@@ -17,26 +17,32 @@ struct DictationLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading, priority: 1) {
-                    Headline(state: context.state, isStale: context.isStale, isNarrow: true)
-                        .frame(height: 28)
-                        .padding(.leading, 18)
+                    // A language offer has one title, in the region below.
+                    if !context.state.isForeign {
+                        Headline(state: context.state, isNarrow: true)
+                            .frame(height: 28)
+                            .padding(.leading, 18)
+                    }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    TrailingInfo(state: context.state, isStale: context.isStale)
-                        .font(Theme.headlineFont)
-                        .frame(height: 28)
-                        .padding(.trailing, 18)
+                    if !context.state.isForeign {
+                        TrailingInfo(state: context.state)
+                            .font(Theme.headlineFont)
+                            .frame(height: 28)
+                            .padding(.trailing, 18)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Details(state: context.state, isStale: context.isStale, buttonHeight: 42, margin: 14)
-                        .padding(.top, 6)
+                    Details(state: context.state, isStale: context.isStale)
+                        .padding(.top, context.state.isForeign ? 2 : 10)
+                        .padding(.bottom, 4)
                 }
             } compactLeading: {
-                Spark(state: context.state).padding(.leading, 4)
+                Spark(state: context.state, isStale: context.isStale).padding(.leading, 4)
             } compactTrailing: {
                 CompactStage(state: context.state, isStale: context.isStale).padding(.trailing, 4)
             } minimal: {
-                Spark(state: context.state)
+                Spark(state: context.state, isStale: context.isStale)
             }
             .contentMargins(.horizontal, 0, for: .expanded)
             .keylineTint(.white)
@@ -46,9 +52,18 @@ struct DictationLiveActivity: Widget {
 }
 
 extension DictationActivity.ContentState {
+    fileprivate var isForeign: Bool {
+        switch stage {
+        case .recording, .transcribing, .done, .failed, .discarded: false
+        case .foreignAsk, .foreignDownloading, .foreignOffline, .foreignResume, .foreignReading, .foreignDone,
+            .foreignFailed:
+            true
+        }
+    }
+
     /// Never show a frozen progress bar once the system marks the update stale.
     fileprivate func effectiveStage(isStale: Bool) -> DictationActivity.Stage {
-        if stage == .foreignDownloading, isStale { return .foreignResume }
+        if stage == .foreignDownloading || stage == .foreignReading, isStale { return .foreignResume }
         return stage
     }
 }
@@ -58,18 +73,20 @@ private struct LockScreenView: View {
     let isStale: Bool
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Headline(state: state, isStale: isStale)
-                Spacer(minLength: 8)
-                TrailingInfo(state: state, isStale: isStale).font(Theme.headlineFont)
+        VStack(spacing: 14) {
+            if !state.isForeign {
+                HStack {
+                    Headline(state: state)
+                    Spacer(minLength: 8)
+                    TrailingInfo(state: state).font(Theme.headlineFont)
+                }
+                .frame(minHeight: 26)
+                .padding(.horizontal, 16)
             }
-            .frame(minHeight: 26)
-            .padding(.horizontal, 20)
-            Details(state: state, isStale: isStale, buttonHeight: 40, margin: 14)
+            Details(state: state, isStale: isStale)
         }
         .foregroundStyle(Theme.text)
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
         // The card may be no taller than 160 points.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
@@ -78,158 +95,75 @@ private struct LockScreenView: View {
 /// What is going on, in one or two words.
 private struct Headline: View {
     let state: DictationActivity.ContentState
-    var isStale = false
     /// The island has room for one word, and its light already shows that Loquara hears you.
     var isNarrow = false
 
     var body: some View {
         HStack(spacing: 10) {
             Mark().fill(VoiceLight.colours).frame(width: 24, height: 24).accessibilityHidden(true)
-            Text(title).font(Theme.labelFont).lineLimit(1).minimumScaleFactor(0.75)
+            Text(title).font(Theme.cardTitleFont).lineLimit(1).minimumScaleFactor(0.75)
         }
     }
 
     private var title: String {
         if state.standsByUntil != nil { return state.title }
-        return switch state.effectiveStage(isStale: isStale) {
+        return switch state.stage {
         case .recording where state.isPaused: localized("record_paused")
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
         case .done: localized(state.isCopied ? "record_copied" : "record_finish")
-        case .failed, .discarded, .foreignAsk, .foreignDownloading, .foreignResume, .foreignReading,
-            .foreignDone, .foreignFailed:
-            "Loquara"
+        default: "Loquara"
         }
     }
 }
 
 private struct TrailingInfo: View {
     let state: DictationActivity.ContentState
-    let isStale: Bool
 
     var body: some View {
-        switch state.effectiveStage(isStale: isStale) {
-        case .recording where !state.isPaused:
-            Clock(state: state)
-        case .foreignDownloading:
-            Text("\(Int((state.progress * 100).rounded()))%")
-                .monospacedDigit()
-                .font(Theme.labelFont)
-                .foregroundStyle(Theme.secondaryText)
-        default:
-            EmptyView()
-        }
+        if state.stage == .recording, !state.isPaused { Clock(state: state) }
     }
 }
 
-/// The light and the buttons, then the words or what went wrong.
+/// The light and the buttons, the words or what went wrong, or the language offer.
 private struct Details: View {
+    private static let height: CGFloat = 42
+    private static let quiet = Color(red: 0x2a / 255, green: 0x2d / 255, blue: 0x2f / 255)
+
     let state: DictationActivity.ContentState
     let isStale: Bool
-    let buttonHeight: CGFloat
-    let margin: CGFloat
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             switch state.effectiveStage(isStale: isStale) {
             case .recording:
                 VoiceLight(isHeard: state.isHeard && !state.isPaused).padding(.horizontal, 20)
-                HStack(spacing: 10) {
-                    Button(localized("record_discard"), intent: DiscardDictationIntent())
-                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
-                    Button(localized("record_finish"), intent: FinishDictationIntent())
-                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                ButtonShares(shares: [1, 1]) {
+                    button("record_discard", DiscardDictationIntent())
+                    button("record_finish", FinishDictationIntent(), isMain: true)
                 }
-                .padding(.horizontal, margin)
             case .transcribing:
                 VoiceLight(isHeard: false).padding(.horizontal, 20)
             case .foreignAsk:
-                VStack(spacing: 10) {
-                    Text(state.text)
-                        .font(Theme.bodyFont)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                    HStack(spacing: 10) {
-                        Button(intent: DeclineForeignLanguageIntent()) {
-                            Text(localized("foreign_not_now"))
-                        }
-                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
-                        Button(intent: AddForeignLanguageIntent()) {
-                            Text(state.addLabel)
-                        }
-                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
-                    }
-                    .padding(.horizontal, margin)
+                offer()
+                ButtonShares {
+                    button("foreign_no", DeclineForeignLanguageIntent())
+                    button("foreign_yes", AddForeignLanguageIntent(), isMain: true)
                 }
-            case .foreignDownloading:
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(state.text)
-                            .font(Theme.bodyFont)
-                            .lineLimit(1)
-                        Capsule()
-                            .fill(Theme.fill)
-                            .frame(height: 3)
-                            .overlay(alignment: .leading) {
-                                Capsule()
-                                    .fill(Theme.text)
-                                    .scaleEffect(x: max(0.02, min(1, state.progress)), anchor: .leading)
-                            }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(localized("common_cancel"), intent: DeclineForeignLanguageIntent())
-                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
-                        .frame(width: 96)
-                }
-                .padding(.horizontal, 20)
+            case .foreignDownloading, .foreignOffline:
+                offer { pill("common_cancel", DeclineForeignLanguageIntent()) }
             case .foreignResume:
-                Text(localized("foreign_resume"))
-                    .font(Theme.bodyFont)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
+                offer(title: localized("foreign_resume"), detail: "")
             case .foreignReading:
-                Text(state.text)
-                    .font(Theme.bodyFont)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                VoiceLight(isHeard: false).padding(.horizontal, 20)
+                offer()
             case .foreignDone:
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(localized(state.isCopied ? "notes_copied" : "foreign_done"))
-                            .font(Theme.captionFont)
-                            .foregroundStyle(Theme.secondaryText)
-                            .lineLimit(1)
-                        Text(state.text)
-                            .font(Theme.bodyFont)
-                            .lineLimit(2)
-                            .privacySensitive()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(intent: CopyForeignTextIntent()) {
-                        Text(localized(state.isCopied ? "notes_copied" : "common_copy"))
-                    }
-                    .buttonStyle(ActionStyle(isMain: !state.isCopied, height: buttonHeight))
-                    .frame(width: 112)
-                }
-                .padding(.horizontal, 20)
+                offer { pill(state.isCopied ? "notes_copied" : "common_copy", CopyForeignTextIntent(), isMain: true) }
             case .foreignFailed:
-                Text(state.text)
-                    .font(Theme.captionFont)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                HStack(spacing: 10) {
-                    Button(localized("common_close"), intent: DeclineForeignLanguageIntent())
-                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
-                    Button(localized("common_try_again"), intent: AddForeignLanguageIntent())
-                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                offer()
+                ButtonShares {
+                    button("common_close", DeclineForeignLanguageIntent())
+                    button("common_try_again", AddForeignLanguageIntent(), isMain: true)
                 }
-                .padding(.horizontal, margin)
             case .done, .failed, .discarded:
                 HStack(spacing: 12) {
                     Text(state.text)
@@ -239,34 +173,71 @@ private struct Details: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if state.stage == .discarded {
                         // Not where the button to discard was, so that a second tap there does nothing.
-                        Button(localized("record_restore"), intent: RestoreDictationIntent())
-                            .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
-                            .frame(width: 132)
+                        pill("record_restore", RestoreDictationIntent(), isMain: true)
                     } else if state.standsByUntil != nil {
-                        Button(localized("standby_ios_end"), intent: EndStandbyIntent())
-                            .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
-                            .frame(width: 84)
+                        pill("standby_ios_end", EndStandbyIntent())
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 2)
             }
         }
+        .padding(.horizontal, 16)
     }
-}
 
-private struct ActionStyle: ButtonStyle {
-    let isMain: Bool
-    let height: CGFloat
+    /// The globe, what it says, and sometimes one button beside them.
+    private func offer(
+        title: String? = nil,
+        detail: String? = nil,
+        @ViewBuilder action: () -> some View = { EmptyView() }
+    ) -> some View {
+        let stage = state.effectiveStage(isStale: isStale)
+        let detail = detail ?? state.detail
+        return HStack(spacing: 14) {
+            globe(stage)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title ?? state.text)
+                    .font(Theme.cardTitleFont)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .privacySensitive(stage == .foreignDone)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(Theme.cardDetailFont)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.grey)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            action()
+        }
+    }
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Theme.labelFont)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .foregroundStyle(isMain ? Theme.background : Theme.text)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(isMain ? Theme.text : Theme.fill, in: .capsule)
+    @ViewBuilder private func globe(_ stage: DictationActivity.Stage) -> some View {
+        Group {
+            switch stage {
+            case .foreignDownloading: Globe(size: 46, progress: state.progress)
+            case .foreignOffline, .foreignResume: Globe(size: 46, progress: state.progress, isDim: true)
+            case .foreignFailed: Globe(size: 46, isDim: true)
+            // A Live Activity cannot move, so another pose of the wave tells that it is read again.
+            case .foreignReading: Globe(size: 46, phase: 2.4)
+            default: Globe(size: 46)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func button(_ key: String, _ intent: some LiveActivityIntent, isMain: Bool = false) -> some View {
+        Button(localized(key), intent: intent)
+            .buttonStyle(PillStyle(isMain: isMain, height: Self.height, fill: Self.quiet, isWide: true))
+    }
+
+    /// As wide as its word.
+    private func pill(_ key: String, _ intent: some LiveActivityIntent, isMain: Bool = false) -> some View {
+        Button(localized(key), intent: intent)
+            .buttonStyle(PillStyle(isMain: isMain, height: Self.height, fill: Self.quiet))
+            .fixedSize()
     }
 }
 
@@ -287,24 +258,35 @@ private struct Clock: View {
     }
 }
 
-/// The logo where there is hardly any room, lit while Loquara hears somebody.
+/// The logo, or the globe of a language offer, where there is hardly any room.
 private struct Spark: View {
     let state: DictationActivity.ContentState
+    let isStale: Bool
 
     var body: some View {
-        Mark()
-            .fill(VoiceLight.colours)
-            .frame(width: 21, height: 21)
-            .opacity(state.stage == .recording && !state.isHeard ? 0.55 : 1)
-            .animation(.easeOut(duration: 0.4), value: state.isHeard)
-            .accessibilityElement()
-            .accessibilityLabel(state.title)
+        Group {
+            if state.isForeign {
+                switch state.effectiveStage(isStale: isStale) {
+                case .foreignDownloading: Globe(size: 22, progress: state.progress)
+                case .foreignOffline, .foreignResume, .foreignFailed: Globe(size: 22, isDim: true)
+                default: Globe(size: 22)
+                }
+            } else {
+                Mark()
+                    .fill(VoiceLight.colours)
+                    .frame(width: 21, height: 21)
+                    .opacity(state.stage == .recording && !state.isHeard ? 0.55 : 1)
+                    .animation(.easeOut(duration: 0.4), value: state.isHeard)
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(state.title)
     }
 }
 
 private struct CompactStage: View {
     let state: DictationActivity.ContentState
-    var isStale = false
+    let isStale: Bool
 
     var body: some View {
         switch state.effectiveStage(isStale: isStale) {
@@ -312,11 +294,13 @@ private struct CompactStage: View {
         case .recording: Clock(state: state, width: 44).font(.system(size: 14, weight: .semibold))
         case .transcribing, .foreignReading: Image(systemName: "ellipsis")
         case .done, .foreignDone: Image(systemName: "checkmark").accessibilityLabel(localized("record_finish"))
-        case .failed, .foreignFailed: Image(systemName: "exclamationmark")
+        case .failed, .foreignFailed, .foreignOffline, .foreignResume: Image(systemName: "exclamationmark")
         case .discarded: Image(systemName: "xmark")
-        case .foreignAsk: Image(systemName: "plus.circle")
-        case .foreignDownloading: Image(systemName: "arrow.down.circle")
-        case .foreignResume: Image(systemName: "exclamationmark.circle")
+        case .foreignAsk: Text("\(state.code.uppercased())?").font(.system(size: 14, weight: .semibold))
+        case .foreignDownloading:
+            Text(localized("foreign_percent", String(Int((state.progress * 100).rounded()))))
+                .font(.system(size: 14, weight: .semibold))
+                .monospacedDigit()
         }
     }
 }

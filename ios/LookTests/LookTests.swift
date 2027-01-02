@@ -27,7 +27,11 @@ final class LookTests: XCTestCase {
             "activityForeignDone",
             "activityForeignAsk",
             "activityForeignDownloading",
+            "activityForeignOffline",
+            "activityForeignReading",
             "activityForeignResume",
+            "activityForeignFailed",
+            "activityForeignAskLong",
         ]
         for (index, state) in states.enumerated() {
             launch(state, lang: lang)
@@ -38,8 +42,6 @@ final class LookTests: XCTestCase {
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
             wait(2.5)
             snap("\(lang)-\(state)-2-expanded")
-            let hasExpanded = springboard.staticTexts["Loquara"].exists
-            print("LOOK \(lang) \(state) expanded hasLoquara=\(hasExpanded)")
             XCUIDevice.shared.press(.home)
             wait(1)
             XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
@@ -52,12 +54,29 @@ final class LookTests: XCTestCase {
             if button.exists { button.tap() }
             wait(2)
             snap("\(lang)-\(state)-4-locked")
-            let hasLocked = springboard.staticTexts["Loquara"].exists
-            print("LOOK \(lang) \(state) locked hasLoquara=\(hasLocked)")
             XCUIDevice.shared.press(.home)
             springboard.swipeUp()
             wait(1.5)
         }
+    }
+
+    /// From a German recording to the corrected note, with the real engine. Needs the network for the packs.
+    func testRealRun() {
+        let lang = ProcessInfo.processInfo.environment["LANG_CODE"] ?? "pl"
+        guard let wav = ProcessInfo.processInfo.environment["WAV"] else { return }
+        app.terminate()
+        let locale = lang == "pl" ? "pl_PL" : "en_US"
+        app.launchArguments = ["-demo", "real", "-wav", wav, "-AppleLanguages", "(\(lang))", "-AppleLocale", locale]
+        app.launch()
+        let yes = app.buttons[lang == "pl" ? "Tak, dodaj" : "Yes, add"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 180))
+        snap("\(lang)-real-1-question")
+        yes.tap()
+        wait(0.7)
+        snap("\(lang)-real-2-downloading")
+        XCTAssertTrue(app.buttons[lang == "pl" ? "Cofnij" : "Undo"].waitForExistence(timeout: 180))
+        wait(1)
+        snap("\(lang)-real-3-corrected")
     }
 
     func testApp() {

@@ -38,20 +38,26 @@ struct LanguageMenu: View {
 /// A language in a list. What it calls itself helps those who cannot read the app's language.
 struct LanguageRow<Value: View>: View {
     let language: Language
+    /// Takes the place of the name the language has for itself.
+    var detail: String?
     @ViewBuilder let value: Value
 
     var body: some View {
         HStack(spacing: Theme.spacing) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(language.displayName()).font(Theme.noteFont)
-                if language.nativeName != language.displayName() { Caption(language.nativeName) }
+                if let detail {
+                    Caption(detail).monospacedDigit()
+                } else if language.nativeName != language.displayName() {
+                    Caption(language.nativeName)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             value
                 .font(Theme.captionFont)
                 .foregroundStyle(Theme.secondaryText)
         }
-        .frame(minHeight: 58)
+        .frame(minHeight: 64)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }

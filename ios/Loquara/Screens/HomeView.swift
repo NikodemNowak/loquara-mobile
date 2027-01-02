@@ -20,6 +20,8 @@ struct HomeView: View {
     @State private var freshNote: Int64?
     @State private var isSearching = false
     @State private var query = ""
+    /// How tall the card above the bar is, so that the list can scroll clear of it.
+    @State private var noticeHeight: CGFloat = 0
 
     let state: DictationState
     let levels: [Float]
@@ -44,7 +46,7 @@ struct HomeView: View {
                 }
                 .scrollDismissesKeyboard(.immediately)
                 .contentMargins(.top, isSearching ? 0 : 28, for: .scrollContent)
-                .contentMargins(.bottom, isBusy ? 0 : 170, for: .scrollContent)
+                .contentMargins(.bottom, isBusy ? 0 : 170 + noticeHeight, for: .scrollContent)
                 .onChange(of: [spoken.count, spoken.last?.count ?? 0, state.hint == nil ? 0 : 1]) {
                     if isBusy { withAnimation(.smooth(duration: 0.4)) { scroll.scrollTo("words", anchor: .bottom) } }
                 }
@@ -66,9 +68,6 @@ struct HomeView: View {
         .onChange(of: scenePhase) {
             // The next visit starts with the plain list.
             if scenePhase == .background, !isBusy {
-                if app.dictation.state.foreignOffer?.surface == .app {
-                    app.dictation.dismissOfferIfLeaving()
-                }
                 clear()
             }
         }
@@ -134,7 +133,8 @@ struct HomeView: View {
                         .opacity(isReturning ? 0 : 1)
                         .padding(.bottom, Self.waveRise + 54)
                 } else {
-                    Notices(state: state)
+                    VStack(spacing: 0) { Notices(state: state) }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { noticeHeight = $0 }
                 }
                 DictationBar(state: state, isOn: isOn, isBusy: isBusy) { isSearching = true }
                     .padding(.bottom, isReturning ? Self.returnRise : 0)

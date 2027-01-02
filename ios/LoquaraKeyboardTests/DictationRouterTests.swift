@@ -47,6 +47,31 @@ final class DictationRouterTests: XCTestCase {
         return KeyboardModel(settings: settings, dictation: dictation, shared: shared, signal: signal)
     }
 
+    func testTypingMakesTheQuestionSmallAndOnlyTheCrossSaysNo() {
+        var offer = ForeignOffer(
+            recordingID: UUID(),
+            noteID: nil,
+            createdAt: .now,
+            duration: 6,
+            code: "de",
+            languageName: "German",
+            downloadMB: 35,
+            surface: .keyboard
+        )
+        offer.fromKeyboard = true
+        shared.foreignOffer = offer
+        model.refresh()
+
+        model.collapseForeignOffer()
+        XCTAssertTrue(model.isForeignCollapsed)
+        XCTAssertNotNil(model.foreignOffer)
+        XCTAssertNil(shared.foreignAnswer)
+
+        model.closeForeignOffer()
+        XCTAssertNil(model.foreignOffer)
+        XCTAssertEqual(shared.foreignAnswer?.choice, .decline)
+    }
+
     private func waitForTheApp() async throws {
         try await Task.sleep(for: .milliseconds(300))
     }

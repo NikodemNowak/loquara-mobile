@@ -28,6 +28,11 @@ final class KeyboardModel {
     private(set) var hasPendingText = false
     private(set) var languages: [Language] = []
     private(set) var foreignOffer: ForeignOffer?
+    private(set) var isForeignCollapsed = false
+    /// The field takes a password.
+    var isSecureField = false
+    /// The corrected text can take the place of what was inserted.
+    var canReplace = false
     var hasFullAccess = false
     var needsGlobe = true
 
@@ -56,15 +61,30 @@ final class KeyboardModel {
         settings.reload()
     }
 
-    /// Clears a foreign-language question quietly when the user types or leaves it.
-    func dismissForeignOffer() {
+    /// The cross: no to the question, or done with the result.
+    func closeForeignOffer() {
+        finishForeignOffer(foreignOffer?.step == .asking ? .decline : .end)
+    }
+
+    /// The next dictation, or the corrected text in place: gone without counting as a no.
+    func finishForeignOffer(_ choice: ForeignAnswer.Choice = .end) {
         guard let offer = foreignOffer else { return }
         foreignOffer = nil
-        dictation.clearForeignOffer(deleteFile: true, declineCode: offer.code)
+        isForeignCollapsed = false
+        dictation.clearForeignOffer(deleteFile: true, declineCode: choice == .decline ? offer.code : nil)
         if shared.foreignOffer?.recordingID == offer.recordingID {
             shared.foreignOffer = nil
-            shared.foreignAnswer = ForeignAnswer(recordingID: offer.recordingID, code: offer.code, choice: .decline)
+            shared.foreignAnswer = ForeignAnswer(recordingID: offer.recordingID, code: offer.code, choice: choice)
         }
+    }
+
+    /// Typing only makes it small.
+    func collapseForeignOffer() {
+        if foreignOffer != nil { isForeignCollapsed = true }
+    }
+
+    func expandForeignOffer() {
+        isForeignCollapsed = false
     }
 
     func prepareAcceptForeignOffer() -> ForeignOffer? {
@@ -119,17 +139,15 @@ final class KeyboardModel {
             status = status.discarded(until: discardedAt + Discarding.timeToRestore)
         }
         if let end = status.restorableUntil, end <= .now { status = DictationStatus() }
-        if let offer = shared.foreignOffer, offer.surface == .keyboard,
-            offer.expiresAt.map({ $0 > .now }) ?? true
-        {
-            if status.phase != .idle || status.restorableUntil != nil {
-                foreignOffer = nil
-            } else {
-                foreignOffer = offer
-            }
-        } else {
-            foreignOffer = nil
+        var offer = shared.foreignOffer.flatMap { offer in
+            offer.surface == .keyboard || (offer.fromKeyboard && offer.step == .done) ? offer : nil
         }
+        if status.phase != .idle || status.restorableUntil != nil { offer = nil }
+        // A new question or result is shown whole.
+        if offer?.recordingID != foreignOffer?.recordingID || offer?.step != foreignOffer?.step {
+            isForeignCollapsed = false
+        }
+        if offer != foreignOffer { foreignOffer = offer }
         guard status != appStatus else { return }
         let wasHearing = isAppHearing
         appStatus = status

@@ -128,7 +128,7 @@ struct AddForeignLanguageIntent: LiveActivityIntent {
 
 /// Declines adding a spoken language or cancels its download.
 struct DeclineForeignLanguageIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "foreign_not_now"
+    static let title: LocalizedStringResource = "foreign_no"
     static let isDiscoverable = false
 
     @MainActor

@@ -4,16 +4,18 @@ import SwiftUI
 struct DictateButton: View {
     let phase: DictationPhase
     var size: CGFloat = 72
+    /// Grey, while a white action stands beside it.
+    var isQuiet = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Circle()
-                .fill(Theme.text)
+                .fill(isQuiet ? Theme.cardButton : Theme.text)
                 .overlay {
                     Image(systemName: phase == .idle ? "mic.fill" : "checkmark")
                         .font(.system(size: size * 0.39, weight: .semibold))
-                        .foregroundStyle(Theme.background)
+                        .foregroundStyle(isQuiet ? Theme.text : Theme.background)
                         .contentTransition(.symbolEffect(.replace.downUp))
                 }
                 .frame(width: size, height: size)
