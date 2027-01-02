@@ -165,23 +165,27 @@ impl Recognizer {
     }
 
     pub(crate) fn engine_for(&mut self, language: &str) -> Result<Arc<Engine>, String> {
-        let loaded = self
-            .engine
-            .as_ref()
-            .is_some_and(|e| e.pack.languages.contains(&language));
-        if !loaded {
+        let candidates = packs_for(language);
+        let already_best = self.engine.as_ref().is_some_and(|e| {
+            candidates
+                .first()
+                .is_some_and(|best| best.key == e.pack.key)
+        });
+        if !already_best {
             let installed = store::installed(&self.root);
-            let pack = packs_for(language)
+            let pack = candidates
                 .into_iter()
                 .find(|pack| installed.iter().any(|i| i.key == pack.key))
                 .ok_or_else(|| format!("no language pack installed for {language}"))?;
-            // Two packs at once would double the memory use.
-            self.engine = None;
-            let files = store::pack_files(&self.root, pack);
-            let mut models = Models::load_file(&files.model, &files.vad)?;
-            models.set_para_file(Some(&files.paragraphs))?;
-            models.set_threads(self.threads);
-            self.engine = Some(Arc::new(Engine { pack, models }));
+            if self.engine.as_ref().is_none_or(|e| e.pack.key != pack.key) {
+                // Two packs at once would double the memory use.
+                self.engine = None;
+                let files = store::pack_files(&self.root, pack);
+                let mut models = Models::load_file(&files.model, &files.vad)?;
+                models.set_para_file(Some(&files.paragraphs))?;
+                models.set_threads(self.threads);
+                self.engine = Some(Arc::new(Engine { pack, models }));
+            }
         }
         self.engine
             .clone()

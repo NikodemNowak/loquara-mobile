@@ -6,7 +6,7 @@ pub use crate::packs::PACKS;
 
 /// The Hugging Face commit the sizes and checksums belong to. Pinned, so an upstream update cannot
 /// break downloads in released apps.
-const MODELS_REVISION: &str = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
+const MODELS_REVISION: &str = "92e3cd22052e233b2eec70f91f5fafb6ceda338b";
 const MODELS_REPO: &str = "https://huggingface.co/TelegramMessenger/TinyASR";
 
 /// A gzipped file on the model server and the checksum of its unpacked content.
@@ -34,6 +34,15 @@ pub struct ModelPack {
     /// Codes as the model file names them, some of them dialects or spelling variants.
     pub languages: &'static [&'static str],
     pub model: RemoteFile,
+}
+
+impl ModelPack {
+    /// Whether this pack can recognize `code` (exact match ignoring case/`-`/`_`, or matching its
+    /// base language such as `"en"` against `["en-US", "en-CA", "en-GB", "en-AU"]`).
+    pub fn serves(&self, code: &str) -> bool {
+        let target = base_lang(code);
+        self.languages.iter().any(|l| base_lang(l) == target)
+    }
 }
 
 /// Files used with every pack: voice activity detection, language detection and paragraphs.
@@ -71,14 +80,80 @@ pub fn find_pack(key: &str) -> Option<&'static ModelPack> {
     PACKS.iter().find(|pack| pack.key == key)
 }
 
-/// Packs with the language, the one specialised in it first: a model lists its main language first.
+/// Base language code before `-` or `_`, lowercased for matching (upstream `INTEGRATION.md`).
+fn base_lang(code: &str) -> String {
+    code.split(['-', '_'])
+        .next()
+        .unwrap_or(code)
+        .to_ascii_lowercase()
+}
+
+/// Model format version of a pack per upstream `models.json` (`en` is TZF8 / version 11).
+fn pack_version(pack: &ModelPack) -> u32 {
+    if pack.key == "en" { 11 } else { 10 }
+}
+
+/// Packs that can serve `code`, ordered by upstream's `INTEGRATION.md` rule:
+/// highest version (<= `tinyasr::version()`), then most variants of that base language,
+/// then the pack that specializes in `code` (lists it earliest).
+/// Keeping older multi-language packs (e.g. `en-ru-uk`, `en-es-it-pt`) after `en` lets
+/// existing offline users keep dictating in English until the new `en` pack is downloaded.
 pub fn packs_for(code: &str) -> Vec<&'static ModelPack> {
+    let lib_version = tinyasr::version();
+    let target_base = base_lang(code);
     let mut found: Vec<_> = PACKS
         .iter()
-        .filter_map(|pack| Some((pack.languages.iter().position(|l| *l == code)?, pack)))
+        .filter(|pack| pack_version(pack) <= lib_version)
+        .filter_map(|pack| {
+            let variants = pack
+                .languages
+                .iter()
+                .filter(|l| base_lang(l) == target_base)
+                .count();
+            if variants == 0 {
+                return None;
+            }
+            let exact = pack.languages.iter().position(|l| {
+                l.len() == code.len()
+                    && l.bytes().zip(code.bytes()).all(|(a, b)| {
+                        a.eq_ignore_ascii_case(&b)
+                            || (matches!(a, b'-' | b'_') && matches!(b, b'-' | b'_'))
+                    })
+            });
+            let pos = exact.or_else(|| {
+                pack.languages
+                    .iter()
+                    .position(|l| base_lang(l) == target_base)
+            })?;
+            // Exact match beats base-only match when version and variant count tie.
+            Some((
+                std::cmp::Reverse(pack_version(pack)),
+                std::cmp::Reverse(variants),
+                exact.is_none(),
+                pos,
+                pack,
+            ))
+        })
         .collect();
-    found.sort_by_key(|(position, _)| *position);
-    found.into_iter().map(|(_, pack)| pack).collect()
+    found.sort_by_key(|(ver, vars, not_exact, pos, _)| (*ver, *vars, *not_exact, *pos));
+    found.into_iter().map(|(_, _, _, _, pack)| pack).collect()
+}
+
+/// Language codes exposed for a pack in `catalogue_json`. For regional-only packs whose
+/// offered language is the bare base code (such as `en` covering `en-US`, `en-CA`, `en-GB`,
+/// `en-AU`), include the bare base code so existing apps recognize the pack as serving `"en"`
+/// instead of discarding it as unused.
+fn pack_json_languages(pack: &ModelPack) -> Vec<&'static str> {
+    let mut langs: Vec<&'static str> = pack
+        .languages
+        .iter()
+        .copied()
+        .filter(|code| tag_of(code).is_some())
+        .collect();
+    if pack.key == "en" && !langs.contains(&"en") {
+        langs.push("en");
+    }
+    langs
 }
 
 /// The BCP 47 tag of a model's language code, or `None` for variants not offered to the user:
@@ -138,12 +213,7 @@ pub fn to_json() -> String {
             .iter()
             .map(|pack| PackInfo {
                 key: pack.key,
-                languages: pack
-                    .languages
-                    .iter()
-                    .copied()
-                    .filter(|code| tag_of(code).is_some())
-                    .collect(),
+                languages: pack_json_languages(pack),
                 download_bytes: pack.model.gz_bytes,
             })
             .collect(),
@@ -172,7 +242,18 @@ mod tests {
 
     #[test]
     fn a_language_prefers_the_pack_specialised_in_it() {
-        assert_eq!(packs_for("en")[0].key, "en-es-it-pt");
+        let en_packs: Vec<_> = packs_for("en").into_iter().map(|p| p.key).collect();
+        assert_eq!(en_packs[0], "en");
+        assert!(en_packs.contains(&"en-ru-uk"));
+        assert!(en_packs.contains(&"en-es-it-pt"));
+        assert!(find_pack("en").unwrap().serves("en"));
+        assert!(find_pack("en").unwrap().serves("en-GB"));
+        assert!(find_pack("en-ru-uk").unwrap().serves("en"));
+        assert!(find_pack("en-ru-uk").unwrap().serves("ru"));
+        assert!(!find_pack("en").unwrap().serves("ru"));
+        assert_eq!(packs_for("en-GB")[0].key, "en");
+        assert_eq!(packs_for("en_us")[0].key, "en");
+        assert_eq!(packs_for("ru")[0].key, "en-ru-uk");
         assert_eq!(packs_for("fa")[0].key, "fa");
         assert_eq!(packs_for("bn")[0].key, "bn");
         assert_eq!(packs_for("uk")[0].key, "en-ru-uk");
@@ -206,5 +287,25 @@ mod tests {
             .find(|l| l["code"] == "pl")
             .unwrap();
         assert_eq!(polish["pack"], "pl-cs-sk");
+        let english = json["languages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["code"] == "en")
+            .unwrap();
+        assert_eq!(english["pack"], "en");
+        let en_pack = json["packs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["key"] == "en")
+            .unwrap();
+        assert!(
+            en_pack["languages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == "en")
+        );
     }
 }

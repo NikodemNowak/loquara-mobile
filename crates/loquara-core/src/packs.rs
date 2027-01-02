@@ -77,6 +77,16 @@ pub static PACKS: &[ModelPack] = &[
         },
     },
     ModelPack {
+        key: "en",
+        languages: &["en-US", "en-CA", "en-GB", "en-AU"],
+        model: RemoteFile {
+            remote: "en.tzf.gz",
+            gz_bytes: 35370459,
+            raw_bytes: 39890767,
+            sha256: "23bdcaa1fa8d67162e9445edf5940ab615dd761c69729337292efb5453e732bb",
+        },
+    },
+    ModelPack {
         key: "en-es-it-pt",
         languages: &["en", "es", "it", "pt"],
         model: RemoteFile {
