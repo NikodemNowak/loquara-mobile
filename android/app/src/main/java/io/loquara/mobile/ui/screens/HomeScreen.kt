@@ -195,7 +195,9 @@ private fun Notes(
             }
         }
         items(shown, key = { it.id }) { note ->
-            NoteRow(note, actions, Modifier.animateItem().then(revealed)) { onOpen(note.id) }
+            // A deleted note fades, and then the gap closes.
+            val moves = Modifier.animateItem(fadeOutSpec = tween(100), placementSpec = tween(160, delayMillis = 100))
+            NoteRow(note, actions, moves.then(revealed)) { onOpen(note.id) }
         }
         when {
             shown.isNotEmpty() || notes == null -> Unit

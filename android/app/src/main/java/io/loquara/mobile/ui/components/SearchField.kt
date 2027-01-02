@@ -1,16 +1,17 @@
 package io.loquara.mobile.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,20 +44,28 @@ fun SearchField(
 ) {
     val focus = remember { FocusRequester() }
     if (onCancel != null) LaunchedEffect(Unit) { focus.requestFocus() }
-    Row(
-        modifier.fillMaxWidth().underlined().heightIn(min = 52.dp),
-        Arrangement.spacedBy(12.dp),
-        Alignment.CenterVertically
-    ) {
-        Icon(Icons.Rounded.Search, null, Modifier.size(22.dp))
-        PlainField(
-            hint,
-            query,
-            onChange,
-            Modifier.weight(1f).focusRequester(focus),
-            Theme.label,
-            KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search)
-        )
+    val look = Theme.look
+    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .weight(1f)
+                // On a light page the card is white, and a white pill would hardly show.
+                .background(if (look.isDark) look.card else look.cardButton, CircleShape)
+                .heightIn(min = 50.dp)
+                .padding(horizontal = 16.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically
+        ) {
+            Icon(Glyphs.Search, null, Modifier.size(20.dp), tint = look.secondaryText)
+            PlainField(
+                hint,
+                query,
+                onChange,
+                Modifier.weight(1f).focusRequester(focus),
+                Theme.label,
+                KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search)
+            )
+        }
         if (onCancel != null) TextAction(stringResource(R.string.common_cancel), onClick = onCancel)
     }
 }

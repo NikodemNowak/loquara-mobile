@@ -1,5 +1,13 @@
 package io.loquara.mobile.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -34,15 +43,54 @@ fun MessageCard(modifier: Modifier = Modifier, bottom: Dp = 12.dp, content: @Com
     Column(
         modifier
             .fillMaxWidth()
-            // The notes fade behind the card.
-            .bottomFade(64.dp, below = 48.dp + bottom)
-            .padding(start = 14.dp, top = 28.dp, end = 14.dp, bottom = bottom)
+            // The notes are gone where the card begins, so none of them ends against its edge.
+            .bottomFade(FADE, below = 48.dp + bottom)
+            .padding(start = 14.dp, top = FADE, end = 14.dp, bottom = bottom)
             .shadow(if (look.isDark) 0.dp else 12.dp, shape, ambientColor = SHADOW, spotColor = SHADOW)
             .background(look.card, shape)
             .border(1.dp, look.cardEdge, shape),
         content = content
     )
 }
+
+/**
+ * Where a card is, or none. It comes up a little as it fades in, and only fades out.
+ *
+ * @param kind what stays the same while the card only says something new
+ */
+@Composable
+fun <T : Any> CardSlot(
+    shown: T?,
+    modifier: Modifier = Modifier,
+    kind: (T) -> Any = { Unit },
+    card: @Composable (T) -> Unit
+) {
+    val rise = with(LocalDensity.current) { 8.dp.roundToPx() }
+    AnimatedContent(
+        shown,
+        modifier.fillMaxWidth(),
+        transitionSpec = {
+            val spec = tween<Float>(IN_MS, easing = LinearOutSlowInEasing)
+            fadeIn(spec) + slideInVertically(tween(IN_MS, easing = LinearOutSlowInEasing)) { rise } togetherWith
+                fadeOut(tween(OUT_MS)) using SizeTransform(clip = false)
+        },
+        contentAlignment = Alignment.BottomCenter,
+        contentKey = { it?.let(kind) },
+        label = "card"
+    ) { content -> if (content != null) card(content) }
+}
+
+/** How long a message with an undo stays: longer for those who need more time, as set in the phone. */
+@Composable
+fun rememberUndoMillis(): Long = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+    UNDO_MS,
+    containsText = true,
+    containsControls = true
+) ?: UNDO_MS
+
+private const val UNDO_MS = 6_000L
+private const val IN_MS = 180
+private const val OUT_MS = 120
 
 /** A short message with what can be done about it in one row. */
 @Composable
@@ -108,5 +156,6 @@ fun CardButtons(secondary: @Composable (Modifier) -> Unit, main: (@Composable (M
     }
 }
 
+private val FADE = 40.dp
 private const val LARGE_TEXT = 1.5f
 private val SHADOW = Color(0x661A2A3A)

@@ -19,9 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -96,7 +93,7 @@ fun DictateButton(phase: Phase, modifier: Modifier = Modifier, size: Dp = 72.dp,
             label = "sign"
         ) { isIdle ->
             Icon(
-                if (isIdle) Icons.Rounded.Mic else Icons.Rounded.Check,
+                if (isIdle) Glyphs.Microphone else Glyphs.Done,
                 null,
                 Modifier.size(size * 0.46f),
                 tint = Theme.look.background

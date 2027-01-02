@@ -9,10 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -43,6 +39,7 @@ import io.loquara.mobile.R
 import io.loquara.mobile.notes.Note
 import io.loquara.mobile.ui.NoteActions
 import io.loquara.mobile.ui.components.Caption
+import io.loquara.mobile.ui.components.Glyphs
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.theme.Theme
 import io.loquara.mobile.ui.whenMade
@@ -89,7 +86,7 @@ private fun DeleteSign(swipe: SwipeToDismissBoxState) {
         Alignment.CenterEnd
     ) {
         Box(Modifier.size(52.dp).background(Theme.look.text, CircleShape), Alignment.Center) {
-            Icon(Icons.Rounded.DeleteOutline, null, tint = Theme.look.background)
+            Icon(Glyphs.Delete, null, tint = Theme.look.background)
         }
     }
 }
@@ -123,9 +120,9 @@ fun NoteMenu(note: Note?, actions: NoteActions, onClick: () -> Unit, content: @C
                 note?.let(action)
                 Unit
             }
-            MenuItem(Icons.Rounded.ContentCopy, stringResource(R.string.common_copy)) { choose { actions.copy(it) } }
-            MenuItem(Icons.Rounded.Share, stringResource(R.string.common_share)) { choose(actions::share) }
-            MenuItem(Icons.Rounded.DeleteOutline, delete) { choose(actions::delete) }
+            MenuItem(Glyphs.Copy, stringResource(R.string.common_copy)) { choose { actions.copy(it) } }
+            MenuItem(Glyphs.Share, stringResource(R.string.common_share)) { choose(actions::share) }
+            MenuItem(Glyphs.Delete, delete) { choose(actions::delete) }
         }
     }
 }

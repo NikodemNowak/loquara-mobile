@@ -20,10 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +47,7 @@ import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.OfferSurface
+import io.loquara.mobile.ui.components.Glyphs
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
@@ -104,7 +101,7 @@ fun Keyboard(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions) {
             Arrangement.spacedBy(6.dp)
         ) {
             IconKey(
-                Icons.Outlined.Keyboard,
+                Glyphs.Keyboard,
                 R.string.keyboard_switch,
                 R.string.keyboard_android_choose to actions.onChooseKeyboard,
                 actions.onSwitchKeyboard
@@ -125,7 +122,7 @@ fun Keyboard(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions) {
                 collapse()
                 actions.onKey(KeyEvent.KEYCODE_DEL)
             }
-            IconKey(Icons.AutoMirrored.Rounded.KeyboardReturn, R.string.keyboard_enter) {
+            IconKey(Glyphs.Return, R.string.keyboard_enter) {
                 collapse()
                 actions.onEnter()
             }
@@ -204,7 +201,7 @@ private fun RowScope.BackspaceKey(onDelete: () -> Unit) {
         Alignment.Center
     ) {
         Box(Modifier.fillMaxSize().background(Theme.look.quietKey, KEY_SHAPE), Alignment.Center) {
-            Icon(Icons.AutoMirrored.Outlined.Backspace, null)
+            Icon(Glyphs.Backspace, null)
         }
     }
 }

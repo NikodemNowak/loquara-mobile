@@ -2,18 +2,17 @@ package io.loquara.mobile.ui.screens
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
@@ -33,6 +33,7 @@ import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.DictationState
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.ui.components.DictateButton
+import io.loquara.mobile.ui.components.Glyphs
 import io.loquara.mobile.ui.components.IconAction
 import io.loquara.mobile.ui.components.LanguageMenu
 import io.loquara.mobile.ui.components.SlidersAction
@@ -87,23 +88,20 @@ private fun Resting(app: LoquaraApp, state: DictationState, onSearch: () -> Unit
         isCopied = false
     }
     Row(Modifier.fillMaxWidth().padding(end = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-        AnimatedContent(
-            isCopied,
-            Modifier.weight(1f),
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "copied"
-        ) { shown ->
-            if (shown) {
+        // Beside the language, which stays where it can be changed.
+        Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            LanguageMenu(app)
+            AnimatedVisibility(isCopied, enter = fadeIn(tween(120)), exit = fadeOut(tween(120))) {
                 Text(
                     stringResource(R.string.record_copied),
-                    Modifier.heightIn(min = 48.dp).wrapContentHeight(),
-                    style = Theme.label
+                    style = Theme.caption,
+                    color = Theme.look.secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                Box(Modifier.fillMaxWidth()) { LanguageMenu(app) }
             }
         }
-        IconAction(Icons.Rounded.Search, R.string.notes_search, Modifier.padding(end = 6.dp), onSearch)
+        IconAction(Glyphs.Search, R.string.notes_search, Modifier.padding(end = 6.dp), onSearch)
         SlidersAction(stringResource(R.string.settings_title), onSettings)
     }
 }

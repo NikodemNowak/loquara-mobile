@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationTileService
 import io.loquara.mobile.ui.Navigator
@@ -34,16 +36,17 @@ import io.loquara.mobile.ui.components.CapsuleButton
 import io.loquara.mobile.ui.components.Page
 import io.loquara.mobile.ui.components.PageRow
 import io.loquara.mobile.ui.components.PlainField
+import io.loquara.mobile.ui.components.SwitchRow
 import io.loquara.mobile.ui.components.Value
 import io.loquara.mobile.ui.theme.Theme
-import kotlinx.coroutines.delay
 
-/** How to dictate without opening the app first. */
+/** The keyboard, and the other way to dictate without opening the app first. */
 @Composable
-fun AnywhereScreen(navigator: Navigator) {
+fun KeyboardScreen(app: LoquaraApp, navigator: Navigator) {
     val context = LocalContext.current
+    val settings by app.settings.settings.collectAsStateWithLifecycle()
     val isOn = rememberKeyboardIsOn()
-    Page(stringResource(R.string.anywhere_title), navigator::back) {
+    Page(stringResource(R.string.settings_keyboard), navigator::back) {
         item {
             PageRow(stringResource(R.string.anywhere_keyboard)) {
                 Value(stringResource(if (isOn) R.string.anywhere_on else R.string.anywhere_off))
@@ -64,7 +67,15 @@ fun AnywhereScreen(navigator: Navigator) {
             }
         }
         item {
-            PageRow(stringResource(R.string.anywhere_android_tile), Modifier.padding(top = 32.dp))
+            Column(Modifier.padding(top = 24.dp)) {
+                SwitchRow(
+                    stringResource(R.string.settings_android_auto_start),
+                    isOn = settings.autoStartKeyboard
+                ) { on -> app.settings.update { it.copy(autoStartKeyboard = on) } }
+            }
+        }
+        item {
+            PageRow(stringResource(R.string.anywhere_android_tile), Modifier.padding(top = 24.dp))
             Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Explanation(stringResource(R.string.anywhere_android_tile_body))
                 AddTileButton()
@@ -100,16 +111,14 @@ fun KeyboardTrial() {
     )
 }
 
-/** Looks again and again, because Android does not tell when the user turns the keyboard on. */
+/** Turned on in the settings of the phone, so it is looked at again whenever the user comes back. */
 @Composable
 fun rememberKeyboardIsOn(): Boolean {
     val context = LocalContext.current
     var isOn by remember { mutableStateOf(isKeyboardOn(context)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(LOOK_EVERY_MS)
-            isOn = isKeyboardOn(context)
-        }
+    LifecycleResumeEffect(Unit) {
+        isOn = isKeyboardOn(context)
+        onPauseOrDispose {}
     }
     return isOn
 }
@@ -129,5 +138,3 @@ private fun addTile(context: Context) = context.getSystemService(StatusBarManage
     Icon.createWithResource(context, R.drawable.ic_mark),
     context.mainExecutor
 ) {}
-
-private const val LOOK_EVERY_MS = 1_000L

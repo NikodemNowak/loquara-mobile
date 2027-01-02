@@ -39,7 +39,13 @@ open class LoquaraApp : Application() {
     protected open fun createCore(): SpeechCore = LoquaraCore(File(filesDir, "packs"))
 
     private val core by lazy(::createCore)
-    val settings by lazy { SettingsStore(File(filesDir, "settings.json")) }
+    val settings by lazy {
+        // One thread, so that the newest settings are the ones that stay.
+        SettingsStore(
+            File(filesDir, "settings.json"),
+            CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        )
+    }
 
     /** One thread, so changes reach the database in order. */
     val notes by lazy { NoteStore(this, CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))) }
@@ -79,6 +85,8 @@ open class LoquaraApp : Application() {
         listOf(introduction, dictation)
         // Also continues downloads that were interrupted when the app was closed.
         packs.downloadMissing()
+        // The app may have been closed while a removed language could still be taken back.
+        packs.cleanUp()
         watchConnection(this) { packs.onConnected() }
         background.launch { packs.state.collect { dictation.onPacksChanged(it) } }
         background.launch { dictation.resume() }

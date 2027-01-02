@@ -48,6 +48,15 @@ data class Settings(
 
     fun withoutLanguage(code: String) = copy(languages = languages - code, language = language.takeIf { it != code })
 
+    /** With [code] at its old place among [before]'s languages, and chosen again if it was. */
+    fun withRestored(code: String, before: Settings): Settings {
+        val all = before.languages.filter { it == code || it in languages }
+        return copy(
+            languages = all + (languages - all.toSet()),
+            language = if (before.language == code) code else language
+        )
+    }
+
     /** Cycles through detection and every language, for one-tap switching. */
     fun withNextLanguage(): Settings {
         if (languages.size < 2) return this

@@ -14,10 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +35,7 @@ import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.ui.components.Announcement
+import io.loquara.mobile.ui.components.Glyphs
 import io.loquara.mobile.ui.components.IconAction
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.light.StripWave
@@ -66,7 +63,7 @@ fun VoiceStrip(
             Modifier.fillMaxSize().padding(start = 48.dp, end = 64.dp)
         )
         AnimatedVisibility(isRecording, Modifier.align(Alignment.CenterStart), fadeIn(), fadeOut()) {
-            IconAction(Icons.Rounded.Close, R.string.record_discard) { DictationService.discard(context) }
+            IconAction(Glyphs.Close, R.string.record_discard) { DictationService.discard(context) }
         }
         AnimatedVisibility(
             state.canRestore,
@@ -129,7 +126,7 @@ private fun DictateCapsule(
             Modifier.fillMaxHeight().graphicsLayer { alpha = 1 - 2 * round },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Mic, null, Modifier.size(24.dp), tint = sign)
+            Icon(Glyphs.Microphone, null, Modifier.size(24.dp), tint = sign)
             Text(
                 stringResource(R.string.record_start),
                 Modifier.padding(start = 8.dp, end = 6.dp),
@@ -140,13 +137,13 @@ private fun DictateCapsule(
             )
         }
         Icon(
-            Icons.Rounded.Mic,
+            Glyphs.Microphone,
             null,
             Modifier.size(26.dp).graphicsLayer { alpha = (2 * round - 1) * (1 - 2 * busy) },
             tint = sign
         )
         Icon(
-            Icons.Rounded.Check,
+            Glyphs.Done,
             null,
             Modifier.size(26.dp).graphicsLayer { alpha = 2 * busy - 1 },
             tint = sign

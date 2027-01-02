@@ -69,6 +69,8 @@ android {
         disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
         // A phone app; the core is built for arm64 only.
         disable += "ChromeOsAbiSupport"
+        // The few pictures are scaled down from the next density for hdpi screens.
+        disable += "IconMissingDensityFolder"
     }
     packaging {
         jniLibs {
@@ -93,7 +95,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")

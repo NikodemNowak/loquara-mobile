@@ -1,5 +1,6 @@
 package io.loquara.mobile.speech
 
+import io.loquara.mobile.settings.Settings
 import io.loquara.mobile.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,28 @@ class LanguagePacks(
         downloadMissing()
     }
 
+    /** Removed, but its files stay until [forgetRemoved], so that it can be taken back. */
+    @Volatile
+    private var held: String? = null
+
+    /** [remove] that [restore] can take back. Whatever was held before is gone for good. */
+    fun removeForNow(code: String) {
+        held = code
+        remove(code)
+    }
+
+    /** Takes back [removeForNow]. [before] are the settings as they were then. */
+    fun restore(code: String, before: Settings) {
+        held = null
+        settings.update { it.withRestored(code, before) }
+        downloadMissing()
+    }
+
+    fun forgetRemoved() {
+        held = null
+        cleanUp()
+    }
+
     fun remove(code: String) {
         settings.update { it.withoutLanguage(code) }
         val wanted = settings.settings.value.languages
@@ -66,9 +89,15 @@ class LanguagePacks(
         current.update { state ->
             state.copy(downloads = state.downloads.filterKeys { catalogue.isUsed(it, wanted) })
         }
+        cleanUp()
+    }
+
+    /** Deletes what no language needs any more. */
+    fun cleanUp() {
         scope.launch {
             line.withLock {
-                catalogue.unusedPacks(settings.settings.value.languages, core.installedPacks()).forEach(core::remove)
+                val needed = settings.settings.value.languages + listOfNotNull(held)
+                catalogue.unusedPacks(needed, core.installedPacks()).forEach(core::remove)
                 refresh()
             }
         }

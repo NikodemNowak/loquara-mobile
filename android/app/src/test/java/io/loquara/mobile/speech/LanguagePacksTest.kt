@@ -77,6 +77,25 @@ class LanguagePacksTest {
     }
 
     @Test
+    fun `a language removed for now keeps its files and comes back to its place`() {
+        packs.add(listOf("pl", "en"))
+        settings.update { it.copy(language = "pl") }
+        val before = settings.settings.value
+
+        packs.removeForNow("pl")
+        assertEquals(listOf("en"), settings.settings.value.languages)
+        assertEquals(setOf("pl-cs-sk", "en"), core.installed)
+        packs.restore("pl", before)
+        assertEquals(before, settings.settings.value)
+
+        packs.removeForNow("pl")
+        packs.removeForNow("en")
+        assertEquals("the first one cannot be taken back any more", setOf("en"), core.installed)
+        packs.forgetRemoved()
+        assertEquals(emptySet<String>(), core.installed)
+    }
+
+    @Test
     fun `only the chosen language is used when it is ready`() {
         packs.add(listOf("pl", "en"))
         settings.update { it.copy(language = "en") }

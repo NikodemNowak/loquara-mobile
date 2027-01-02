@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -29,9 +30,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +61,7 @@ import io.loquara.mobile.speech.Download
 import io.loquara.mobile.ui.Spoken
 import io.loquara.mobile.ui.components.CapsuleButton
 import io.loquara.mobile.ui.components.Caption
+import io.loquara.mobile.ui.components.Glyphs
 import io.loquara.mobile.ui.components.LanguageRow
 import io.loquara.mobile.ui.components.SearchField
 import io.loquara.mobile.ui.components.TextAction
@@ -151,6 +150,7 @@ private fun StepBar(app: LoquaraApp, isShown: Boolean) {
 private fun Welcome(onNext: () -> Unit) =
     StepPage(R.string.onboarding_title, R.string.onboarding_body, hasMark = true, hasVoice = hasRoomForVoice()) {
         CapsuleButton(stringResource(R.string.common_continue), onClick = onNext)
+        Later(false, onNext)
     }
 
 /** Large text needs the whole page, and the voice would cross it. */
@@ -198,7 +198,7 @@ private fun LanguageStep(app: LoquaraApp, onNext: () -> Unit) {
                         .semantics { toggleableState = ToggleableState(isChosen) }
                 ) {
                     Icon(
-                        if (isChosen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        if (isChosen) Glyphs.Chosen else Glyphs.NotChosen,
                         null,
                         Modifier.size(26.dp),
                         tint = if (isChosen) Theme.look.text else Theme.look.line
@@ -220,8 +220,14 @@ private fun LanguageStep(app: LoquaraApp, onNext: () -> Unit) {
             app.packs.add(chosen)
             onNext()
         }
-        if (bytes > 0) TextAction(stringResource(R.string.onboarding_later), Modifier.fillMaxWidth(), onNext)
+        Later(bytes > 0, onNext)
     }
+}
+
+/** Always takes its room, so the button above stands at one height on every step and does not jump. */
+@Composable
+private fun Later(isOffered: Boolean, onNext: () -> Unit) = Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    if (isOffered) TextAction(stringResource(R.string.onboarding_later), Modifier.fillMaxWidth(), onNext)
 }
 
 @Composable
@@ -233,6 +239,7 @@ private fun MicrophoneStep(onNext: () -> Unit) {
         CapsuleButton(stringResource(R.string.common_continue)) {
             if (DictationService.hasPermission(context)) onNext() else request()
         }
+        Later(false, onNext)
     }
 }
 
@@ -259,8 +266,8 @@ private fun KeyboardStep(onNext: () -> Unit) {
             CapsuleButton(stringResource(R.string.common_continue), onClick = onNext)
         } else {
             CapsuleButton(stringResource(R.string.common_open_settings)) { openKeyboardSettings(context) }
-            TextAction(stringResource(R.string.onboarding_later), Modifier.fillMaxWidth(), onNext)
         }
+        Later(!isOn, onNext)
     }
 }
 
@@ -269,7 +276,10 @@ private fun TileStep(onNext: () -> Unit) = StepPage(
     R.string.onboarding_android_tile_title,
     R.string.anywhere_android_tile_body,
     content = { item { AddTileButton() } }
-) { CapsuleButton(stringResource(R.string.common_continue), onClick = onNext) }
+) {
+    CapsuleButton(stringResource(R.string.common_continue), onClick = onNext)
+    Later(false, onNext)
+}
 
 /**
  * One step: a thought, what belongs to it, and what to do at the bottom.

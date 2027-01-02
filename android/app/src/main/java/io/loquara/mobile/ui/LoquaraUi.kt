@@ -7,8 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,18 +36,21 @@ import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.introduction.Introduction
 import io.loquara.mobile.introduction.Step
-import io.loquara.mobile.ui.screens.AnywhereScreen
+import io.loquara.mobile.ui.screens.AboutScreen
 import io.loquara.mobile.ui.screens.HomeScreen
+import io.loquara.mobile.ui.screens.KeyboardScreen
 import io.loquara.mobile.ui.screens.LanguagesScreen
 import io.loquara.mobile.ui.screens.NoteScreen
+import io.loquara.mobile.ui.screens.NotesSettingsScreen
 import io.loquara.mobile.ui.screens.OnboardingScreen
+import io.loquara.mobile.ui.screens.PrivacyScreen
 import io.loquara.mobile.ui.screens.SettingsScreen
 import io.loquara.mobile.ui.screens.VocabularyScreen
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-enum class Screen { Home, Note, Settings, Languages, Vocabulary, Anywhere }
+enum class Screen { Home, Note, Settings, Languages, Vocabulary, Keyboard, Notes, Privacy, About }
 
 /** @property noteId the note to show on [Screen.Note] */
 data class Destination(val screen: Screen, val noteId: Long = 0)
@@ -52,6 +59,7 @@ data class Destination(val screen: Screen, val noteId: Long = 0)
 class Navigator(private val stack: SnapshotStateList<Destination>) {
     val current get() = stack.last()
     val canGoBack get() = stack.size > 1
+    val depth get() = stack.size
 
     fun open(screen: Screen, noteId: Long = 0) {
         val destination = Destination(screen, noteId)
@@ -136,18 +144,27 @@ fun LoquaraUi(app: LoquaraApp, shouldDictate: Boolean, onDictateHandled: () -> U
 @Composable
 private fun Screens(app: LoquaraApp, navigator: Navigator, actions: NoteActions, spoken: Spoken, dictate: () -> Unit) {
     BackHandler(navigator.canGoBack) { navigator.back() }
+    val towards = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     AnimatedContent(
-        navigator.current,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        navigator.current to navigator.depth,
+        // Like the system's own push: a deeper page comes from the side it will leave to.
+        transitionSpec = {
+            val side = towards * if (targetState.second >= initialState.second) 1 else -1
+            slideInHorizontally(tween(PUSH_MS)) { side * it / PUSH_PART } + fadeIn(tween(PUSH_MS)) togetherWith
+                fadeOut(tween(PUSH_MS / 2))
+        },
         label = "screen"
-    ) { destination ->
+    ) { (destination) ->
         when (destination.screen) {
             Screen.Home -> HomeScreen(app, navigator, actions, spoken, dictate)
             Screen.Note -> NoteScreen(app, destination.noteId, navigator, actions)
-            Screen.Settings -> SettingsScreen(app, navigator, actions)
+            Screen.Settings -> SettingsScreen(app, navigator)
             Screen.Languages -> LanguagesScreen(app, navigator)
             Screen.Vocabulary -> VocabularyScreen(app, navigator)
-            Screen.Anywhere -> AnywhereScreen(navigator)
+            Screen.Keyboard -> KeyboardScreen(app, navigator)
+            Screen.Notes -> NotesSettingsScreen(app, navigator, actions)
+            Screen.Privacy -> PrivacyScreen(navigator)
+            Screen.About -> AboutScreen(app, navigator)
         }
     }
 }
@@ -188,3 +205,7 @@ fun rememberMicrophoneRequest(onResult: (Boolean) -> Unit): () -> Unit {
         }
     }
 }
+
+/** How long a page takes to arrive, and from how far: a tenth of the width. */
+private const val PUSH_MS = 180
+private const val PUSH_PART = 10

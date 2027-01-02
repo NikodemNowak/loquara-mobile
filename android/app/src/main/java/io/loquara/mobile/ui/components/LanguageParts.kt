@@ -33,6 +33,7 @@ import io.loquara.mobile.speech.Download
 import io.loquara.mobile.speech.Language
 import io.loquara.mobile.ui.theme.Theme
 import java.text.Collator
+import java.text.Normalizer
 
 /** Switches the language to dictate in. Hidden while there is nothing to choose from. */
 @Composable
@@ -63,7 +64,8 @@ fun LanguageMenu(app: LoquaraApp, modifier: Modifier = Modifier) {
             { code ->
                 code?.let { catalogue.language(it)?.displayName() } ?: stringResource(R.string.languages_auto)
             },
-            settings.language
+            settings.language,
+            explanation = null
         ) { code -> app.settings.update { it.copy(language = code) } }
     }
 }
@@ -122,5 +124,13 @@ fun Catalogue.sorted(first: Collection<String> = emptyList()): List<Language> = 
     compareBy<Language> { it.code !in first }.thenBy(Collator.getInstance()) { it.displayName() }
 )
 
-fun Language.matches(query: String): Boolean =
-    listOf(displayName(), nativeName(), tag).any { it.contains(query.trim(), ignoreCase = true) }
+fun Language.matches(query: String): Boolean {
+    val wanted = fold(query.trim())
+    return listOf(displayName(), nativeName(), tag).any { fold(it).contains(wanted) }
+}
+
+/** Without accents and case, so that "francais" finds "Français" and "wloski" finds "Włoski". */
+private fun fold(text: String) =
+    Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD).replace(MARKS, "").replace('ł', 'l')
+
+private val MARKS = Regex("\\p{Mn}+")

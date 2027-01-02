@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +24,7 @@ import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.ui.Navigator
 import io.loquara.mobile.ui.components.Caption
+import io.loquara.mobile.ui.components.Glyphs
 import io.loquara.mobile.ui.components.IconAction
 import io.loquara.mobile.ui.components.Page
 import io.loquara.mobile.ui.components.PageRow
@@ -62,13 +60,13 @@ fun VocabularyScreen(app: LoquaraApp, navigator: Navigator) {
                     ),
                     actions = KeyboardActions(onDone = { add() })
                 )
-                IconAction(Icons.Rounded.Add, hint, Modifier.offset(x = 14.dp), term.isNotBlank(), add)
+                IconAction(Glyphs.Add, hint, Modifier.offset(x = 14.dp), term.isNotBlank(), add)
             }
         }
         items(settings.vocabulary, key = { it }) { word ->
             PageRow(word, Modifier.animateItem()) {
                 IconAction(
-                    Icons.Rounded.Close,
+                    Glyphs.Close,
                     stringResource(R.string.vocabulary_remove, word),
                     Modifier.offset(x = 14.dp)
                 ) { app.settings.update { it.withoutTerm(word) } }

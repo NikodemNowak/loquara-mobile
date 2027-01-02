@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -29,6 +28,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -500,26 +500,69 @@ class ScreensTest(private val look: String) {
         assertEquals(paragraphs, clipboard.primaryClip?.getItemAt(0)?.text.toString())
     }
 
+    private fun openSettings() {
+        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+        pass(1_000)
+    }
+
+    private fun back() {
+        compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
+        pass(1_000)
+    }
+
+    private fun visit(row: Int, name: String) {
+        scrollTo(hasText(text(row)))
+        tap(row)
+        picture(name)
+        back()
+    }
+
     @Test
     fun settings() {
         useApp()
         addNotes()
         show()
         pass(500)
-        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
-        pass(1_000)
+        openSettings()
         picture("17-settings")
-        scrollTo(hasText(text(R.string.settings_licenses)))
+        scrollTo(hasText(text(R.string.settings_about)))
         picture("18-settings-end")
-        scrollTo(hasText(text(R.string.settings_copy)))
-        tap(R.string.vocabulary_title)
-        picture("20-vocabulary")
-        compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
-        pass(1_000)
-        scrollTo(hasText(text(R.string.settings_android_auto_start)))
-        picture("67-auto-start-setting")
-        tap(R.string.anywhere_title)
-        picture("21-in-other-apps")
+        visit(R.string.vocabulary_title, "20-vocabulary")
+        visit(R.string.settings_keyboard, "21-keyboard-page")
+        visit(R.string.settings_keyboard, "67-auto-start-setting")
+        visit(R.string.notes_title, "68-notes-page")
+        visit(R.string.settings_privacy, "69-privacy-page")
+        visit(R.string.settings_about, "70-about-page")
+        scrollTo(hasText(text(R.string.microphone_title)))
+        tap(R.string.microphone_title)
+        compose.onNodeWithText(text(R.string.microphone_body)).assertExists()
+        picture("71-microphone-menu")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun settingsNarrowLargeText() {
+        RuntimeEnvironment.setFontScale(2f)
+        useApp()
+        show()
+        pass(500)
+        openSettings()
+        picture("72-settings-large")
+        scrollTo(hasText(text(R.string.settings_about)))
+        picture("73-settings-large-end")
+        scrollTo(hasText(text(R.string.languages_title)))
+        tap(R.string.languages_title)
+        picture("74-languages-large")
+    }
+
+    @Test
+    fun settingsRightToLeft() {
+        RuntimeEnvironment.setQualifiers("+ldrtl")
+        useApp()
+        show()
+        pass(500)
+        openSettings()
+        picture("75-settings-rtl")
     }
 
     @Test
@@ -529,11 +572,54 @@ class ScreensTest(private val look: String) {
         app.packs.add(listOf("zh-Hans"))
         show()
         pass(500)
-        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
-        pass(1_000)
+        openSettings()
         tap(R.string.languages_title)
         picture("19-languages")
-        scrollTo(hasContentDescription(text(R.string.languages_search)))
+
+        search("francais")
+        compose.onNodeWithText(languageName("fr")).assertExists()
+        compose.onNodeWithText(text(R.string.languages_auto)).assertDoesNotExist()
+        picture("76-languages-search")
+        search("qqq")
+        compose.onNodeWithText(text(R.string.languages_nothing_found)).assertExists()
+        picture("77-languages-nothing")
+        search("")
+    }
+
+    @Test
+    fun removingALanguageCanBeTakenBack() {
+        useApp()
+        app.settings.update { it.copy(language = "pl") }
+        show()
+        pass(500)
+        openSettings()
+        tap(R.string.languages_title)
+        val remove = text(R.string.languages_remove, languageName("pl"))
+        compose.onNodeWithContentDescription(remove).performClick()
+        pass(1_000)
+        assertEquals(listOf("en"), app.settings.settings.value.languages)
+        picture("78-language-removed")
+
+        compose.onNodeWithText(text(R.string.common_undo)).performClick()
+        pass(1_000)
+        assertEquals(listOf("pl", "en"), app.settings.settings.value.languages)
+        assertEquals("pl", app.settings.settings.value.language)
+
+        compose.onNodeWithContentDescription(remove).performClick()
+        pass(1_000)
+        compose.onNodeWithContentDescription(text(R.string.languages_remove, languageName("en"))).performClick()
+        pass(1_000)
+        compose.onNodeWithText(text(R.string.error_no_language)).assertExists()
+        picture("79-no-language")
+        pass(12_000)
+        compose.onNodeWithText(text(R.string.common_undo)).assertDoesNotExist()
+    }
+
+    private fun languageName(code: String) = app.packs.catalogue.language(code)!!.displayName()
+
+    private fun search(query: String) {
+        compose.onNodeWithContentDescription(text(R.string.languages_search)).performTextReplacement(query)
+        pass(1_000)
     }
 
     @Test
@@ -615,8 +701,8 @@ class ScreensTest(private val look: String) {
 
         app.fakeCore.downloadFailure = DownloadFailure.Network
         app.dictation.acceptOffer()
-        app.dictation.onPacksChanged(app.packs.state.value)
-        pass(600)
+        // Adding the language and failing to download it happen on other threads.
+        waitFor(R.string.foreign_offline)
         picture("33-offer-offline")
 
         setOffer(OfferStep.Downloading(42))
