@@ -222,11 +222,11 @@ pub(crate) fn quiet_cut(
     let slice = recent
         .get(lo - recent_origin..hi - recent_origin)
         .unwrap_or_default();
-    let frames: Vec<&[f32]> = slice.chunks_exact(FRAME).collect();
+    let (frames, _) = slice.as_chunks::<FRAME>();
     let quietest = if frames.len() >= QUIET_FRAMES {
         frames
             .windows(QUIET_FRAMES)
-            .map(|ws| ws.iter().copied().flatten().map(|s| s * s).sum::<f32>())
+            .map(|ws| ws.iter().flatten().map(|s| s * s).sum::<f32>())
             .enumerate()
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
     } else {
