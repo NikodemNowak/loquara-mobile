@@ -6,7 +6,8 @@ import UIKit
 /// A key reacts when the finger lands. It types when the finger leaves, or already when the next one lands.
 final class KeysView: UIView {
     private static let holdDelay: Duration = .milliseconds(330)
-    private static let pointsPerCharacter: CGFloat = 9
+    /// Between two taps of the moving cursor.
+    private static let stepPause: TimeInterval = 0.04
 
     /// A finger on the keyboard.
     private final class Press {
@@ -15,8 +16,8 @@ final class KeysView: UIView {
         var balloon: KeyBalloon?
         /// Waits for a hold, or repeats.
         var task: Task<Void, Never>?
-        /// Set while a held space bar moves the cursor: where the finger was when it last moved it.
-        var cursorX: CGFloat?
+        /// Set while a held space bar moves the cursor.
+        var slide: CursorSlide?
         /// The page to return to after sliding from its key to a sign.
         var origin: KeyPage?
 
@@ -27,6 +28,7 @@ final class KeysView: UIView {
     }
 
     weak var controller: KeyboardViewController?
+    private var steppedAt: TimeInterval = 0
     /// Called when somebody types, so that old messages can go.
     var onType: () -> Void = {}
 
@@ -200,6 +202,7 @@ final class KeysView: UIView {
 
     private func begin(_ press: Press, _ touch: UITouch, _ event: UIEvent?) {
         UIDevice.current.playInputClick()
+        controller?.haptics.play(.key)
         onType()
         switch press.start {
         case .character, .space, .enter:
@@ -221,17 +224,30 @@ final class KeysView: UIView {
 
     private func move(_ press: Press, to point: CGPoint) {
         if let balloon = press.balloon, balloon.options.count > 1 {
-            if balloon.follow(point.x) { UISelectionFeedbackGenerator().selectionChanged() }
-        } else if let last = press.cursorX {
-            let steps = Int((point.x - last) / Self.pointsPerCharacter)
-            guard steps != 0 else { return }
-            press.cursorX = last + CGFloat(steps) * Self.pointsPerCharacter
-            proxy?.adjustTextPosition(byCharacterOffset: steps)
+            if balloon.follow(point.x) { controller?.haptics.play(.step) }
+        } else if press.slide != nil {
+            slide(press, to: point.x)
         } else if press.start.isTyped || press.origin != nil {
             guard let next = plane.key(at: point), next != press.placed, next.key.isTyped else { return }
             lift(press)
             press.placed = next
             land(press)
+        }
+    }
+
+    private func slide(_ press: Press, to x: CGFloat) {
+        let now = CACurrentMediaTime()
+        guard
+            let move = press.slide?.follow(
+                x,
+                time: now,
+                read: { (proxy?.documentContextBeforeInput, proxy?.documentContextAfterInput) }
+            ), move.offset != 0
+        else { return }
+        proxy?.adjustTextPosition(byCharacterOffset: move.offset)
+        if move.isKnown, now - steppedAt >= Self.stepPause {
+            steppedAt = now
+            controller?.haptics.play(.step)
         }
     }
 
@@ -255,9 +271,15 @@ final class KeysView: UIView {
             guard !options.isEmpty else { return }
             press.balloon?.removeFromSuperview()
             press.balloon = balloon(options, over: press.placed.frame)
-            UISelectionFeedbackGenerator().selectionChanged()
+            controller?.haptics.play(.step)
         case .space:
-            press.cursorX = presses.first { $0.value === press }?.key.location(in: self).x
+            guard let touch = presses.first(where: { $0.value === press })?.key else { return }
+            press.slide = CursorSlide(
+                x: touch.location(in: self).x,
+                time: CACurrentMediaTime(),
+                before: proxy?.documentContextBeforeInput,
+                after: proxy?.documentContextAfterInput
+            )
             for cap in caps.values { cap.alpha = 0.35 }
         default:
             break
@@ -286,7 +308,7 @@ final class KeysView: UIView {
         press.balloon = nil
         caps[press.placed.key]?.isPressed = false
         caps[press.start]?.isPressed = false
-        if press.cursorX != nil {
+        if press.slide != nil {
             for cap in caps.values { cap.alpha = 1 }
         }
     }
@@ -294,7 +316,7 @@ final class KeysView: UIView {
     private func finish(_ touch: UITouch) {
         guard let press = remove(touch) else { return }
         let accent = press.balloon.flatMap { $0.options.count > 1 ? $0.choice : nil }
-        let movedCursor = press.cursorX != nil
+        let movedCursor = press.slide != nil
         lift(press)
         guard press.placed.key.isTyped, !movedCursor else { return }
         if let accent { type(accent) } else { perform(press.placed.key) }
