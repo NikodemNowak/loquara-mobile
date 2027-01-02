@@ -292,6 +292,8 @@ class Dictation(
     /** Forgets the outcome if it is this note. */
     fun forget(noteId: Long) {
         pending.forget(noteId)
+        // The card of a finished correction shows the text of that note.
+        if ((current.value.offer?.step as? OfferStep.Done)?.noteId == noteId) endOffer()
         current.update { if (it.lastNote?.id == noteId) it.copy(lastNote = null) else it }
     }
 
@@ -469,9 +471,9 @@ class Dictation(
             active
         }
         inBackground { keep(active) }
-        updateOfferStep(OfferStep.Downloading(percent = null))
         packs.add(listOf(active.code))
-        advance()
+        updateOfferStep(OfferStep.Downloading(percent = null))
+        onPacksChanged(packs.state.value)
     }
 
     /** So that the job goes on after the app was closed. */
@@ -518,7 +520,8 @@ class Dictation(
             OfferStep.Downloading(percent = null)
         )
         current.update { it.copy(offer = offer) }
-        packs.add(listOf(code))
+        if (code !in settings.settings.value.languages) return endOffer()
+        packs.downloadMissing()
         advance()
     }
 
@@ -590,6 +593,7 @@ class Dictation(
     fun onPacksChanged(state: PacksState) {
         val offer = current.value.offer ?: return
         if (offer.step !is OfferStep.Downloading) return
+        if (offer.code !in settings.settings.value.languages) return endOffer()
         when (val download = packs.downloadOf(offer.code, state)) {
             is Download.Running ->
                 updateOfferStep(OfferStep.Downloading(percent = (download.fraction * 100).toInt()))
@@ -610,6 +614,7 @@ class Dictation(
         val step = current.value.offer?.step
         if (step !is OfferStep.Downloading && step != OfferStep.Reading) return
         if (clock() - active.acceptedAt > JOB_MS) return endOffer()
+        if (active.code !in settings.settings.value.languages) return endOffer()
         if (active.code !in packs.usableLanguages()) return
         if (!isReadingOffer.compareAndSet(false, true)) return
         updateOfferStep(OfferStep.Reading)
@@ -669,6 +674,8 @@ class Dictation(
         val done = synchronized(saving) {
             if (deletions != active.deletionsBefore) return
             val note = active.noteId?.let(notes::find)
+            // The user deleted it: nothing of what was said comes back.
+            if (active.noteId != null && note == null) return endOffer()
             if (note != null && note.text == active.original) {
                 notes.correct(note.id, text, transcript.language)
                 current.update {

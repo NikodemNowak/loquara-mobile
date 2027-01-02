@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
+import androidx.core.graphics.createBitmap
 import io.loquara.mobile.ui.theme.Theme
 import kotlin.math.PI
 import kotlin.math.acos
@@ -84,7 +85,7 @@ fun globeBitmap(size: Float, density: Float, isLight: Boolean, shape: GlobeShape
         size < 50 -> 2.1f
         else -> size * 0.045f
     }
-    val light = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+    val light = createBitmap(side, side)
     val canvas = AndroidCanvas(light)
     canvas.drawColor(AndroidColor.BLACK)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -182,7 +183,7 @@ private fun withHalo(globe: Bitmap, size: Float): Bitmap {
     val offset = IntArray(2)
     val blur = Paint().apply { maskFilter = BlurMaskFilter(size * 0.1f, BlurMaskFilter.Blur.NORMAL) }
     val glow = globe.extractAlpha(blur, offset)
-    val out = Bitmap.createBitmap(globe.width, globe.height, Bitmap.Config.ARGB_8888)
+    val out = createBitmap(globe.width, globe.height)
     val canvas = AndroidCanvas(out)
     val white = Paint().apply { color = AndroidColor.argb(46, 255, 255, 255) }
     canvas.drawBitmap(glow, offset[0].toFloat(), offset[1].toFloat(), white)

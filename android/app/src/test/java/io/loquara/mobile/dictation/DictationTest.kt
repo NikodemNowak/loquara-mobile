@@ -634,6 +634,30 @@ class DictationTest {
         assertEquals(emptyList<String>(), files())
     }
 
+    @Test
+    fun `a deleted note does not come back with the correction`() {
+        acceptWithoutConnection()
+        val id = notes.notes.value!!.single().id
+        notes.delete(id)
+        dictation.forget(id)
+
+        connectAgain()
+        assertEquals(emptyList<Any>(), notes.notes.value)
+        assertNull(dictation.state.value.offer)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `removing the language ends its job, also after a restart`() {
+        acceptWithoutConnection()
+        packs.remove("de")
+        val restarted = start()
+        restarted.resume()
+        assertNull(restarted.state.value.offer)
+        assertFalse("de" in settings.settings.value.languages)
+        assertEquals(emptyList<String>(), files())
+    }
+
     private fun recordWithSeconds(seconds: Int, dictation: Dictation = this.dictation) =
         dictation.onRecordingStarted(startedAt = 1).also {
             it.recording.append(ShortArray(seconds * Dictation.SAMPLE_RATE) { 1_000 })
