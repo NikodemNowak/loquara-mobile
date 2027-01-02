@@ -2,36 +2,79 @@ import SwiftUI
 
 struct LanguagesView: View {
     @Environment(AppModel.self) private var app
-    @State private var query = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if DEBUG
+        @State private var query = Demo.query
+    #else
+        @State private var query = ""
+    #endif
 
     var body: some View {
         let codes = app.settings.value.languages
+        let isSearching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let catalogue = app.packs.catalogue
+        let yours = codes.compactMap(catalogue.language).filter { !isSearching || $0.matches(trimmed) }
+        let others = catalogue.languages(matching: query).filter { !codes.contains($0.code) }
         Page(title: localized("languages_title")) {
-            if codes.count > 1 {
+            SearchPill(prompt: "languages_search", query: $query)
+                .padding(.bottom, 12)
+            if codes.count > 1, !isSearching {
                 SwitchRow(
                     title: localized("languages_auto"),
                     detail: localized("languages_auto_body"),
                     isOn: detects
                 )
             }
-            if !codes.isEmpty { GroupTitle("languages_yours") }
-            ForEach(codes.compactMap(app.packs.catalogue.language)) { UserLanguage(language: $0) }
-            GroupTitle("languages_add")
-            SearchField(prompt: "languages_search", query: $query)
-            LazyVStack(spacing: 0) {
-                ForEach(app.packs.catalogue.languages(matching: query).filter { !codes.contains($0.code) }) {
-                    NewLanguage(language: $0)
+            if !yours.isEmpty || (codes.isEmpty && !isSearching) { GroupTitle("languages_yours") }
+            if codes.isEmpty, !isSearching {
+                Text(localized("error_no_language")).font(Theme.bodyFont).padding(.vertical, 8)
+            }
+            ForEach(yours) { UserLanguage(language: $0) }
+            if !others.isEmpty {
+                GroupTitle("languages_available")
+                LazyVStack(spacing: 0) {
+                    ForEach(others) { language in
+                        NewLanguage(language: language) { add(language) }
+                    }
                 }
             }
+            if yours.isEmpty, others.isEmpty {
+                Text(localized("languages_nothing_found"))
+                    .font(Theme.bodyFont)
+                    .foregroundStyle(Theme.grey)
+                    .padding(.top, 20)
+            }
         }
-        .animation(.smooth(duration: 0.3), value: codes)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: codes)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let removal = app.removal { removed(removal) }
+        }
+        .onDisappear { app.finishRemoval() }
     }
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
 
     private var detects: Binding<Bool> {
         Binding(
             get: { app.settings.value.language == nil },
             set: { detects in app.settings.update { $0.with(\.language, detects ? nil : $0.languages.first) } }
         )
+    }
+
+    private func add(_ language: Language) {
+        app.download([language.code])
+        query = ""
+        AccessibilityNotification.Announcement(localized("foreign_added", language.sentenceName())).post()
+    }
+
+    private func removed(_ removal: AppModel.Removal) -> some View {
+        Notice(text: localized("languages_removed", removal.language.sentenceName())) {
+            Button(localized("common_undo")) { app.undoRemoval() }
+        }
+        .id(removal.language.code)
+        .task(id: removal) {
+            if await timeToUndoPassed() { app.finishRemoval() }
+        }
     }
 }
 
@@ -49,20 +92,20 @@ private struct UserLanguage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                if case .running(let done, let total) = app.packs.download(of: language.code), total > 0 {
-                    Globe(size: 30, progress: Double(done) / Double(total)).accessibilityHidden(true)
+                if isDownloading, let download = app.packs.download(of: language.code) {
+                    Globe(size: 30, progress: download.fraction).accessibilityHidden(true)
                 }
                 Button {
                     app.settings.update { $0.with(\.language, language.code) }
                 } label: {
                     LanguageRow(language: language, detail: downloading) {
-                        if isChosen { Image(systemName: "checkmark").foregroundStyle(Theme.text) }
+                        if isChosen { Glyph(.done).foregroundStyle(Theme.text) }
                     }
                 }
                 .buttonStyle(PressedStyle())
                 .disabled(app.settings.value.languages.count < 2)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
-                IconButton(title: removeTitle, symbol: "xmark") { app.packs.remove(language.code) }
+                IconButton(title: removeTitle, icon: .close) { app.removeLanguage(language.code) }
             }
             if !isDownloading { DownloadStatus(code: language.code).padding(.bottom, 12) }
         }
@@ -83,17 +126,14 @@ private struct UserLanguage: View {
 private struct NewLanguage: View {
     @Environment(AppModel.self) private var app
     let language: Language
+    let add: () -> Void
 
     var body: some View {
-        Button {
-            app.packs.add([language.code])
-        } label: {
+        Button(action: add) {
             LanguageRow(language: language) {
                 HStack(spacing: 14) {
                     Text(size)
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Theme.text)
+                    Glyph(.add).foregroundStyle(Theme.text)
                 }
             }
         }

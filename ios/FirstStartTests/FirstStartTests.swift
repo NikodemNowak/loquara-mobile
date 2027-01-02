@@ -39,6 +39,9 @@ final class FirstStartTests: XCTestCase {
         XCTAssertFalse(title("onboarding_title").exists)
 
         tap("settings_title")
+        let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", texts["settings_about"]!))
+        for _ in 0..<5 where !(about.firstMatch.exists && about.firstMatch.isHittable) { app.swipeUp() }
+        about.firstMatch.tap()
         let again = button("settings_introduction")
         for _ in 0..<5 where !(again.exists && again.isHittable) { app.swipeUp() }
         again.tap()

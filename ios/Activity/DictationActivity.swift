@@ -31,6 +31,8 @@ struct DictationActivity: ActivityAttributes {
         var detail = ""
         /// Code of the offered language, for the compact island.
         var code = ""
+        /// The app's language. `text` and `detail` are already in it, the widget takes everything else from it.
+        var language = Bundle.main.preferredLocalizations.first ?? "en"
     }
 
     /// When the first recording began.
@@ -39,10 +41,10 @@ struct DictationActivity: ActivityAttributes {
 
 extension DictationActivity.ContentState {
     var title: String {
-        if standsByUntil != nil { return localized("standby_ios_active") }
+        if standsByUntil != nil { return localized("standby_ios_active", in: language) }
         return switch stage {
-        case .recording: localized(isPaused ? "record_waiting" : "record_listening")
-        case .transcribing: localized("record_transcribing")
+        case .recording: localized(isPaused ? "record_waiting" : "record_listening", in: language)
+        case .transcribing: localized("record_transcribing", in: language)
         case .done, .failed, .discarded, .foreignAsk, .foreignDownloading, .foreignOffline, .foreignResume,
             .foreignReading, .foreignDone, .foreignFailed:
             text

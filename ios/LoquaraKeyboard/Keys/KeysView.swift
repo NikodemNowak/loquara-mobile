@@ -132,17 +132,17 @@ final class KeysView: UIView {
                 cap.accessibilityLabel = localized("keyboard_space")
             case .enter:
                 let title = returnKey.title
-                if let title { cap.show(text: title, size: 15) } else { cap.show(symbol: "return", size: 17) }
+                if let title { cap.show(text: title, size: 15) } else { cap.show(.enter) }
                 cap.accessibilityLabel = title ?? localized("keyboard_enter")
             case .backspace:
-                cap.show(symbol: "delete.left", size: 18)
+                cap.show(.backspace)
                 cap.accessibilityLabel = localized("keyboard_backspace")
             case .shift:
-                cap.show(symbol: typist.shift.symbol, size: 18)
+                cap.show(typist.shift.icon)
                 cap.accessibilityLabel = localized("keyboard_ios_shift")
                 cap.accessibilityTraits = typist.shift == .off ? .keyboardKey : [.keyboardKey, .selected]
             case .globe:
-                cap.show(symbol: "globe", size: 18)
+                cap.show(.globe)
                 cap.accessibilityLabel = localized("keyboard_ios_next")
             case .page(let page):
                 cap.show(text: page.title, size: 15)
@@ -384,11 +384,11 @@ extension KeyField {
 }
 
 extension Shift {
-    fileprivate var symbol: String {
+    fileprivate var icon: Icon {
         switch self {
-        case .off: "shift"
-        case .once: "shift.fill"
-        case .locked: "capslock.fill"
+        case .off: .shift
+        case .once: .shiftOn
+        case .locked: .capsLock
         }
     }
 }

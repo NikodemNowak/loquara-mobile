@@ -22,8 +22,7 @@ struct Notices: View {
                 Button(localized("common_undo")) { app.restoreDeletedNote() }
             }
             .task(id: deleted.id) {
-                try? await Task.sleep(for: .seconds(6))
-                if !Task.isCancelled { app.deletedNote = nil }
+                if await timeToUndoPassed() { app.deletedNote = nil }
             }
         } else if state.hasRescued {
             PassingNotice(text: localized("record_rescued"))
@@ -73,7 +72,7 @@ private struct ErrorNotice: View {
             default:
                 EmptyView()
             }
-            IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.dismiss() }
+            IconButton(title: localized("common_close"), icon: .close) { app.dictation.dismiss() }
         }
     }
 }
@@ -85,13 +84,21 @@ private struct PassingNotice: View {
 
     var body: some View {
         Notice(text: text) {
-            IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.dismiss() }
+            IconButton(title: localized("common_close"), icon: .close) { app.dictation.dismiss() }
         }
     }
 }
 
+/// Waits for as long as something can be taken back. False where it should stay: VoiceOver users take their time.
+@MainActor
+func timeToUndoPassed() async -> Bool {
+    try? await Task.sleep(for: .seconds(6))
+    return !Task.isCancelled && !UIAccessibility.isVoiceOverRunning
+}
+
 /// Every message above the bar stands on one card.
 private struct MessageCard<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -105,12 +112,20 @@ private struct MessageCard<Content: View>: View {
             .padding(.top, 40)
             .background { BottomFade(height: 48).padding(.bottom, -Theme.spacing) }
             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            .transition(.opacity)
+            .transition(reduceMotion ? .identity : Self.motion)
+    }
+
+    /// In from 8 points below, out by fading.
+    private static var motion: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 8)).animation(.easeOut(duration: 0.18)),
+            removal: .opacity.animation(.easeOut(duration: 0.12))
+        )
     }
 }
 
 /// One compact row.
-private struct Notice<Actions: View>: View {
+struct Notice<Actions: View>: View {
     let text: String
     @ViewBuilder let actions: Actions
 
@@ -146,6 +161,7 @@ private struct Notice<Actions: View>: View {
 /// A language: the question whether to add it, and everything that follows a yes.
 private struct ForeignOfferNotice: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
     let offer: ForeignOffer
 
     var body: some View {
@@ -157,7 +173,7 @@ private struct ForeignOfferNotice: View {
             .padding(EdgeInsets(top: 18, leading: 14, bottom: 14, trailing: 14))
             .overlay(alignment: .topTrailing) {
                 if offer.step == .done || offer.step == .failed {
-                    IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.declineOffer() }
+                    IconButton(title: localized("common_close"), icon: .close) { app.dictation.declineOffer() }
                         .foregroundStyle(Theme.grey)
                         .padding(.top, 10)
                         .padding(.trailing, 20)
@@ -172,7 +188,11 @@ private struct ForeignOfferNotice: View {
     }
 
     private var header: some View {
-        HStack(spacing: 16) {
+        // With very large text the words need the whole width.
+        let layout =
+            typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 16))
+        return layout {
             globe.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(offer.title).font(Theme.cardTitleFont)
@@ -184,10 +204,9 @@ private struct ForeignOfferNotice: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // Room for the cross.
-            .padding(.trailing, offer.step == .done || offer.step == .failed ? 32 : 0)
+            // Room for the cross, and as much as on the other side.
+            .padding(.trailing, offer.step == .done || offer.step == .failed ? 32 : 4)
         }
-        .padding(.leading, 0)
         .accessibilityElement(children: .combine)
     }
 
@@ -204,7 +223,7 @@ private struct ForeignOfferNotice: View {
     @ViewBuilder private var buttons: some View {
         switch offer.step {
         case .asking:
-            ButtonShares {
+            ButtonShares(isStacked: typeSize.isAccessibilitySize) {
                 button("foreign_no") { app.dictation.declineOffer() }
                 button("foreign_yes", isMain: true) { app.dictation.acceptOffer() }
             }
@@ -213,7 +232,7 @@ private struct ForeignOfferNotice: View {
         case .failed:
             button("common_try_again", isMain: true) { app.dictation.acceptOffer() }
         case .done:
-            ButtonShares {
+            ButtonShares(isStacked: typeSize.isAccessibilitySize) {
                 button("common_undo") { app.dictation.undoOffer() }
                 button(offer.isCopied ? "notes_copied" : "common_copy", isMain: true) { app.dictation.copyOffer() }
             }
@@ -223,6 +242,11 @@ private struct ForeignOfferNotice: View {
     }
 
     private func button(_ key: String, isMain: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(localized(key), action: action).buttonStyle(PillStyle(isMain: isMain, isWide: true))
+        Button(action: action) {
+            Text(localized(key))
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.12), value: key)
+        }
+        .buttonStyle(PillStyle(isMain: isMain, isWide: true))
     }
 }

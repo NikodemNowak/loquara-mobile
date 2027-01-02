@@ -66,7 +66,9 @@ struct LanguageRow<Value: View>: View {
 extension Catalogue {
     /// Those in `first` stay on top, and the rest follow by name.
     func languages(matching query: String, first: [String] = []) -> [Language] {
-        languages
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return
+            languages
             .filter { query.isEmpty || $0.matches(query) }
             .sorted { one, other in
                 let isFirst = first.contains(one.code)
@@ -77,7 +79,7 @@ extension Catalogue {
 }
 
 extension Language {
-    fileprivate func matches(_ query: String) -> Bool {
+    func matches(_ query: String) -> Bool {
         [displayName(), nativeName, tag].contains { $0.localizedStandardContains(query) }
     }
 }

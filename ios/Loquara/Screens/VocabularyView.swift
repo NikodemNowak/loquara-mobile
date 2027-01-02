@@ -13,14 +13,14 @@ struct VocabularyView: View {
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .onSubmit(add)
-                IconButton(title: localized("vocabulary_add"), symbol: "plus", action: add)
+                IconButton(title: localized("vocabulary_add"), icon: .add, action: add)
                     .disabled(newTerm.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
             .padding(.vertical, 12)
             ForEach(app.settings.value.vocabulary, id: \.self) { term in
-                Row(title: term) {
-                    IconButton(title: localized("vocabulary_remove", term), symbol: "xmark") {
+                Row(title: term, height: 64) {
+                    IconButton(title: localized("vocabulary_remove", term), icon: .close) {
                         app.settings.update { $0.withoutTerm(term) }
                     }
                 }

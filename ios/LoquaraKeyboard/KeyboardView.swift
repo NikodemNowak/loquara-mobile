@@ -260,8 +260,7 @@ private struct KeyboardStrip: View {
         Button {
             controller?.discard()
         } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 17, weight: .medium))
+            Glyph(.close)
                 .frame(width: 40, height: 44)
         }
         .buttonStyle(PressedStyle())
@@ -351,8 +350,7 @@ private struct ForeignStrip: View {
         Button {
             model.closeForeignOffer()
         } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 15, weight: .medium))
+            Glyph(.close, size: 18)
                 .foregroundStyle(Theme.grey)
                 .frame(width: Theme.minimumTarget, height: Theme.minimumTarget)
         }

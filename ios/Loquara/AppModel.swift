@@ -5,7 +5,7 @@ import os
 
 enum Screen: Hashable {
     case note(Int64)
-    case settings, languages, vocabulary, anywhere
+    case settings, languages, vocabulary, keyboard, notes, privacy, about
 }
 
 /// Holds what the screens and the parts working in the background share.
@@ -25,6 +25,15 @@ final class AppModel {
 
     /// Can be put back for a moment.
     var deletedNote: Note?
+
+    /// A language taken off the list, whose files stay while it can be put back.
+    struct Removal: Equatable {
+        let language: Language
+        let index: Int
+        let wasChosen: Bool
+    }
+
+    private(set) var removal: Removal?
 
     private let state = SharedState.group
     private var observers: [NSObjectProtocol] = []
@@ -101,7 +110,36 @@ final class AppModel {
     }
 
     func download(_ languages: [String]) {
+        if let removal, languages.contains(removal.language.code) { self.removal = nil }
         finishInBackground(packs.add(languages))
+    }
+
+    func removeLanguage(_ code: String) {
+        finishRemoval()
+        guard let index = settings.value.languages.firstIndex(of: code),
+            let language = packs.catalogue.language(code)
+        else { return }
+        removal = Removal(language: language, index: index, wasChosen: settings.value.language == code)
+        packs.remove(code, keepingFiles: true)
+    }
+
+    func undoRemoval() {
+        guard let removal else { return }
+        self.removal = nil
+        settings.update { settings in
+            var languages = settings.languages
+            languages.insert(removal.language.code, at: min(removal.index, languages.count))
+            let chosen = removal.wasChosen ? removal.language.code : settings.language
+            return settings.with(\.languages, languages).with(\.language, chosen)
+        }
+        finishInBackground(packs.downloadMissing())
+    }
+
+    /// The time to take it back is over.
+    func finishRemoval() {
+        guard removal != nil else { return }
+        removal = nil
+        Task { await packs.removeKeptFiles() }
     }
 
     /// Also when the user leaves it early. What they are saying in its last step is not wanted then.

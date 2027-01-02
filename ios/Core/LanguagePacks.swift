@@ -34,6 +34,8 @@ final class LanguagePacks {
     /// One download at a time; the others wait in line.
     private let line = Worker("packs")
     private var cancellations: [String: Cancellation] = [:]
+    /// A removed language whose files stay for now, as it may come back.
+    @ObservationIgnored private var kept: String?
 
     init(core: SpeechCore, settings: SettingsStore) {
         self.core = core
@@ -85,7 +87,8 @@ final class LanguagePacks {
     }
 
     @discardableResult
-    func remove(_ code: String) -> Task<Void, Never> {
+    func remove(_ code: String, keepingFiles: Bool = false) -> Task<Void, Never> {
+        if keepingFiles { kept = code }
         settings.update { $0.withoutLanguage(code) }
         for pack in downloads.keys where !catalogue.isUsed(pack, by: settings.value.languages) {
             cancellations.removeValue(forKey: pack)?.cancel()
@@ -93,6 +96,11 @@ final class LanguagePacks {
             onDownloadChanged(pack, nil)
         }
         return Task { await removeUnused() }
+    }
+
+    func removeKeptFiles() async {
+        kept = nil
+        await removeUnused()
     }
 
     /// Also continues failed or interrupted downloads.
@@ -156,7 +164,8 @@ final class LanguagePacks {
 
     private func removeUnused() async {
         let present = await loadInstalled()
-        let unused = catalogue.unusedPacks(for: settings.value.languages, installed: present)
+        let needed = settings.value.languages + (kept.map { [$0] } ?? [])
+        let unused = catalogue.unusedPacks(for: needed, installed: present)
         // Before the files go, so that adding the language again meanwhile downloads it again.
         installed?.subtract(unused)
         await line.run { [core] in

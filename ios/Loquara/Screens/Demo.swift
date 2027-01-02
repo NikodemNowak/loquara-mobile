@@ -4,7 +4,8 @@
     import Observation
     import QuartzCore
 
-    /// Prepared states for screenshots: `-demo notes`, `recording`, `return`, `play`, `advice`, `paused`,
+    /// Prepared states for screenshots: `-demo pageSettings`, `pageLanguages` and the other pages, `notes`,
+    /// `recording`, `return`, `play`, `advice`, `paused`,
     /// `hours` and `rescued` of a long recording, `discarded`, `onboarding`, `activity` or `activity` with a later
     /// state as in `activityPaused`.
     @MainActor
@@ -29,6 +30,8 @@
         private(set) var isReturning = false
         /// The screen shows what really happens instead of a prepared state.
         private(set) var isReal = false
+        /// Typed into the search of languages.
+        static let query = UserDefaults.standard.string(forKey: "query") ?? ""
 
         private static let isPolish = Bundle.main.preferredLocalizations.first == "pl"
         private static let phrases =
@@ -73,6 +76,7 @@
         private func run(_ name: String) async {
             prepare(isOnboarded: name != "onboarding")
             guard name != "notes", name != "onboarding" else { return }
+            if name.hasPrefix("page") { return showPage(name) }
             try? await Task.sleep(for: .seconds(1.5))
             let start = Date.now
             state = DictationState(phase: .recording, startedAt: start)
@@ -119,6 +123,24 @@
             try? await Task.sleep(for: .milliseconds(200))
             let note = Note(text: TextPieces.join(Self.phrases), createdAt: .now, duration: 7, language: "pl")
             state = DictationState(lastNote: try? AppModel.shared.notes.add(note), isCopied: true)
+        }
+
+        private func showPage(_ name: String) {
+            let app = AppModel.shared
+            switch name {
+            case "pageSettings": app.path = [.settings]
+            case "pageVocabulary": app.path = [.settings, .vocabulary]
+            case "pageKeyboard": app.path = [.settings, .keyboard]
+            case "pageNotes": app.path = [.settings, .notes]
+            case "pagePrivacy": app.path = [.settings, .privacy]
+            case "pageAbout": app.path = [.settings, .about]
+            default:
+                app.path = [.settings, .languages]
+                if name == "pageRemoved" { app.removeLanguage("en") }
+                if name == "pageNoLanguage" { app.settings.update { $0.with(\.languages, []) } }
+                // Really downloads, so that the row shows it.
+                if name == "pageDownloading" { app.download(["de"]) }
+            }
         }
 
         /// As much as somebody says in two hours, and still speaking.

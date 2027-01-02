@@ -108,10 +108,11 @@ private struct Headline: View {
     private var title: String {
         if state.standsByUntil != nil { return state.title }
         return switch state.stage {
-        case .recording where state.isPaused: localized("record_paused")
-        case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
+        case .recording where state.isPaused: localized("record_paused", in: state.language)
+        case .recording:
+            localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening", in: state.language)
         case .transcribing: state.title
-        case .done: localized(state.isCopied ? "record_copied" : "record_finish")
+        case .done: localized(state.isCopied ? "record_copied" : "record_finish", in: state.language)
         default: "Loquara"
         }
     }
@@ -153,7 +154,7 @@ private struct Details: View {
             case .foreignDownloading, .foreignOffline:
                 offer { pill("common_cancel", DeclineForeignLanguageIntent()) }
             case .foreignResume:
-                offer(title: localized("foreign_resume"), detail: "")
+                offer(title: localized("foreign_resume", in: state.language), detail: "")
             case .foreignReading:
                 offer()
             case .foreignDone:
@@ -230,13 +231,13 @@ private struct Details: View {
 
     // The label is a view of its own: with a plain title the language question never appeared at all.
     private func button(_ key: String, _ intent: some LiveActivityIntent, isMain: Bool = false) -> some View {
-        Button(intent: intent) { Text(localized(key)) }
+        Button(intent: intent) { Text(localized(key, in: state.language)) }
             .buttonStyle(PillStyle(isMain: isMain, height: Self.height, fill: Self.quiet, isWide: true))
     }
 
     /// As wide as its word.
     private func pill(_ key: String, _ intent: some LiveActivityIntent, isMain: Bool = false) -> some View {
-        Button(intent: intent) { Text(localized(key)) }
+        Button(intent: intent) { Text(localized(key, in: state.language)) }
             .buttonStyle(PillStyle(isMain: isMain, height: Self.height, fill: Self.quiet))
             .fixedSize()
     }
@@ -291,15 +292,16 @@ private struct CompactStage: View {
 
     var body: some View {
         switch state.effectiveStage(isStale: isStale) {
-        case .recording where state.isPaused: Image(systemName: "pause.fill")
+        case .recording where state.isPaused: Glyph(.pause, size: 18)
         case .recording: Clock(state: state, width: 44).font(.system(size: 14, weight: .semibold))
-        case .transcribing, .foreignReading: Image(systemName: "ellipsis")
-        case .done, .foreignDone: Image(systemName: "checkmark").accessibilityLabel(localized("record_finish"))
-        case .failed, .foreignFailed, .foreignOffline, .foreignResume: Image(systemName: "exclamationmark")
-        case .discarded: Image(systemName: "xmark")
+        case .transcribing, .foreignReading: Glyph(.more, size: 18)
+        case .done, .foreignDone:
+            Glyph(.done, size: 18).accessibilityLabel(localized("record_finish", in: state.language))
+        case .failed, .foreignFailed, .foreignOffline, .foreignResume: Glyph(.alert, size: 18)
+        case .discarded: Glyph(.close, size: 18)
         case .foreignAsk: Text("\(state.code.uppercased())?").font(.system(size: 14, weight: .semibold))
         case .foreignDownloading:
-            Text(localized("foreign_percent", String(Int((state.progress * 100).rounded()))))
+            Text(localized("foreign_percent", String(Int((state.progress * 100).rounded())), in: state.language))
                 .font(.system(size: 14, weight: .semibold))
                 .monospacedDigit()
         }

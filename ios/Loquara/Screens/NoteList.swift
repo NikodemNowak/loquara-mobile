@@ -16,7 +16,11 @@ struct NoteList: View {
                 if isBelowWords {
                     Theme.line.frame(height: 1).padding(.top, 18).padding(.bottom, 8)
                 }
-                ForEach(notes) { NoteRow(note: $0, swiped: $swiped) }
+                // Fades before the gap closes.
+                ForEach(notes) {
+                    NoteRow(note: $0, swiped: $swiped)
+                        .transition(.opacity.animation(.easeOut(duration: 0.1)))
+                }
             }
             .padding(.top, isBelowWords ? 0 : -16)
         } else if !query.isEmpty {
@@ -40,6 +44,7 @@ private struct NoteRow: View {
     private enum Part { case text, delete }
 
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let note: Note
     @Binding var swiped: Int64?
 
@@ -68,8 +73,7 @@ private struct NoteRow: View {
 
     private var deleteButton: some View {
         Button(action: delete) {
-            Image(systemName: "trash")
-                .font(.system(size: 18, weight: .medium))
+            Glyph(.delete, size: 22)
                 .foregroundStyle(Theme.background)
                 .frame(width: 52, height: 52)
                 .background(Theme.text, in: .circle)
@@ -86,7 +90,7 @@ private struct NoteRow: View {
     }
 
     private func delete() {
-        withAnimation(.smooth(duration: 0.3)) { app.delete(note) }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { app.delete(note) }
     }
 
     private var link: some View {

@@ -42,13 +42,15 @@ struct KeyboardGuide: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: scenePhase) { setup.look() }
-        .task {
+        .task(id: scenePhase) {
+            setup.look()
             // The user may be back before iOS has written it down.
-            while !Task.isCancelled {
-                setup.look()
-                try? await Task.sleep(for: .seconds(1))
-            }
+            try? await Task.sleep(for: .seconds(1))
+            setup.look()
+        }
+        // The keyboard tells when it comes up, which is when it finds out that it has full access.
+        .onReceive(NotificationCenter.default.publisher(for: DarwinNotification.keyboardAppeared.name)) { _ in
+            setup.look()
         }
         .animation(.smooth(duration: 0.3), value: setup)
     }
@@ -57,7 +59,7 @@ struct KeyboardGuide: View {
     private var switches: some View {
         VStack(spacing: 0) {
             row(1, localized("onboarding_ios_row_keyboards")) {
-                Image(systemName: "chevron.right").foregroundStyle(Theme.secondaryText)
+                Glyph(.page, size: 18).foregroundStyle(Theme.secondaryText)
             }
             Theme.line.frame(height: 1).padding(.leading, 52)
             row(2, localized("keyboard_name")) { SwitchPicture() }
@@ -81,7 +83,7 @@ struct KeyboardGuide: View {
     private func row(_ number: Int?, _ title: String, @ViewBuilder picture: () -> some View) -> some View {
         HStack(spacing: 14) {
             Group {
-                if let number { Text(String(number)) } else { Image(systemName: "checkmark") }
+                if let number { Text(String(number)) } else { Glyph(.done, size: 16) }
             }
             .font(Theme.labelFont)
             .foregroundStyle(Theme.background)
@@ -108,7 +110,11 @@ struct KeyboardGuide: View {
             // The keyboard would hide what is still to do.
             .onAppear { isTrying = focuses && setup.hadAccess }
         if setup.isDone {
-            Label(localized("onboarding_ios_keyboard_done"), systemImage: "checkmark").font(Theme.labelFont)
+            HStack(spacing: 10) {
+                Glyph(.done)
+                Text(localized("onboarding_ios_keyboard_done"))
+            }
+            .font(Theme.labelFont)
         }
     }
 }

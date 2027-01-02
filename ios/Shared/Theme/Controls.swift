@@ -13,10 +13,11 @@ struct DictateButton: View {
             Circle()
                 .fill(isQuiet ? Theme.cardButton : Theme.text)
                 .overlay {
-                    Image(systemName: phase == .idle ? "mic.fill" : "checkmark")
-                        .font(.system(size: size * 0.39, weight: .semibold))
-                        .foregroundStyle(isQuiet ? Theme.text : Theme.background)
-                        .contentTransition(.symbolEffect(.replace.downUp))
+                    ZStack {
+                        Glyph(.microphone, size: size * 0.46).opacity(phase == .idle ? 1 : 0)
+                        Glyph(.done, size: size * 0.46).opacity(phase == .idle ? 0 : 1)
+                    }
+                    .foregroundStyle(isQuiet ? Theme.text : Theme.background)
                 }
                 .frame(width: size, height: size)
         }

@@ -49,10 +49,10 @@ struct DictationBar: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .animation(.easeInOut(duration: 0.2), value: isCopied)
+            .animation(.easeInOut(duration: 0.12), value: isCopied)
 
             icon("notes_search", action: onSearch) {
-                Image(systemName: "magnifyingglass").font(.system(size: 20))
+                Glyph(.search, size: 22)
             }
             icon("settings_title") {
                 app.path.append(.settings)

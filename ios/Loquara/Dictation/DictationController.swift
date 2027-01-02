@@ -365,6 +365,7 @@ final class DictationController {
 
     func copyOffer() {
         dictation.copyOffer()
+        Task { await activity?.dismissCorrection() }
     }
 
     func undoOffer() {

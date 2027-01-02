@@ -103,7 +103,7 @@ struct ReturnGuide: ViewModifier {
             .fill(Theme.text)
             .frame(width: Self.fingerSize, height: Self.fingerSize)
             .overlay {
-                Image(systemName: "arrow.right")
+                Glyph(.forward, size: 24)
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(Theme.background)
             }

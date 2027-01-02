@@ -167,7 +167,7 @@
 "style_plain" = "Plain";
 "style_message" = "Message";
 "style_list" = "List";
-"standby_ios_title" = "Stay ready";
+"standby_ios_title" = "Keep the microphone ready";
 "standby_ios_body" = "After you dictate from the keyboard, Loquara keeps the microphone open for a while, so the next dictation starts without opening the app. Nothing is recorded in between, and music plays as usual. When off, music gets quieter while you dictate.";
 "standby_ios_off" = "Off";
 "standby_ios_minutes" = "%1$@ min";

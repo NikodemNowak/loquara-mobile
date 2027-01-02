@@ -53,7 +53,10 @@ struct OnboardingView: View {
             title: localized("onboarding_languages_title"),
             text: localized("onboarding_languages_body")
         ) {
-            SearchField(prompt: "languages_search", query: $query)
+            SearchPill(prompt: "languages_search", query: $query).padding(.bottom, 12)
+            if app.packs.catalogue.languages(matching: query).isEmpty {
+                Caption(localized("languages_nothing_found"))
+            }
             LazyVStack(spacing: 0) {
                 ForEach(app.packs.catalogue.languages(matching: query, first: suggested)) {
                     LanguageChoice(language: $0, selected: $selected)
@@ -186,8 +189,7 @@ private struct OnboardingBar: View {
         HStack(spacing: Theme.spacing) {
             if step != .welcome {
                 Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .medium))
+                    Glyph(.back, size: 22)
                         .frame(width: Theme.minimumTarget, height: Theme.minimumTarget, alignment: .leading)
                 }
                 .buttonStyle(PressedStyle())
@@ -319,9 +321,10 @@ private struct LanguageChoice: View {
             }
         } label: {
             LanguageRow(language: language) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 23, weight: .light))
-                    .foregroundStyle(isSelected ? Theme.text : Theme.line)
+                Glyph(.circle, size: 26)
+                    .foregroundStyle(isSelected ? .clear : Theme.line)
+                    .background { if isSelected { Circle().fill(Theme.text).padding(2) } }
+                    .overlay { if isSelected { Glyph(.done, size: 16).foregroundStyle(Theme.background) } }
             }
         }
         .buttonStyle(PressedStyle())

@@ -41,12 +41,9 @@ final class KeyCap: UIView {
         icon.image = nil
     }
 
-    func show(symbol: String, size: CGFloat) {
+    func show(_ sign: Icon, size: CGFloat = 22) {
         label.text = nil
-        icon.image = UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular)
-        )
+        icon.image = sign.image(size: size)
     }
 
     override func layoutSubviews() {

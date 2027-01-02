@@ -393,6 +393,8 @@ final class ForeignOfferTests: XCTestCase {
         dictation.resumeOfferIfNeeded()
         try await wait { dictation.state.foreignOffer?.step == .done }
         XCTAssertEqual(dictation.state.foreignOffer?.needsResume, false)
+        // The Lock Screen shows the words only for a moment, then the app has them.
+        XCTAssertEqual(dictation.state.foreignOffer?.surface, .app)
         XCTAssertEqual(notes.notes.first?.text, "Wieder da.")
         XCTAssertEqual(savedRecordings, 0)
     }

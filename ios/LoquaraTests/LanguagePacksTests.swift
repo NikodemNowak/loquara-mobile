@@ -82,6 +82,21 @@ final class LanguagePacksTests: XCTestCase {
         XCTAssertTrue(packs.isReady("pl"))
     }
 
+    func testFilesOfARemovedLanguageStayWhileItCanComeBack() async {
+        await packs.add(["pl", "en"]).value
+        await packs.remove("en", keepingFiles: true).value
+        XCTAssertEqual(settings.value.languages, ["pl"])
+        XCTAssertEqual(core.installed, ["pl-cs-sk", "en"])
+        await packs.removeKeptFiles()
+        XCTAssertEqual(core.installed, ["pl-cs-sk"])
+    }
+
+    func testSearchIgnoresSpacesAccentsAndCase() {
+        let found = core.catalogue.languages(matching: "  ENG ")
+        XCTAssertTrue(found.contains { $0.code == "en" })
+        XCTAssertEqual(core.catalogue.languages(matching: "qqqq"), [])
+    }
+
     func testOnlyTheChosenLanguageIsUsed() async {
         await packs.add(["pl", "en"]).value
         settings.update { $0.with(\.language, "en") }

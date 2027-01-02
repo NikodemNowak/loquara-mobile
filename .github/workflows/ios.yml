@@ -79,7 +79,7 @@ jobs:
 
   look:
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,7 +108,7 @@ jobs:
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
       - name: App and island
         if: ${{ !inputs.only_real }}
-        timeout-minutes: 8
+        timeout-minutes: 16
         continue-on-error: true
         run: |
           shot() { xcrun simctl io $IPHONE screenshot /tmp/pictures/$1.png; }
@@ -124,7 +124,20 @@ jobs:
               for DEMO in foreignAsk foreignAskLong foreignDownloading foreignOffline foreignReading foreignFailed foreignDone notice; do
                 start "$DEMO" "$LANG" "$LOCALE"; sleep 3.5; shot "$LANG-$LOOK-app-$DEMO"
               done
+              for DEMO in pageSettings pageLanguages pageRemoved pageNoLanguage pageDownloading pageKeyboard pageNotes pagePrivacy pageAbout pageVocabulary; do
+                start "$DEMO" "$LANG" "$LOCALE"; sleep 3.5; shot "$LANG-$LOOK-$DEMO"
+              done
+              start pageLanguages "$LANG" "$LOCALE" -query fr; sleep 3.5; shot "$LANG-$LOOK-pageSearch"
+              start pageLanguages "$LANG" "$LOCALE" -query xyz; sleep 3.5; shot "$LANG-$LOOK-pageNothing"
               if [ "$LOOK" = dark ]; then
+                for DEMO in pageSettings pageLanguages; do
+                  start "$DEMO" "$LANG" "$LOCALE" -width 320; sleep 3.5; shot "$LANG-$DEMO-width-320"
+                  xcrun simctl ui $IPHONE content_size accessibility-large
+                  start "$DEMO" "$LANG" "$LOCALE"; sleep 3.5; shot "$LANG-$DEMO-large-text"
+                  xcrun simctl ui $IPHONE content_size large
+                  start "$DEMO" "$LANG" "$LOCALE" -AppleTextDirection YES -NSForceRightToLeftWritingDirection YES
+                  sleep 3.5; shot "$LANG-$DEMO-rtl"
+                done
                 for WIDTH in 320 360; do
                   start foreignAsk "$LANG" "$LOCALE" -width $WIDTH; sleep 3.5; shot "$LANG-app-width-$WIDTH"
                 done
@@ -180,6 +193,8 @@ jobs:
         run: |
           cat /tmp/pictures/demo.log || true
           xcrun simctl spawn $IPHONE log show --last 15m --style compact --predicate 'process == "Loquara"' > /tmp/pictures/app.log || true
+          # Who draws the Live Activity, and what the system says about it.
+          xcrun simctl spawn $IPHONE log show --last 40m --style compact --predicate '(process == "LoquaraWidget") OR ((process == "chronod" OR process == "liveactivitiesd" OR process == "SpringBoard") AND eventMessage CONTAINS[c] "loquara")' > /tmp/pictures/activity.log || true
           grep -E "Demo:|Loquara\]|keyboard:|app:" /tmp/pictures/app.log | tail -60 | cut -c1-300
           cp ~/Library/Logs/DiagnosticReports/*oquara* /tmp/pictures/ 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

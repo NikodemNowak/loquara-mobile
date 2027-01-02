@@ -12,6 +12,8 @@ final class LiveActivity {
     private static let downloadStaleSeconds: TimeInterval = 25
 
     private var current: Activity<DictationActivity>?
+    /// Shows a corrected text for a moment and takes no more updates.
+    private var correction: Activity<DictationActivity>?
     private var startedAt = Date.now
     private var voice = VoiceWatch()
     private var lastOfferPercent = -1
@@ -119,12 +121,19 @@ final class LiveActivity {
             )
             : nil
         await current.update(mapped, alertConfiguration: alert)
-        // Anyone may see the Lock Screen, so copied words do not stay there.
-        if offer.step == .done, offer.isCopied {
+        // Anyone may see the Lock Screen, so the words stay there no longer than those of any dictation.
+        if offer.step == .done {
             self.current = nil
+            correction = current
             lastOfferStage = nil
             await current.end(mapped, dismissalPolicy: .after(.now + Self.secondsToRead))
         }
+    }
+
+    /// The corrected text was copied from it, so it has nothing more to offer.
+    func dismissCorrection() async {
+        await correction?.end(nil, dismissalPolicy: .immediate)
+        correction = nil
     }
 
     func offerContent(

@@ -979,6 +979,11 @@ final class Dictation {
         offer.text = text
         offer.isCopied = false
         show(offer)
+        // The Lock Screen keeps the words only for a moment, so from now on the app has them.
+        if offer.surface == .liveActivity {
+            offer.surface = .app
+            show(offer)
+        }
     }
 
     /// Shows a prepared offer directly (used by Demo screenshots).

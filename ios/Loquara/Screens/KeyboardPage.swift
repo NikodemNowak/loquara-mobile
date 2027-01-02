@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// How to dictate without opening the app first.
-struct AnywhereView: View {
+/// The keyboard and the other ways to dictate without opening the app first.
+struct KeyboardPage: View {
+    private static let standbyMinutes = [0, 2, 5, 15, 30]
+
+    @Environment(AppModel.self) private var app
     @State private var keyboard = KeyboardSetup()
 
     var body: some View {
-        Page(title: localized("anywhere_title")) {
+        Page(title: localized("settings_keyboard")) {
             GroupTitle("anywhere_keyboard")
             if keyboard.isOn, !keyboard.hadAccess {
                 Caption(localized("onboarding_ios_keyboard_access_body")).padding(.bottom, 16)
@@ -14,6 +17,14 @@ struct AnywhereView: View {
             if !keyboard.isReady {
                 KeyboardSettingsButton().buttonStyle(CapsuleStyle(isMain: false)).padding(.top, 16)
             }
+            ChoiceRow(
+                title: localized("standby_ios_title"),
+                detail: localized("standby_ios_body"),
+                choices: Self.standbyMinutes,
+                name: { $0 == 0 ? localized("standby_ios_off") : localized("standby_ios_minutes", String($0)) },
+                chosen: app.binding(\.standbyMinutes)
+            )
+            .padding(.top, 20)
             GroupTitle("anywhere_ios_action_button")
             ActionButtonSteps()
             if ControlSteps.areAvailable {

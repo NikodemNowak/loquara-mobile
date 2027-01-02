@@ -40,6 +40,8 @@ struct PillStyle: ButtonStyle {
 struct ButtonShares: Layout {
     var shares: [CGFloat] = [1, 1.35]
     var spacing: CGFloat = 8
+    /// One below the other even where they would fit, as with very large text.
+    var isStacked = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
         let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.reduce(spacing, +)
@@ -70,6 +72,7 @@ struct ButtonShares: Layout {
 
     /// Nil when they do not fit in one row.
     private func widths(_ total: CGFloat, _ subviews: Subviews) -> [CGFloat]? {
+        if isStacked { return nil }
         let parts = subviews.indices.map { shares.indices.contains($0) ? shares[$0] : 1 }
         let free = total - spacing * CGFloat(max(0, subviews.count - 1))
         let widths = parts.map { free * $0 / parts.reduce(0, +) }
