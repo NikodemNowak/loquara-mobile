@@ -4,6 +4,11 @@ source tools/arm.sh
 linux=; [ "$(uname)" = Linux ] && linux=1
 rustup component add clippy >/dev/null 2>&1 || true
 cargo clippy -p tinyasr --all-targets --locked -- -D warnings 2>&1 | tail -30
+rustup target add armv7-linux-androideabi wasm32-unknown-unknown >/dev/null 2>&1
+cargo check -q -p tinyasr --lib --locked --target armv7-linux-androideabi
+RUSTFLAGS="-Ctarget-feature=+simd128" cargo check -q -p tinyasr --lib --locked --target wasm32-unknown-unknown
+kernels="sdot"; [ -n "$linux" ] && kernels="i8mm sdot neon scalar f32"
+for k in $kernels; do echo "=== tests $k"; TINYASR_KERNEL=$k cargo test --release --locked -p tinyasr --lib 2>&1 | grep "test result"; done
 build f9ebe58 base
 build HEAD new
 speech pl_pl en_us de_de ar_eg

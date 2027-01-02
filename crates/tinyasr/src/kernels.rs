@@ -547,7 +547,7 @@ pub fn ln(x: f32) -> f32 {
     e as f32 * core::f32::consts::LN_2 + s * p
 }
 
-/// What the aarch64 functions below share: 4 vectors at a time.
+/// What the aarch64 functions below share: several vectors of 4 at a time.
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code, clippy::approx_constant)]
 mod four {
@@ -611,8 +611,7 @@ mod four {
         }
     }
 
-    /// `f` of 4 * LANES values of x after another, in place, up to the last multiple of 16; how many values that was. Six vectors
-    /// are as many as the registers hold with the values of `f`.
+    /// `f` of the values of x, LANES vectors at a time, in place, up to the last multiple of 16; how many values that was.
     #[inline(always)]
     pub fn map(x: &mut [f32], f: impl Fn(V<LANES>) -> V<LANES>) -> usize {
         let go = |c: &mut [f32; 4 * LANES]| {
@@ -638,7 +637,7 @@ mod four {
     }
 }
 
-/// Shared NEON core for `swoosh` (`a=1, b=1`) and `swash` (`a=0.25, b=4, shift=1, c=0.07831542`),
+/// Shared NEON core for `swoosh` (`a=1, b=1`) and `swash` (`a=0.25, b=4, shift=1, c=0.07831542`);
 /// trailing `< 16` values use scalar fallback.
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code, clippy::approx_constant)]
@@ -737,7 +736,7 @@ fn logistic_neon(x: &mut [f32], mul_x: bool) {
 }
 
 /// `taps` (model.rs) for the 64 channels from c0 on, held in registers: out = init + the sum of w * x, multiplied, then
-/// added (not fused), as the portable loop, which a compiler turns into half as many copies between registers again.
+/// added (not fused), as the portable loop, which a compiler turns into half as many instructions again, copies between registers.
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code)]
 #[inline(always)]
@@ -2235,10 +2234,10 @@ fn tile4(rr: usize, int4: bool, a: &[i8], sa: &[f32], w: &[u8], sw: &[f32], k: u
 /// Of every group of `g` values of x: 127 / the largest in size (0 if all are 0) to `inv`, that largest / 127 to `s`. Before any
 /// of a row is turned to int8, as each code waits for its group's: a CPU then sees no further than the next group.
 fn scales(x: &[f32], g: usize, inv: &mut [f32], s: &mut [f32]) {
-    let mut done = 0;
+    let done = if cfg!(target_arch = "aarch64") && g % 16 == 0 { s.len().min(x.len() / g) / 4 * 4 } else { 0 };
     #[cfg(target_arch = "aarch64")]
     #[allow(unsafe_code)]
-    if g % 16 == 0 {
+    if done > 0 {
         use core::arch::aarch64::*;
         for ((x, inv), s) in x.chunks_exact(4 * g).zip(inv.as_chunks_mut::<4>().0).zip(s.as_chunks_mut::<4>().0) {
             // SAFETY: NEON is mandatory on aarch64; 4 groups of whole 16 values, 4 places each in inv and s.
@@ -2258,7 +2257,6 @@ fn scales(x: &[f32], g: usize, inv: &mut [f32], s: &mut [f32]) {
                 vst1q_f32(inv.as_mut_ptr(), vreinterpretq_f32_u32(vandq_u32(some, vcgtzq_f32(max))));
                 vst1q_f32(s.as_mut_ptr(), vdivq_f32(max, top));
             }
-            done += 4;
         }
     }
     for ((x, inv), s) in x.chunks_exact(g).zip(inv).zip(s).skip(done) {
@@ -2641,12 +2639,6 @@ mod neon {
     /// core four times as long.
     const SMALL: usize = 256;
     const START: f32 = 12_582_912.0;
-
-    #[inline(always)]
-    fn zero() -> float32x4_t {
-        // SAFETY: NEON is mandatory on aarch64.
-        unsafe { vdupq_n_f32(0.0) }
-    }
 
     /// From the start of a cache line on: the tiles load two vectors at a time, which costs more across two lines.
     #[repr(align(64))]
