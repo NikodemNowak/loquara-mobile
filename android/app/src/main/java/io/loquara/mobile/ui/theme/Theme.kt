@@ -44,6 +44,9 @@ class Look(val isDark: Boolean, val background: Color, val text: Color, val key:
 
     /** A message above the buttons, and what is on it. */
     val card = if (isDark) Color(0xFF1C2124) else Color.White
+
+    /** Dictating while a white action stands beside it. The light keyboard is as grey as the card button. */
+    val quietAction get() = if (isDark) cardButton else Color(0xFFC8CECE)
     val cardButton = if (isDark) Color(0xFF343A3D) else Color(0xFFE3E8E8)
     val cardText = if (isDark) Color(0xFF969C9E) else Color(0xFF596062)
     val cardEdge = text.copy(alpha = 0.08f)

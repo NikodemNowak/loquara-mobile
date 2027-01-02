@@ -162,7 +162,8 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
     }
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp), Alignment.Center) {
         // The words need the room more than the globe does.
-        val hasGlobe = maxWidth >= NARROW_STRIP && LocalDensity.current.fontScale < LARGE_TEXT
+        var isCramped by remember(title, maxWidth) { mutableStateOf(false) }
+        val hasGlobe = !isCramped && maxWidth >= NARROW_STRIP && LocalDensity.current.fontScale < LARGE_TEXT
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (hasGlobe) {
                 Globe(
@@ -181,15 +182,17 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                     Text(
                         title,
                         style = Theme.headline,
-                        maxLines = if (body == null) 2 else 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        // The globe gives way before the words take a second row.
+                        onTextLayout = { layout -> if (layout.lineCount > 1) isCramped = true }
                     )
                     body?.let {
                         Text(
                             it,
                             style = Theme.caption,
                             color = Theme.look.cardText,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

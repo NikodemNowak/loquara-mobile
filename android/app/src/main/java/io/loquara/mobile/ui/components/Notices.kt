@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -139,27 +140,34 @@ private fun OfferCard(app: LoquaraApp, offer: LanguageOffer, bottom: Dp) {
     val words = offerWords(offer)
     val step = offer.step
     MessageCard(bottom = bottom) {
-        Column(Modifier.padding(start = 14.dp, top = 18.dp, end = 14.dp, bottom = 14.dp)) {
-            // Only a change of state is said aloud, not every percent.
-            Announcement(words.title)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (LocalConfiguration.current.screenWidthDp >= NARROW || LocalDensity.current.fontScale < 1.5f) {
-                    OfferGlobe(offer)
+        Box {
+            Column(Modifier.padding(start = 14.dp, top = 18.dp, end = 14.dp, bottom = 14.dp)) {
+                // Only a change of state is said aloud, not every percent.
+                Announcement(words.title)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (LocalConfiguration.current.screenWidthDp >= NARROW || LocalDensity.current.fontScale < 1.5f) {
+                        OfferGlobe(offer)
+                    }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                        // Room for the closing cross in the corner.
+                        val end = if (step is OfferStep.Done) 32.dp else 0.dp
+                        Text(words.title, Modifier.padding(end = end), style = Theme.headline)
+                        words.body?.let { Text(it, style = Theme.caption, color = Theme.look.cardText) }
+                    }
                 }
-                Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                    Text(words.title, style = Theme.headline)
-                    words.body?.let { Text(it, style = Theme.caption, color = Theme.look.cardText) }
-                }
-                if (step is OfferStep.Done) {
-                    IconAction(
-                        Icons.Rounded.Close,
-                        R.string.common_close,
-                        Modifier.align(Alignment.Top),
-                        onClick = app.dictation::endOffer
-                    )
-                }
+                OfferButtons(app, step)
             }
-            OfferButtons(app, step)
+            if (step is OfferStep.Done) {
+                IconAction(
+                    Icons.Rounded.Close,
+                    R.string.common_close,
+                    Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
+                    onClick = app.dictation::endOffer
+                )
+            }
         }
     }
 }

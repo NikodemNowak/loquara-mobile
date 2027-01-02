@@ -105,7 +105,7 @@ private fun DictateCapsule(
 ) {
     val look = Theme.look
     // Grey while a white action stands beside it.
-    val (fill, sign) = if (isQuiet) look.cardButton to look.text else look.text to look.background
+    val (fill, sign) = if (isQuiet) look.quietAction to look.text else look.text to look.background
     val round by animateFloatAsState(if (isRound) 1f else 0f, tween(260), label = "capsule")
     val busy by animateFloatAsState(if (phase == Phase.Idle) 0f else 1f, tween(260), label = "sign")
     val label = stringResource(phase.label)
