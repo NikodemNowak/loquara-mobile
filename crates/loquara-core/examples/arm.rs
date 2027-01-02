@@ -35,12 +35,16 @@ fn main() {
             #[cfg(prof)]
             (tinyasr::prof::take(), tinyasr::prof::shapes());
             let (t, c, f) = (Instant::now(), cpu(), faults());
+            let mut each = Vec::new();
             for (_, s) in &clips {
+                let t = Instant::now();
                 run(&rec, s, mode, lang);
+                each.push(t.elapsed().as_secs_f64());
             }
             let (wall, cpu) = (t.elapsed().as_secs_f64(), cpu() - c);
             let audio: usize = clips.iter().map(|c| c.1.len()).sum();
             println!("time wall={wall:.4} cpu={cpu:.4} audio={:.2} clock={:.3} peak={:.1} faults={}", audio as f64 / 16e3, clock(), peak(), faults() - f);
+            println!("each {}", each.iter().map(|v| format!("{v:.5}")).collect::<Vec<_>>().join(" "));
             #[cfg(prof)]
             if what == "profile" {
                 profile(wall);

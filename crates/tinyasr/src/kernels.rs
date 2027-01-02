@@ -2092,8 +2092,8 @@ impl Quant {
         #[cfg(target_arch = "aarch64")]
         #[allow(unsafe_code)]
         {
-            // for more than one tile of rows an int4 panel is unpacked once, into the L1 cache (the plain kernels: any panel)
-            let once = self.lay == Lay::Pair || self.int4 && rows > neon::ROWS4;
+            // for more than two tiles of rows an int4 panel is unpacked once, into the L1 cache (the plain kernels: any panel)
+            let once = self.lay == Lay::Pair || self.int4 && rows > 2 * neon::ROWS4;
             let mut u = if once { crate::pool::any_i8(k * 8) } else { Vec::new() };
             self.panels(rows, rows <= neon::TWO && self.lay == Lay::Dot4, jp0, jp1, bias, out, c0, stride, |w, sw, b, two, op, st| {
                 let (q, sa, w, sw, b) = (q.as_ptr(), sa.as_ptr(), w.as_ptr(), sw.as_ptr(), b.as_ptr());
@@ -2143,7 +2143,7 @@ impl Quant {
     fn block_mm(&self, act: &Act, rows: usize, jp0: usize, jp1: usize, bias: &[f32], out: &mut [f32], c0: usize, stride: usize) {
         let (k, g, ng, pairs) = (self.k, self.group, self.k / self.group, rows.div_ceil(2));
         assert!(act.q.len() >= pairs * 2 * k && act.s.len() >= pairs * ng * 4 && g % 16 == 0 && k % g == 0 && k > 0 && self.lay == Lay::Pair);
-        let once = self.int4 && pairs > neon::PAIRS; // as in `block4_neon`
+        let once = self.int4 && pairs > 2 * neon::PAIRS; // as in `block4_neon`
         let mut u = if once { crate::pool::any_i8(k * 8) } else { Vec::new() };
         #[allow(unsafe_code)]
         self.panels(rows, rows == 2, jp0, jp1, bias, out, c0, stride, |w, sw, b, two, op, st| {
@@ -2228,6 +2228,42 @@ fn tile4(rr: usize, int4: bool, a: &[i8], sa: &[f32], w: &[u8], sw: &[f32], k: u
     }
 }
 
+/// Of every group of `g` values of x: 127 / the largest in size (0 if all are 0) to `inv`, that largest / 127 to `s`. Before any
+/// of a row is turned to int8, as each code waits for its group's: a CPU then sees no further than the next group.
+fn scales(x: &[f32], g: usize, inv: &mut [f32], s: &mut [f32]) {
+    let mut done = 0;
+    #[cfg(target_arch = "aarch64")]
+    #[allow(unsafe_code)]
+    if g % 16 == 0 {
+        use core::arch::aarch64::*;
+        for ((x, inv), s) in x.chunks_exact(4 * g).zip(inv.as_chunks_mut::<4>().0).zip(s.as_chunks_mut::<4>().0) {
+            // SAFETY: NEON is mandatory on aarch64; 4 groups of whole 16 values, 4 places each in inv and s.
+            unsafe {
+                let m: [float32x4_t; 4] = core::array::from_fn(|c| {
+                    let mut m = [vdupq_n_f32(0.0); 4];
+                    for x in x[c * g..(c + 1) * g].as_chunks::<16>().0 {
+                        for l in 0..4 {
+                            m[l] = vmaxnmq_f32(m[l], vabsq_f32(vld1q_f32(x.as_ptr().add(4 * l))));
+                        }
+                    }
+                    vmaxnmq_f32(vmaxnmq_f32(m[0], m[1]), vmaxnmq_f32(m[2], m[3]))
+                });
+                let max = vpmaxnmq_f32(vpmaxnmq_f32(m[0], m[1]), vpmaxnmq_f32(m[2], m[3]));
+                let top = vdupq_n_f32(127.0);
+                let some = vreinterpretq_u32_f32(vdivq_f32(top, max));
+                vst1q_f32(inv.as_mut_ptr(), vreinterpretq_f32_u32(vandq_u32(some, vcgtzq_f32(max))));
+                vst1q_f32(s.as_mut_ptr(), vdivq_f32(max, top));
+            }
+            done += 4;
+        }
+    }
+    for ((x, inv), s) in x.chunks_exact(g).zip(inv).zip(s).skip(done) {
+        let max = absmax(x);
+        *inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+        *s = max / 127.0;
+    }
+}
+
 /// Rows of `a` (k each) -> int8 per `g` values, interleaved in row pairs; lane scales in the order of the kernel's
 /// 2 x 2 blocks (MMLA_LANES).
 fn pack_act(a: &[f32], m: usize, k: usize, g: usize) -> Act {
@@ -2235,18 +2271,18 @@ fn pack_act(a: &[f32], m: usize, k: usize, g: usize) -> Act {
     let ng = k / g;
     let mut q = if m % 2 == 0 { crate::pool::any_i8(pairs * 2 * k) } else { crate::pool::zeros_i8(pairs * 2 * k) };
     let mut s = if m % 2 == 0 { crate::pool::any(pairs * ng * 4) } else { crate::pool::zeros(pairs * ng * 4) };
+    // of both rows: 127 / the group's largest, the group's scale
+    let (mut inv, mut sc) = (crate::pool::any(2 * ng), crate::pool::any(2 * ng));
     for p in 0..pairs {
         let r0 = 2 * p;
         let dst = &mut q[p * 2 * k..(p + 1) * 2 * k];
+        scales(&a[r0 * k..m.min(r0 + 2) * k], g, &mut inv, &mut sc);
         if r0 + 1 < m {
             let r1 = r0 + 1;
             for c in 0..ng {
                 let x0 = &a[r0 * k + c * g..r0 * k + (c + 1) * g];
                 let x1 = &a[r1 * k + c * g..r1 * k + (c + 1) * g];
-                let max0 = absmax(x0);
-                let max1 = absmax(x1);
-                let inv0 = if max0 > 0.0 { 127.0 / max0 } else { 0.0 };
-                let inv1 = if max1 > 0.0 { 127.0 / max1 } else { 0.0 };
+                let (inv0, inv1) = (inv[c], inv[ng + c]);
                 #[cfg(target_arch = "aarch64")]
                 quant_pair(x0, inv0, x1, inv1, &mut dst[c * g * 2..(c + 1) * g * 2]);
                 #[cfg(not(target_arch = "aarch64"))]
@@ -2257,7 +2293,7 @@ fn pack_act(a: &[f32], m: usize, k: usize, g: usize) -> Act {
                     quant8(&x1[st * 8..st * 8 + 8], inv1, d1);
                 }
                 let sv = &mut s[(p * ng + c) * 4..(p * ng + c + 1) * 4];
-                let (s0, s1) = (max0 / 127.0, max1 / 127.0);
+                let (s0, s1) = (sc[c], sc[ng + c]);
                 sv[0] = s0;
                 sv[1] = s0;
                 sv[2] = s1;
@@ -2266,19 +2302,18 @@ fn pack_act(a: &[f32], m: usize, k: usize, g: usize) -> Act {
         } else {
             for c in 0..ng {
                 let x = &a[r0 * k + c * g..r0 * k + (c + 1) * g];
-                let max = absmax(x);
-                let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
                 for st in 0..g / 8 {
                     let o = (c * g / 8 + st) * 16;
-                    quant8(&x[st * 8..st * 8 + 8], inv, &mut dst[o..o + 8]);
+                    quant8(&x[st * 8..st * 8 + 8], inv[c], &mut dst[o..o + 8]);
                 }
                 let sv = &mut s[(p * ng + c) * 4..(p * ng + c + 1) * 4];
-                let s0 = max / 127.0;
-                sv[0] = s0;
-                sv[1] = s0;
+                sv[0] = sc[c];
+                sv[1] = sc[c];
             }
         }
     }
+    crate::pool::give(inv);
+    crate::pool::give(sc);
     Act { q, s }
 }
 
@@ -2288,24 +2323,21 @@ pub fn pack_rows(a: &[f32], m: usize, k: usize, g: usize) -> (Vec<i8>, Vec<f32>)
     let ng = k / g;
     let mut q = crate::pool::any_i8(m * k);
     let mut s = crate::pool::any(m * ng);
+    let mut inv = crate::pool::any(ng);
     for r in 0..m {
-        for c in 0..ng {
+        scales(&a[r * k..(r + 1) * k], g, &mut inv, &mut s[r * ng..(r + 1) * ng]);
+        for (c, &inv) in inv.iter().enumerate() {
             let x = &a[r * k + c * g..r * k + (c + 1) * g];
-            let max = absmax(x);
-            let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
             #[cfg(target_arch = "aarch64")]
-            {
-                let dst = &mut q[r * k + c * g..r * k + (c + 1) * g];
-                quant_row(x, inv, dst);
-            }
+            quant_row(x, inv, &mut q[r * k + c * g..r * k + (c + 1) * g]);
             #[cfg(not(target_arch = "aarch64"))]
             for st in 0..g / 8 {
                 let o = r * k + c * g + st * 8;
                 quant8(&x[st * 8..st * 8 + 8], inv, &mut q[o..o + 8]);
             }
-            s[r * ng + c] = max / 127.0;
         }
     }
+    crate::pool::give(inv);
     (q, s)
 }
 
