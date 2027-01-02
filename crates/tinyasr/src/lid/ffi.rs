@@ -255,16 +255,27 @@ pub unsafe extern "C" fn tinylid_detect(
     1
 }
 
+/// Floats in the fixed C log-mel buffer: 80 mels x 3000 frames (tinylid.h).
+const LOG_MEL_MELS: usize = 80;
+const LOG_MEL_FLOATS: usize = LOG_MEL_MELS * 3000;
+
 /// Whisper log-mel (n_mels x 3000, channel-major) of the first 30 s, for running Ear-style models.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinylid_log_mel(h: *const Handle, audio: *const f32, n: usize, sample_rate: u32, out: *mut f32) -> i32 {
     let Some(h) = (unsafe { h.as_ref() }) else { return -1 };
-    if audio.is_null() || out.is_null() || !(sample_rate == crate::lid::SAMPLE_RATE || crate::lid::RATES.contains(&sample_rate)) {
+    if audio.is_null()
+        || out.is_null()
+        || h.model.n_mels() != LOG_MEL_MELS
+        || !(sample_rate == crate::lid::SAMPLE_RATE || crate::lid::RATES.contains(&sample_rate))
+    {
         return -1;
     }
     let audio = unsafe { core::slice::from_raw_parts(audio, n) };
     let audio = crate::lid::resample(crate::lid::first_30s(audio, sample_rate), sample_rate, crate::lid::SAMPLE_RATE);
     let mel = h.model.log_mel_30s(&audio);
+    if mel.len() != LOG_MEL_FLOATS {
+        return -1;
+    }
     unsafe { core::slice::from_raw_parts_mut(out, mel.len()) }.copy_from_slice(&mel);
     0
 }

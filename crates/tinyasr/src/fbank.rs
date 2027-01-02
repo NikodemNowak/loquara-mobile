@@ -91,6 +91,9 @@ impl Fbank {
                 *v = x[s as usize - off];
             }
         }
+        for v in &mut w {
+            *v = if v.is_finite() { v.clamp(-1e6, 1e6) } else { 0.0 };
+        }
         let mean = w.iter().sum::<f32>() / LEN as f32;
         w.iter_mut().for_each(|v| *v -= mean);
         for j in (1..LEN).rev() {

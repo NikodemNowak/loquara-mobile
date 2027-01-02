@@ -626,6 +626,9 @@ impl Model {
                         *v = audio[i.clamp(0, last) as usize];
                     }
                 }
+                for v in &mut win {
+                    *v = if v.is_finite() { v.clamp(-1e6, 1e6) } else { 0.0 };
+                }
                 self.fft.power(&win, prow);
             }
         });
@@ -643,6 +646,12 @@ impl Model {
             *v = (v.max(max - 8.0) + 4.0) / 4.0;
         }
         mel
+    }
+
+    /// Number of mel bins this model computes.
+    #[cfg(feature = "c-api")]
+    pub(crate) fn n_mels(&self) -> usize {
+        self.n_mels
     }
 
     fn classify(&self, mel: &[f32], frames: usize, valid: usize) -> Vec<f32> {
@@ -925,11 +934,16 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     }
     let g = gcd(from as u64, to as u64);
     let (up, down) = ((to as u64 / g) as usize, (from as u64 / g) as usize);
+    let out_len = (input.len() as u64 * up as u64 / down as u64) as usize;
+    if out_len == 0 {
+        return Vec::new();
+    }
     let cutoff = (to as f64 / from as f64).min(1.0); // relative to the input Nyquist
     let half = (16.0 / cutoff).ceil() as usize; // taps per side, in input samples
     let taps = 2 * half;
     // table[phase][j]: weight of input sample (c - half + 1 + j) for output position c + phase/up
-    let phases = up.min(4096);
+    // Cap the table to <= 256 KiB (f32) so coprime/extreme ratios cannot allocate megabytes (#238/#239).
+    let phases = up.min(4096).min((256 * 1024 / 4) / taps.max(1)).max(1);
     let mut table = vec![0f32; phases * taps];
     for (ph, row) in table.chunks_exact_mut(taps).enumerate() {
         let frac = ph as f64 / phases as f64;
@@ -947,7 +961,6 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
             *r = (w / norm) as f32;
         }
     }
-    let out_len = (input.len() as u64 * up as u64 / down as u64) as usize;
     let mut out = Vec::with_capacity(out_len);
     for o in 0..out_len {
         let pos = o as u64 * down as u64; // in units of 1/up input samples
@@ -969,7 +982,7 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
             }
             if norm.abs() > 1e-9 { acc / norm } else { 0.0 }
         };
-        out.push(acc);
+        out.push(if acc.is_finite() { acc.clamp(-1e6, 1e6) } else { 0.0 });
     }
     out
 }
@@ -1020,12 +1033,20 @@ fn renamed(code: &str) -> &str {
     }
 }
 
+/// Case-insensitive language code equality treating `_` and `-` as equivalent (matches `one_lang` and `INTEGRATION.md`).
+fn same_code(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes().zip(b.bytes()).all(|(a, b)| {
+            a.eq_ignore_ascii_case(&b) || (matches!(a, b'-' | b'_') && matches!(b, b'-' | b'_'))
+        })
+}
+
 /// `allowed` names model language `lang`: the same code, its base ("ku" allows "ku-Sorani"), or a variant of it
-/// ("uz-Cyrl" allows "uz"); case-insensitively.
+/// ("uz-Cyrl" allows "uz"); case-insensitively, with `_` equal to `-`.
 fn allows(allowed: &str, lang: &str) -> bool {
-    allowed.eq_ignore_ascii_case(lang)
-        || base(allowed).eq_ignore_ascii_case(lang)
-        || (base(allowed).len() == allowed.len() && allowed.eq_ignore_ascii_case(base(lang)))
+    same_code(allowed, lang)
+        || same_code(base(allowed), lang)
+        || (base(allowed).len() == allowed.len() && same_code(allowed, base(lang)))
 }
 
 fn restrict_probs(langs: &[String], sisters: &[Vec<usize>], probs: &[f32], allowed: &[&str]) -> Vec<f32> {
