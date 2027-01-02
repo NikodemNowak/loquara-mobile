@@ -4,32 +4,25 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,7 +34,9 @@ import io.loquara.mobile.dictation.DictationState
 import io.loquara.mobile.dictation.LanguageOffer
 import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.OfferSurface
+import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.ui.NoteActions
+import io.loquara.mobile.ui.light.Globe
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
 
@@ -53,18 +48,21 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
     val packs by app.packs.state.collectAsStateWithLifecycle()
     val deleted = actions.deleted
     val offer = state.offer?.takeIf { it.surface == OfferSurface.App }
+    // A question and an outcome come before passing words, a job that runs by itself comes after them.
+    val isWaitingForUser = offer?.step.let { it == OfferStep.Asking || it == OfferStep.Failed || it is OfferStep.Done }
+    // Keep buttons clear of Android 13+'s clipboard preview without moving them under a finger later.
+    val bottom = if (state.isCopied && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) 64.dp else 12.dp
     val download = settings.languages.firstNotNullOfOrNull { app.packs.downloadOf(it, packs) }
     when {
         // Goes by itself, the error does not.
-        state.canRestore -> Notice(stringResource(R.string.record_discarded)) {
-            TextAction(stringResource(R.string.record_restore), Modifier.padding(end = 14.dp)) {
-                DictationService.restore(context)
-            }
+        state.canRestore -> CompactCard(stringResource(R.string.record_discarded), bottom) {
+            CardButton(stringResource(R.string.record_restore), height = 40.dp) { DictationService.restore(context) }
         }
 
-        offer != null -> OfferNotice(app, offer, hasClipboardPreview = state.isCopied)
+        offer != null && isWaitingForUser -> OfferCard(app, offer, bottom)
 
         state.error != null -> ErrorNotice(app, state.error, onAddLanguage)
+
         state.ending != null -> PassingNotice(app, stringResource(state.ending.message))
 
         deleted != null -> {
@@ -72,25 +70,22 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
                 delay(UNDO_MS)
                 actions.forgetDeleted()
             }
-            Notice(stringResource(R.string.notes_deleted)) {
-                TextAction(
-                    stringResource(R.string.common_undo),
-                    Modifier.padding(end = 14.dp),
-                    actions::restore
-                )
+            CompactCard(stringResource(R.string.notes_deleted), bottom) {
+                CardButton(stringResource(R.string.common_undo), height = 40.dp, onClick = actions::restore)
             }
         }
 
         state.hasRescued -> PassingNotice(app, stringResource(R.string.record_rescued))
 
-        state.isRescuing -> Notice(stringResource(R.string.record_rescuing)) {}
+        state.isRescuing -> CompactCard(stringResource(R.string.record_rescuing), bottom) {}
 
-        download != null -> Column(
-            Modifier.fillMaxWidth().padding(horizontal = Theme.margin).padding(bottom = 16.dp),
-            Arrangement.spacedBy(8.dp)
-        ) {
-            Text(stringResource(R.string.languages_preparing), style = Theme.caption)
-            DownloadStatus(download, app.packs::downloadMissing)
+        offer != null -> OfferCard(app, offer, bottom)
+
+        download != null -> MessageCard(bottom = bottom) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.languages_preparing), style = Theme.label)
+                DownloadStatus(download, app.packs::downloadMissing)
+            }
         }
     }
 }
@@ -98,14 +93,17 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
 @Composable
 private fun ErrorNotice(app: LoquaraApp, error: DictationError, onAddLanguage: () -> Unit) {
     val context = LocalContext.current
-    Notice(stringResource(error.message)) {
+    CompactCard(stringResource(error.message)) {
         when (error) {
-            DictationError.MicrophoneDenied -> TextAction(stringResource(R.string.common_open_settings)) {
+            DictationError.MicrophoneDenied -> CardButton(
+                stringResource(R.string.common_open_settings),
+                height = 40.dp
+            ) {
                 app.dictation.dismiss()
                 openAppSettings(context)
             }
 
-            DictationError.NoLanguage -> TextAction(stringResource(R.string.languages_title)) {
+            DictationError.NoLanguage -> CardButton(stringResource(R.string.languages_title), height = 40.dp) {
                 app.dictation.dismiss()
                 onAddLanguage()
             }
@@ -118,25 +116,8 @@ private fun ErrorNotice(app: LoquaraApp, error: DictationError, onAddLanguage: (
 
 /** Stays until the user has seen it. */
 @Composable
-private fun PassingNotice(app: LoquaraApp, text: String) = Notice(text) {
+private fun PassingNotice(app: LoquaraApp, text: String) = CompactCard(text) {
     IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::dismiss)
-}
-
-@Composable
-private fun Notice(text: String, actions: @Composable () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            // A long one stands above the soft edge of the page, which hides the words only further down.
-            .bottomFade(28.dp, below = 48.dp)
-            .padding(start = Theme.margin, top = 28.dp, end = Theme.margin - 14.dp, bottom = 16.dp)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Announcement(text)
-        Text(text, Modifier.weight(1f).padding(end = 16.dp), style = Theme.caption)
-        actions()
-    }
 }
 
 /** Tells a screen reader about something new, where a live region would only tell about changes. */
@@ -152,125 +133,80 @@ fun openAppSettings(context: Context) = context.startActivity(
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The question about a language, its download, and what came of it. */
 @Composable
-private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPreview: Boolean) {
-    // Keep the offer clear of Android 13+'s bottom-left clipboard preview without moving it under a finger later.
-    val extraBottom = remember(offer.code) {
-        if (hasClipboardPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) 64.dp else 12.dp
-    }
-    LaunchedEffect(offer.code, offer.step) {
-        if (offer.step is OfferStep.Asking || offer.step is OfferStep.Done) {
-            delay(OFFER_MS)
-            app.dictation.endOffer()
-        }
-    }
-    when (val step = offer.step) {
-        OfferStep.Asking -> {
-            val heard = stringResource(R.string.foreign_question, offer.languageName)
-            val addLabel = if (offer.downloadBytes > 0) {
-                stringResource(R.string.foreign_add_size, offer.downloadMegabytes)
-            } else {
-                stringResource(R.string.foreign_add)
-            }
-            val look = Theme.look
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .bottomFade(28.dp, below = 48.dp + extraBottom)
-                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = extraBottom),
-                Arrangement.spacedBy(10.dp)
-            ) {
-                Announcement(heard)
-                Text(heard, style = Theme.caption)
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TextAction(stringResource(R.string.foreign_not_now), onClick = app.dictation::declineOffer)
-                    Box(
-                        Modifier
-                            .pressable(onClick = app.dictation::acceptOffer)
-                            .clip(CircleShape)
-                            .background(look.text)
-                            .heightIn(min = 48.dp)
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        Alignment.Center
-                    ) { Text(addLabel, style = Theme.label, color = look.background, maxLines = 1) }
+private fun OfferCard(app: LoquaraApp, offer: LanguageOffer, bottom: Dp) {
+    val words = offerWords(offer)
+    val step = offer.step
+    MessageCard(bottom = bottom) {
+        Column(Modifier.padding(start = 14.dp, top = 18.dp, end = 14.dp, bottom = 14.dp)) {
+            // Only a change of state is said aloud, not every percent.
+            Announcement(words.title)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (LocalConfiguration.current.screenWidthDp >= NARROW || LocalDensity.current.fontScale < 1.5f) {
+                    OfferGlobe(offer)
                 }
-            }
-        }
-
-        is OfferStep.Downloading -> {
-            val look = Theme.look
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .bottomFade(28.dp, below = 48.dp + extraBottom)
-                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = extraBottom),
-                Arrangement.spacedBy(6.dp)
-            ) {
-                val failure = step.failure
-                if (failure != null) {
-                    val text = stringResource(failure.message)
-                    Announcement(text)
-                    Text(text, style = Theme.caption)
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End)
-                    ) {
-                        TextAction(stringResource(R.string.common_cancel), onClick = app.dictation::declineOffer)
-                        TextAction(stringResource(R.string.common_try_again), onClick = app.dictation::retryOffer)
-                    }
-                } else {
-                    val status = step.percent?.let { stringResource(R.string.foreign_downloading, offer.languageName) }
-                        ?: stringResource(R.string.languages_waiting)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(status, Modifier.weight(1f).padding(end = 16.dp), style = Theme.caption)
-                        TextAction(stringResource(R.string.common_cancel), onClick = app.dictation::declineOffer)
-                    }
-                    val fraction = (step.percent ?: 0) / 100f
-                    Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.line)) {
-                        Box(Modifier.fillMaxWidth(fraction).height(1.5.dp).background(look.text))
-                    }
+                Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                    Text(words.title, style = Theme.headline)
+                    words.body?.let { Text(it, style = Theme.caption, color = Theme.look.cardText) }
                 }
-            }
-        }
-
-        OfferStep.Reading -> Notice(stringResource(R.string.foreign_reading)) {}
-
-        is OfferStep.Done -> {
-            val title = stringResource(R.string.foreign_done)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .bottomFade(28.dp, below = 48.dp)
-                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin - 14.dp, bottom = 16.dp)
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Announcement(title)
-                Column(Modifier.weight(1f).padding(end = 16.dp), Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = Theme.caption)
-                    Text(
-                        step.text,
-                        style = Theme.caption,
-                        color = Theme.look.secondaryText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                if (step is OfferStep.Done) {
+                    IconAction(
+                        Icons.Rounded.Close,
+                        R.string.common_close,
+                        Modifier.align(Alignment.Top),
+                        onClick = app.dictation::endOffer
                     )
                 }
-                TextAction(
-                    stringResource(R.string.common_copy),
-                    Modifier.padding(end = 6.dp),
-                    onClick = app.dictation::copyOffer
-                )
-                IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::endOffer)
             }
+            OfferButtons(app, step)
         }
     }
 }
 
+@Composable
+private fun OfferGlobe(offer: LanguageOffer) {
+    val step = offer.step
+    Globe(
+        60.dp,
+        progress = (step as? OfferStep.Downloading)?.let { (it.percent ?: 0) / 100f },
+        isColourless = (step as? OfferStep.Downloading)?.failure != null,
+        isGreeting = step == OfferStep.Asking,
+        isReading = step == OfferStep.Reading
+    )
+}
+
+@Composable
+private fun OfferButtons(app: LoquaraApp, step: OfferStep) {
+    val dictation = app.dictation
+    val cancel: @Composable (Modifier) -> Unit = {
+        CardButton(stringResource(R.string.common_cancel), it, onClick = dictation::declineOffer)
+    }
+    val tryAgain: @Composable (Modifier) -> Unit = {
+        CardButton(stringResource(R.string.common_try_again), it, isMain = true, onClick = dictation::retryOffer)
+    }
+    when (step) {
+        OfferStep.Asking -> CardButtons(
+            { CardButton(stringResource(R.string.foreign_no), it, onClick = dictation::declineOffer) },
+            { CardButton(stringResource(R.string.foreign_yes), it, isMain = true, onClick = dictation::acceptOffer) }
+        )
+
+        is OfferStep.Downloading -> CardButtons(
+            cancel,
+            // Without a connection it goes on by itself.
+            tryAgain.takeIf { step.failure != null && step.failure != DownloadFailure.Network }
+        )
+
+        OfferStep.Reading -> Unit
+
+        OfferStep.Failed -> CardButtons(cancel, tryAgain)
+
+        is OfferStep.Done -> CardButtons(
+            { CardButton(stringResource(R.string.common_undo), it, onClick = dictation::undoOffer) },
+            { CardButton(stringResource(R.string.common_copy), it, isMain = true, onClick = dictation::copyOffer) }
+        )
+    }
+}
+
 private const val UNDO_MS = 6_000L
-private const val OFFER_MS = 15_000L
+private const val NARROW = 340

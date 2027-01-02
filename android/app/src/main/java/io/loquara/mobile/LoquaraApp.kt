@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PersistableBundle
 import io.loquara.mobile.dictation.Dictation
@@ -51,7 +53,8 @@ open class LoquaraApp : Application() {
             notes,
             recordings,
             { if (introduction.step != Step.Trial) copyByItself(it) },
-            background
+            background,
+            isOnMobileData = ::isOnMobileData
         )
     }
     val introduction by lazy {
@@ -73,10 +76,18 @@ open class LoquaraApp : Application() {
         packs.downloadMissing()
         watchConnection(this) { packs.onConnected() }
         background.launch { packs.state.collect { dictation.onPacksChanged(it) } }
+        background.launch { dictation.resume() }
+        // An accepted job waits until nobody dictates.
+        background.launch {
+            dictation.state.map { it.phase }.distinctUntilChanged().collect { dictation.advance() }
+        }
         background.launch {
             var showingNotificationOffer = false
             dictation.state
-                .map { it.offer?.takeIf { offer -> offer.surface == OfferSurface.Notification } }
+                // While the user dictates, that notification belongs to the dictation.
+                .map {
+                    it.offer?.takeIf { offer -> offer.surface == OfferSurface.Notification && it.phase == Phase.Idle }
+                }
                 .distinctUntilChanged()
                 .collect { offer ->
                     if (offer != null) {
@@ -104,6 +115,12 @@ open class LoquaraApp : Application() {
         val clip = ClipData.newPlainText("Loquara", text)
         clip.description.extras = PersistableBundle().apply { putBoolean(IS_SENSITIVE, true) }
         clipboard.setPrimaryClip(clip)
+    }
+
+    private fun isOnMobileData(): Boolean {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        return connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
     }
 
     private val clipboard get() = getSystemService(ClipboardManager::class.java)

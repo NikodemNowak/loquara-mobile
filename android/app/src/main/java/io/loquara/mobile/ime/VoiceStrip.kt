@@ -49,7 +49,13 @@ import io.loquara.mobile.ui.theme.Theme
  * threw it away. So a second tap on the cross does not start the next dictation.
  */
 @Composable
-fun VoiceStrip(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions, modifier: Modifier = Modifier) {
+fun VoiceStrip(
+    app: LoquaraApp,
+    isPassword: Boolean,
+    actions: KeyboardActions,
+    modifier: Modifier = Modifier,
+    isQuiet: Boolean = false
+) {
     val context = LocalContext.current
     val state by app.dictation.state.collectAsStateWithLifecycle()
     val isRecording = state.phase == Phase.Recording
@@ -74,7 +80,8 @@ fun VoiceStrip(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions, m
             isEnabled = isRecording || state.phase == Phase.Idle && !isPassword,
             isRound = state.phase != Phase.Idle || state.canRestore,
             Modifier.align(Alignment.CenterEnd),
-            actions.onDictate
+            actions.onDictate,
+            isQuiet && state.phase == Phase.Idle && !state.canRestore
         )
     }
 }
@@ -93,9 +100,12 @@ private fun DictateCapsule(
     isEnabled: Boolean,
     isRound: Boolean,
     modifier: Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    isQuiet: Boolean
 ) {
     val look = Theme.look
+    // Grey while a white action stands beside it.
+    val (fill, sign) = if (isQuiet) look.cardButton to look.text else look.text to look.background
     val round by animateFloatAsState(if (isRound) 1f else 0f, tween(260), label = "capsule")
     val busy by animateFloatAsState(if (phase == Phase.Idle) 0f else 1f, tween(260), label = "sign")
     val label = stringResource(phase.label)
@@ -111,7 +121,7 @@ private fun DictateCapsule(
             // Not beside the words below: a reader would get the label as a separate node that never changes.
             .clearAndSetSemantics { contentDescription = label }
             .alpha(if (isEnabled) 1f else 0.4f)
-            .background(look.text, CircleShape),
+            .background(fill, CircleShape),
         Alignment.Center
     ) {
         Row(
@@ -119,12 +129,12 @@ private fun DictateCapsule(
             Modifier.fillMaxHeight().graphicsLayer { alpha = 1 - 2 * round },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Mic, null, Modifier.size(24.dp), tint = look.background)
+            Icon(Icons.Rounded.Mic, null, Modifier.size(24.dp), tint = sign)
             Text(
                 stringResource(R.string.record_start),
                 Modifier.padding(start = 8.dp, end = 6.dp),
                 style = Theme.label,
-                color = look.background,
+                color = sign,
                 maxLines = 1,
                 softWrap = false
             )
@@ -133,13 +143,13 @@ private fun DictateCapsule(
             Icons.Rounded.Mic,
             null,
             Modifier.size(26.dp).graphicsLayer { alpha = (2 * round - 1) * (1 - 2 * busy) },
-            tint = look.background
+            tint = sign
         )
         Icon(
             Icons.Rounded.Check,
             null,
             Modifier.size(26.dp).graphicsLayer { alpha = 2 * busy - 1 },
-            tint = look.background
+            tint = sign
         )
     }
 }

@@ -42,6 +42,12 @@ class Look(val isDark: Boolean, val background: Color, val text: Color, val key:
     val line = text.copy(alpha = 0.2f)
     val fill = text.copy(alpha = 0.12f)
 
+    /** A message above the buttons, and what is on it. */
+    val card = if (isDark) Color(0xFF1C2124) else Color.White
+    val cardButton = if (isDark) Color(0xFF343A3D) else Color(0xFFE3E8E8)
+    val cardText = if (isDark) Color(0xFF969C9E) else Color(0xFF596062)
+    val cardEdge = text.copy(alpha = 0.08f)
+
     /** For menus and dialogs, which float above the page. */
     val raised = if (isDark) lerp(background, text, 0.1f) else Color.White
 }

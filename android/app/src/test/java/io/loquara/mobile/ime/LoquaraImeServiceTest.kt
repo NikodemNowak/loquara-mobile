@@ -13,6 +13,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import androidx.test.core.app.ApplicationProvider
 import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.speech.Transcript
@@ -243,7 +244,7 @@ class LoquaraImeServiceTest {
     }
 
     @Test
-    fun `hiding the keyboard dismisses an open keyboard offer`() {
+    fun `hiding the keyboard keeps an open question`() {
         app.settings.update { it.copy(onboarded = true) }
         val take = app.dictation.onRecordingStarted(startedAt = 1, surface = OfferSurface.Keyboard)
         take.recording.append(ShortArray(4 * 16_000) { 1_000 })
@@ -254,7 +255,7 @@ class LoquaraImeServiceTest {
         assertEquals(OfferSurface.Keyboard, state.offer!!.surface)
 
         hide()
-        assertEquals(null, state.offer)
+        assertEquals(OfferStep.Asking, state.offer!!.step)
     }
 
     @Test

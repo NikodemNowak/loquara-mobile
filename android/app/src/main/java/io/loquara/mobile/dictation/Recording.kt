@@ -204,6 +204,17 @@ class Recording internal constructor(private val sound: File, private val folder
     /** A recording kept only for a language offer must be deleted on the next start, never rescued as a note. */
     fun setOffer(isOffer: Boolean) = mark(OFFER, isOffer, closeBefore = isOffer)
 
+    /** The accepted job of writing this sound down again, which goes on after the app was closed. */
+    fun setJob(job: JSONObject) {
+        closeFile()
+        try {
+            File(sound.path + JOB).writeText(job.toString())
+            File(sound.path + OFFER).delete()
+        } catch (e: IOException) {
+            Log.w("Loquara", "A job is not saved", e)
+        }
+    }
+
     private fun mark(suffix: String, isOn: Boolean, closeBefore: Boolean) {
         if (closeBefore) closeFile()
         val mark = File(sound.path + suffix)
@@ -236,6 +247,7 @@ class Recording internal constructor(private val sound: File, private val folder
         private const val JOURNAL = ".journal"
         private const val DISCARDED = ".discarded"
         private const val OFFER = ".offer"
+        private const val JOB = ".job"
         private const val SAMPLE_BYTES = 2
         private const val MAX_TRIES = 2
         private const val SHORT_PATIENCE_MS = 60 * 1000L
@@ -252,12 +264,23 @@ class Recording internal constructor(private val sound: File, private val folder
 
         internal fun isOffer(sound: File) = File(sound.path + OFFER).exists()
 
+        internal fun isJob(sound: File) = File(sound.path + JOB).exists()
+
+        internal fun jobOf(sound: File): JSONObject? = try {
+            JSONObject(File(sound.path + JOB).readText())
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        }
+
         internal fun remove(sound: File) {
             File(sound.path.removeSuffix(SOUND) + JOURNAL).delete()
             // Last, because they say that the sound is not wanted.
             if (sound.delete() || !sound.exists()) {
                 File(sound.path + DISCARDED).delete()
                 File(sound.path + OFFER).delete()
+                File(sound.path + JOB).delete()
             }
         }
     }
@@ -294,6 +317,8 @@ class RecordingFolder(
                 Recording.remove(sound)
                 continue
             }
+            // Taken up by takeJob, never a note of its own.
+            if (Recording.isJob(sound)) continue
             val recording = Recording(sound, this)
             if (recording.isForgotten(now)) {
                 Recording.remove(sound)
@@ -302,6 +327,22 @@ class RecordingFolder(
             if (!isWanted(recording)) continue
             used += sound
             return recording
+        }
+        return null
+    }
+
+    /** Opens the recording of a job accepted after [notBefore]. Older ones are deleted. */
+    @Synchronized
+    fun takeJob(notBefore: Long): Pair<Recording, JSONObject>? {
+        for (sound in unused().filter(Recording::isJob)) {
+            val job = Recording.jobOf(sound)
+            val isOld = job != null && job.optLong("at") < notBefore
+            if (job == null || isOld || !sound.exists() || Recording.isDiscarded(sound)) {
+                Recording.remove(sound)
+                continue
+            }
+            used += sound
+            return Recording(sound, this) to job
         }
         return null
     }

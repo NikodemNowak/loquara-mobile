@@ -163,7 +163,7 @@ class DictationEndToEndTest {
         assertEquals("de", app.dictation.state.value.offer!!.code)
         val heard = device.wait(Until.findObject(By.textContains("German")), WAIT_MS)
         val add = device.wait(Until.findObject(By.textStartsWith("Add")), WAIT_MS)
-        val notNow = device.wait(Until.findObject(By.text(context.getString(R.string.foreign_not_now))), WAIT_MS)
+        val notNow = device.wait(Until.findObject(By.text(context.getString(R.string.foreign_no))), WAIT_MS)
         assertNotNull("Offer question is not visible on screen", heard)
         assertNotNull("Add button is not visible on screen", add)
         assertNotNull("Not now button is not visible on screen", notNow)

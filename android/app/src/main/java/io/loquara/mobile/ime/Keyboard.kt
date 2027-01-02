@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.OfferStep
@@ -60,7 +61,10 @@ class KeyboardActions(
     val onPaste: (String) -> Unit,
     val onKey: (Int) -> Unit,
     val onEnter: () -> Unit,
-    val onSwitchKeyboard: () -> Unit
+    val onSwitchKeyboard: () -> Unit,
+    /** Whether what was dictated still stands before the cursor, so that a better text can take its place. */
+    val canReplace: (original: String) -> Boolean = { false },
+    val onReplace: (original: String, text: String) -> Unit = { _, _ -> }
 )
 
 /** The words, the voice, and the few keys that dictated text needs. */
@@ -70,42 +74,52 @@ fun Keyboard(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions) {
     // Keep keys comfortably above both the gesture area (including when Samsung hides its hint)
     // and the three-button bar, without making the keyboard float too high.
     val bottomPadding = if (navBar >= 36.dp) navBar + 16.dp else maxOf(navBar + 20.dp, 28.dp)
-    val dismissOffer = {
-        val offer = app.dictation.state.value.offer
-        if (offer?.surface == OfferSurface.Keyboard &&
-            (offer.step is OfferStep.Asking || offer.step is OfferStep.Done)
-        ) {
-            app.dictation.endOffer()
-        }
-    }
+    val state by app.dictation.state.collectAsStateWithLifecycle()
+    val offer = state.offer?.takeIf { it.surface == OfferSurface.Keyboard && !isPassword }
+    // Typing is not a no: the question makes room and waits as a small globe.
+    var isCollapsed by remember(offer?.code, offer?.step) { mutableStateOf(false) }
+    val collapse = { if (offer?.step == OfferStep.Asking) isCollapsed = true }
     Column(
         Modifier.fillMaxWidth().background(Theme.look.background).padding(bottom = bottomPadding)
     ) {
-        KeyboardWords(app, isPassword, actions, Modifier.fillMaxWidth().height(64.dp))
-        VoiceStrip(app, isPassword, actions, Modifier.fillMaxWidth().height(72.dp))
+        KeyboardWords(
+            app,
+            isPassword,
+            actions,
+            Modifier.fillMaxWidth().height(64.dp),
+            isCollapsed,
+            onExpand = { isCollapsed = false }
+        )
+        VoiceStrip(
+            app,
+            isPassword,
+            actions,
+            Modifier.fillMaxWidth().height(72.dp),
+            isQuiet = offer != null && !isCollapsed && hasMainAction(offer)
+        )
         Row(
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp).height(48.dp),
             Arrangement.spacedBy(6.dp)
         ) {
             IconKey(Icons.Outlined.Keyboard, R.string.keyboard_switch, actions.onSwitchKeyboard)
             TextKey(",", 1f) {
-                dismissOffer()
+                collapse()
                 actions.onKey(KeyEvent.KEYCODE_COMMA)
             }
             TextKey(stringResource(R.string.keyboard_space), 4f) {
-                dismissOffer()
+                collapse()
                 actions.onKey(KeyEvent.KEYCODE_SPACE)
             }
             TextKey(".", 1f) {
-                dismissOffer()
+                collapse()
                 actions.onKey(KeyEvent.KEYCODE_PERIOD)
             }
             BackspaceKey {
-                dismissOffer()
+                collapse()
                 actions.onKey(KeyEvent.KEYCODE_DEL)
             }
             IconKey(Icons.AutoMirrored.Rounded.KeyboardReturn, R.string.keyboard_enter) {
-                dismissOffer()
+                collapse()
                 actions.onEnter()
             }
         }

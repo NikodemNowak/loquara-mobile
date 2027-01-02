@@ -16,6 +16,7 @@ import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.SpeechCore
 import io.loquara.mobile.speech.SpeechStream
 import io.loquara.mobile.speech.Transcript
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 enum class Phase(@StringRes val label: Int) {
     Idle(R.string.record_start),
@@ -108,7 +110,8 @@ class Dictation(
     private val copy: (String) -> Unit,
     private val background: CoroutineScope? = null,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val locale: () -> Locale = Locale::getDefault
+    private val locale: () -> Locale = Locale::getDefault,
+    private val isOnMobileData: () -> Boolean = { false }
 ) {
     private val current = MutableStateFlow(DictationState())
     val state: StateFlow<DictationState> = current.asStateFlow()
@@ -135,12 +138,16 @@ class Dictation(
     private var rescued: Take? = null
     private val isRescuing = AtomicBoolean()
 
+    /** The question, and after a yes the job of writing the recording down again. */
     private class ActiveOffer(
         val code: String,
         val recording: Recording,
         val noteId: Long?,
+        val original: String?,
         val createdAt: Long,
-        val deletionsBefore: Int,
+        var deletionsBefore: Int,
+        var isAccepted: Boolean = false,
+        var acceptedAt: Long = 0,
         var addedByOffer: Boolean = false
     )
 
@@ -181,14 +188,24 @@ class Dictation(
     fun onRecordingStarted(startedAt: Long, surface: OfferSurface = OfferSurface.App): Take {
         this.surface = surface
         dictationNumber.incrementAndGet()
-        endOffer()
+        onNextDictation()
         levels = Levels()
         loudness.value = 0f
-        current.value = DictationState(Phase.Recording, startedAt)
+        show(DictationState(Phase.Recording, startedAt))
         // The recognition works for one at a time, and the user comes first.
         rescued?.cancel()
         return take(recordings.create(clock()))
     }
+
+    /** An open question and a finished one are over. An accepted job goes on, but the user comes first. */
+    private fun onNextDictation() {
+        val step = current.value.offer?.step
+        val isAccepted = synchronized(offerLock) { activeOffer?.isAccepted == true }
+        if (!isAccepted || step is OfferStep.Done) endOffer() else offerTake?.cancel()
+    }
+
+    /** A new [state] of dictating leaves the offer as it is. */
+    private fun show(state: DictationState) = current.update { state.copy(offer = it.offer) }
 
     private fun take(recording: Recording) = Take(recording, ::openStream, report = ::onLiveText).also { live = it }
 
@@ -208,12 +225,12 @@ class Dictation(
 
     /** The recording stops before its end, without the user. It becomes a note with the next [rescue]. */
     fun onInterrupted() {
-        current.value = DictationState()
+        show(DictationState())
     }
 
     fun onDiscarded(canRestore: Boolean = false) {
         if (canRestore) discarded = Discarded(current.value, levels, pending.target)
-        current.value = DictationState(canRestore = canRestore)
+        show(DictationState(canRestore = canRestore))
     }
 
     /** The user wants it back in another field, [target]. */
@@ -229,7 +246,7 @@ class Dictation(
         discarded?.let {
             levels = it.levels
             pending.expect(it.target)
-            current.value = it.state
+            show(it.state)
         }
         discarded = null
         onTranscribing()
@@ -266,7 +283,7 @@ class Dictation(
     }
 
     fun fail(error: DictationError) {
-        current.update { DictationState(error = error, canRestore = it.canRestore) }
+        current.update { DictationState(error = error, canRestore = it.canRestore, offer = it.offer) }
     }
 
     /** The user has seen what went wrong or came to an end. */
@@ -316,7 +333,9 @@ class Dictation(
         }
         val createdAt = clock()
         val chosen = settings.settings.value.languages
-        val canAsk = settings.settings.value.onboarded && recording.durationMs >= MIN_FOREIGN_MS
+        // One job at a time.
+        val isFree = synchronized(offerLock) { activeOffer?.isAccepted != true }
+        val canAsk = isFree && settings.settings.value.onboarded && recording.durationMs >= MIN_FOREIGN_MS
         val text = transcript.text.trim()
         if (text.isEmpty()) {
             val keepForCheck = canAsk && deletions == before
@@ -324,7 +343,7 @@ class Dictation(
             fail(error)
             if (!keepForCheck) return null
             recording.setOffer(true)
-            return ForeignCheck(number, recording, null, chosen, checkSurface, before, createdAt)
+            return ForeignCheck(number, recording, null, chosen, checkSurface, before, createdAt, null)
         }
         val keepForCheck = canAsk && deletions == before
         val note = try {
@@ -340,13 +359,13 @@ class Dictation(
         }
         if (note == null) {
             if (keepForCheck) recording.delete()
-            current.value = DictationState()
+            show(DictationState())
             return null
         }
-        current.value = DictationState(lastNote = note, isCopied = offer(note.id, text), ending = ending)
+        show(DictationState(lastNote = note, isCopied = offer(note.id, text), ending = ending))
         if (!keepForCheck) return null
         recording.setOffer(true)
-        return ForeignCheck(number, recording, note.id, chosen, checkSurface, before, createdAt)
+        return ForeignCheck(number, recording, note.id, chosen, checkSurface, before, createdAt, text)
     }
 
     /** Asks the core whether [check] sounded like a language outside the user's choices. Blocks. */
@@ -379,14 +398,22 @@ class Dictation(
             languageName = offerLanguageName(language, locale()),
             downloadBytes = bytes,
             surface = check.surface,
-            step = OfferStep.Asking
+            step = OfferStep.Asking,
+            isOnMobileData = bytes > 0 && isOnMobileData()
         )
         synchronized(offerLock) {
             if (isStale(check)) {
                 check.recording.delete()
                 return false
             }
-            activeOffer = ActiveOffer(code, check.recording, check.noteId, check.createdAt, check.deletionsBefore)
+            activeOffer = ActiveOffer(
+                code,
+                check.recording,
+                check.noteId,
+                check.original,
+                check.createdAt,
+                check.deletionsBefore
+            )
         }
         current.update {
             if (it.phase != Phase.Idle) return@update it
@@ -431,104 +458,166 @@ class Dictation(
         }
     }
 
-    /** Accepts the open language offer: adds the language, downloads if needed, and reads the recording again. */
+    /** Yes: adds the language, downloads it if needed, and reads the recording again. */
     fun acceptOffer() {
-        val (code, alreadyReady) = synchronized(offerLock) {
+        val active = synchronized(offerLock) {
             val active = activeOffer ?: return
-            val shown = current.value.offer ?: return
-            if (shown.step !is OfferStep.Asking) return
-            val wasChosen = active.code in settings.settings.value.languages
-            active.addedByOffer = !wasChosen
-            active.code to (active.code in packs.usableLanguages())
+            if (current.value.offer?.step !is OfferStep.Asking) return
+            active.addedByOffer = active.code !in settings.settings.value.languages
+            active.isAccepted = true
+            active.acceptedAt = clock()
+            active
         }
-        packs.add(listOf(code))
-        if (alreadyReady || code in packs.usableLanguages()) {
-            startReadingOffer()
-        } else {
-            updateOfferStep(OfferStep.Downloading(percent = null))
-            onPacksChanged(packs.state.value)
-        }
-    }
-
-    /** Retries a failed language-pack download for the open offer. */
-    fun retryOffer() {
-        val shown = current.value.offer ?: return
-        if (shown.step !is OfferStep.Downloading || shown.step.failure == null) return
+        inBackground { keep(active) }
         updateOfferStep(OfferStep.Downloading(percent = null))
-        packs.downloadMissing()
+        packs.add(listOf(active.code))
+        advance()
     }
 
-    /** Declines the open offer for the rest of this app process and cancels any download it started. */
+    /** So that the job goes on after the app was closed. */
+    private fun keep(active: ActiveOffer) {
+        val offer = current.value.offer ?: return
+        val job = JSONObject()
+            .put("code", active.code)
+            .put("createdAt", active.createdAt)
+            .put("at", active.acceptedAt)
+            .put("added", active.addedByOffer)
+            .put("bytes", offer.downloadBytes)
+        active.noteId?.let { job.put("note", it) }
+        active.original?.let { job.put("text", it) }
+        synchronized(offerLock) { if (activeOffer === active) active.recording.setJob(job) }
+    }
+
+    /** Takes up the job that was accepted before the app was closed. Blocks. */
+    fun resume() {
+        val (recording, job) = recordings.takeJob(clock() - JOB_MS) ?: return
+        val code = job.getString("code")
+        val language = packs.catalogue.language(code)
+        val active = ActiveOffer(
+            code,
+            recording,
+            if (job.has("note")) job.getLong("note") else null,
+            if (job.has("text")) job.getString("text") else null,
+            job.getLong("createdAt"),
+            deletions,
+            isAccepted = true,
+            acceptedAt = job.getLong("at"),
+            addedByOffer = job.getBoolean("added")
+        )
+        val isTaken = synchronized(offerLock) {
+            if (language == null || activeOffer != null) return@synchronized false
+            activeOffer = active
+            true
+        }
+        if (!isTaken || language == null) return recording.close()
+        val offer = LanguageOffer(
+            code,
+            offerLanguageName(language, locale()),
+            job.getLong("bytes"),
+            OfferSurface.App,
+            OfferStep.Downloading(percent = null)
+        )
+        current.update { it.copy(offer = offer) }
+        packs.add(listOf(code))
+        advance()
+    }
+
+    /** Tries a failed download or reading again. */
+    fun retryOffer() {
+        when (val step = current.value.offer?.step) {
+            is OfferStep.Downloading -> {
+                if (step.failure == null) return
+                updateOfferStep(OfferStep.Downloading(percent = null))
+                packs.downloadMissing()
+            }
+
+            OfferStep.Failed -> {
+                updateOfferStep(OfferStep.Downloading(percent = null))
+                advance()
+            }
+
+            else -> Unit
+        }
+    }
+
+    /** No, for the rest of this app process. Also cancels a download that the yes started. */
     fun declineOffer() {
         val removeCode = synchronized(offerLock) {
             val active = activeOffer ?: return
             declined += active.code
-            val shown = current.value.offer
-            active.code.takeIf { active.addedByOffer && shown?.step is OfferStep.Downloading }
+            active.code.takeIf { active.addedByOffer && current.value.offer?.step is OfferStep.Downloading }
         }
         endOffer()
         if (removeCode != null) packs.remove(removeCode)
     }
 
-    /** Closes the open offer and deletes its kept recording. */
+    /** Closes the offer and deletes its kept recording. */
     fun endOffer() {
         val removed = synchronized(offerLock) {
             activeOffer.also { activeOffer = null }
         }
-        val runningTake = offerTake
-        offerTake = null
+        offerTake?.cancel()
         current.update { if (it.offer != null) it.copy(offer = null) else it }
+        // A reading that still runs deletes it itself.
+        if (removed != null && !isReadingOffer.get()) inBackground { removed.recording.delete() }
+    }
+
+    private fun inBackground(work: () -> Unit) {
         val scope = background
-        if (scope != null) {
-            scope.launch {
-                runningTake?.cancel()
-                removed?.recording?.delete()
-            }
-        } else {
-            runningTake?.cancel()
-            removed?.recording?.delete()
+        if (scope != null) scope.launch { work() } else work()
+    }
+
+    /** Puts the note back as it was before it was corrected. */
+    fun undoOffer() {
+        val done = current.value.offer?.step as? OfferStep.Done ?: return
+        endOffer()
+        inBackground {
+            val note = notes.find(done.noteId) ?: return@inBackground
+            // What the user changed since then is theirs.
+            if (note.text != done.text) return@inBackground
+            val previous = done.previous
+            if (previous == null) notes.delete(note.id) else notes.correct(note.id, previous.text, previous.language)
+            current.update { if (it.lastNote?.id == note.id) it.copy(lastNote = previous) else it }
         }
     }
 
-    /** Copies the corrected text of a finished offer and closes it. */
     fun copyOffer() {
         val done = current.value.offer?.step as? OfferStep.Done ?: return
         copy(done.text)
-        endOffer()
+        current.update { if (it.lastNote?.id == done.noteId) it.copy(isCopied = true) else it }
     }
 
-    /** Follows download progress for an accepted offer and triggers re-reading once ready. */
     fun onPacksChanged(state: PacksState) {
-        val active = synchronized(offerLock) { activeOffer } ?: return
-        val shown = current.value.offer ?: return
-        if (shown.step !is OfferStep.Downloading) return
-        if (active.code !in settings.settings.value.languages) return endOffer()
-        if (active.code in packs.usableLanguages()) return startReadingOffer()
-        when (val download = packs.downloadOf(active.code, state)) {
-            null, Download.Waiting -> updateOfferStep(OfferStep.Downloading(percent = null))
-            is Download.Running -> updateOfferStep(OfferStep.Downloading(percent = (download.fraction * 100).toInt()))
-            is Download.Failed -> updateOfferStep(OfferStep.Downloading(percent = null, failure = download.failure))
+        val offer = current.value.offer ?: return
+        if (offer.step !is OfferStep.Downloading) return
+        when (val download = packs.downloadOf(offer.code, state)) {
+            is Download.Running ->
+                updateOfferStep(OfferStep.Downloading(percent = (download.fraction * 100).toInt()))
+
+            Download.Waiting -> updateOfferStep(OfferStep.Downloading(percent = null))
+
+            is Download.Failed ->
+                updateOfferStep(OfferStep.Downloading(offer.step.percent, download.failure))
+
+            null -> advance()
         }
     }
 
-    private fun startReadingOffer() {
-        if (current.value.phase != Phase.Idle) return
+    /** Writes the recording of an accepted job down again, as soon as its language is there and nobody dictates. */
+    fun advance() {
+        val active = synchronized(offerLock) { activeOffer } ?: return
+        if (!active.isAccepted || current.value.phase != Phase.Idle) return
+        val step = current.value.offer?.step
+        if (step !is OfferStep.Downloading && step != OfferStep.Reading) return
+        if (clock() - active.acceptedAt > JOB_MS) return endOffer()
+        if (active.code !in packs.usableLanguages()) return
         if (!isReadingOffer.compareAndSet(false, true)) return
         updateOfferStep(OfferStep.Reading)
-        val scope = background
-        if (scope != null) {
-            scope.launch { readOfferAgain() }
-        } else {
-            readOfferAgain()
-        }
+        inBackground { readAgain(active) }
     }
 
-    /** Re-reads the kept recording with the newly added language first and updates the note. Blocks. */
-    fun readOfferAgain() {
-        val active = synchronized(offerLock) { activeOffer } ?: run {
-            isReadingOffer.set(false)
-            return
-        }
+    /** Reads the kept recording with the added language first. Blocks. */
+    private fun readAgain(active: ActiveOffer) {
         val take = Take(
             active.recording,
             open = { _ ->
@@ -539,60 +628,75 @@ class Dictation(
             report = { _, _, _, _ -> }
         )
         offerTake = take
+        var isInterrupted = false
         try {
+            // One that began just now has not seen it.
+            if (current.value.phase != Phase.Idle) take.cancel()
             val transcript = take.finish()
             val text = transcript.text.trim()
-            val stillHere = synchronized(offerLock) { activeOffer === active }
-            if (!stillHere || deletions != active.deletionsBefore) {
-                active.recording.delete()
-                return
-            }
-            if (text.isEmpty()) {
-                failOffer()
-                return
-            }
-            val savedId = synchronized(saving) {
-                if (deletions != active.deletionsBefore) return@synchronized null
-                if (active.noteId != null) {
-                    notes.correct(active.noteId, text, transcript.language)
-                    active.noteId
-                } else {
-                    notes.add(
-                        Note(
-                            id = 0,
-                            text = text,
-                            createdAt = active.createdAt,
-                            durationMs = active.recording.durationMs,
-                            language = transcript.language,
-                            trace = VoiceTrace.of(levelsOf(active.recording).toList())
-                        )
-                    ).id
-                }
-            }
-            active.recording.delete()
-            if (savedId != null && current.value.phase == Phase.Idle) {
-                synchronized(offerLock) { if (activeOffer === active) activeOffer = null }
-                updateOfferStep(OfferStep.Done(text, savedId))
-            } else {
-                endOffer()
+            when {
+                !isWanted(active) -> Unit
+
+                text.isEmpty() -> updateOfferStep(OfferStep.Failed)
+
+                else -> correct(active, transcript, text)
             }
         } catch (_: CancellationException) {
-            active.recording.delete()
+            isInterrupted = true
         } catch (e: IllegalStateException) {
             Log.e("Loquara", "Could not read recording again", e)
-            failOffer()
+            updateOfferStep(OfferStep.Failed)
+        } catch (e: IOException) {
+            Log.e("Loquara", "Could not read recording again", e)
+            updateOfferStep(OfferStep.Failed)
         } catch (e: SQLiteException) {
             Log.e("Loquara", "Could not save corrected note", e)
-            failOffer()
+            updateOfferStep(OfferStep.Failed)
         } finally {
             offerTake = null
             isReadingOffer.set(false)
+            if (!isWanted(active)) active.recording.delete()
         }
+        // The dictation that interrupted it may be over already.
+        if (isInterrupted) advance()
     }
 
-    private fun failOffer() {
-        endOffer()
-        current.update { if (it.phase == Phase.Idle) it.copy(error = DictationError.RecognitionFailed) else it }
+    private fun isWanted(active: ActiveOffer) =
+        synchronized(offerLock) { activeOffer === active } && deletions == active.deletionsBefore
+
+    /** The note gets the new text, unless somebody changed it. Then the new text is a note of its own. */
+    private fun correct(active: ActiveOffer, transcript: Transcript, text: String) {
+        val done = synchronized(saving) {
+            if (deletions != active.deletionsBefore) return
+            val note = active.noteId?.let(notes::find)
+            if (note != null && note.text == active.original) {
+                notes.correct(note.id, text, transcript.language)
+                current.update {
+                    if (it.lastNote?.id != note.id) return@update it
+                    it.copy(lastNote = note.copy(text = text, language = transcript.language))
+                }
+                OfferStep.Done(text, note.id, previous = note, original = active.original)
+            } else {
+                val added = notes.add(
+                    Note(
+                        id = 0,
+                        text = text,
+                        createdAt = active.createdAt,
+                        durationMs = active.recording.durationMs,
+                        language = transcript.language,
+                        trace = VoiceTrace.of(levelsOf(active.recording).toList())
+                    )
+                )
+                // There was no note yet, so this one is what was just said.
+                if (active.noteId == null) {
+                    current.update { if (it.phase == Phase.Idle) it.copy(lastNote = added) else it }
+                }
+                OfferStep.Done(text, added.id, original = active.original)
+            }
+        }
+        synchronized(offerLock) { if (activeOffer === active) activeOffer = null }
+        active.recording.delete()
+        updateOfferStep(done)
     }
 
     private fun updateOfferStep(step: OfferStep) = current.update {
@@ -747,6 +851,7 @@ class Dictation(
     fun deleteAll() {
         pending.clear()
         endOffer()
+        current.update { it.copy(offer = null) }
         synchronized(saving) {
             deletions++
             notes.deleteAll()
@@ -760,5 +865,6 @@ class Dictation(
         const val MAX_FOREIGN_SAMPLES = 60 * SAMPLE_RATE
         private const val MIN_FOREIGN_MS = 3_000L
         private const val NO_NOTE = 0L
+        private const val JOB_MS = 24 * 60 * 60 * 1000L
     }
 }

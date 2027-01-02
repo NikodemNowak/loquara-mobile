@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
+import io.loquara.mobile.speech.Download
 import io.loquara.mobile.speech.Language
 import io.loquara.mobile.ui.Navigator
 import io.loquara.mobile.ui.components.Caption
@@ -44,6 +45,7 @@ import io.loquara.mobile.ui.components.downloadBytesFor
 import io.loquara.mobile.ui.components.matches
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.components.sorted
+import io.loquara.mobile.ui.light.Globe
 import io.loquara.mobile.ui.size
 
 /** The user's own languages, which one to dictate in, and all others to add. */
@@ -70,9 +72,11 @@ fun LanguagesScreen(app: LoquaraApp, navigator: Navigator) {
         }
         if (codes.isNotEmpty()) item("yours") { GroupTitle(stringResource(R.string.languages_yours)) }
         items(codes.mapNotNull(catalogue::language), key = { it.tag }) { language ->
+            val download = app.packs.downloadOf(language.code, packs)
             Column(Modifier.animateItem()) {
                 UserLanguage(
                     language,
+                    download,
                     isChosen = settings.language == language.code,
                     onChoose = if (codes.size > 1) {
                         { app.settings.update { it.copy(language = language.code) } }
@@ -81,11 +85,9 @@ fun LanguagesScreen(app: LoquaraApp, navigator: Navigator) {
                     },
                     onRemove = { app.packs.remove(language.code) }
                 )
-                DownloadStatus(
-                    app.packs.downloadOf(language.code, packs),
-                    app.packs::downloadMissing,
-                    Modifier.padding(bottom = 12.dp)
-                )
+                if (download is Download.Failed) {
+                    DownloadStatus(download, app.packs::downloadMissing, Modifier.padding(bottom = 12.dp))
+                }
             }
         }
         item("add") { GroupTitle(stringResource(R.string.languages_add)) }
@@ -120,14 +122,35 @@ fun LanguagesScreen(app: LoquaraApp, navigator: Navigator) {
 
 /** @param onChoose null when there is nothing to choose from */
 @Composable
-private fun UserLanguage(language: Language, isChosen: Boolean, onChoose: (() -> Unit)?, onRemove: () -> Unit) {
+private fun UserLanguage(
+    language: Language,
+    download: Download?,
+    isChosen: Boolean,
+    onChoose: (() -> Unit)?,
+    onRemove: () -> Unit
+) {
     val choice = if (onChoose == null) {
         Modifier
     } else {
         Modifier.pressable(role = Role.RadioButton, onClick = onChoose).semantics { selected = isChosen }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        LanguageRow(language, Modifier.weight(1f).then(choice)) {
+        // The globe is the progress of a download, and only then there.
+        val status = when (download) {
+            is Download.Running -> {
+                val percent = (download.fraction * 100).toInt()
+                Globe(34.dp, Modifier.padding(end = 14.dp), progress = download.fraction)
+                stringResource(R.string.languages_downloading, "$percent")
+            }
+
+            Download.Waiting -> {
+                Globe(34.dp, Modifier.padding(end = 14.dp), progress = 0f)
+                stringResource(R.string.languages_waiting)
+            }
+
+            else -> null
+        }
+        LanguageRow(language, Modifier.weight(1f).then(choice), status) {
             if (isChosen) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp))
         }
         // The cross ends where the text of the page does.

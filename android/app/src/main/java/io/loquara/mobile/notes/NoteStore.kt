@@ -40,6 +40,13 @@ class NoteStore(
         }
     }
 
+    /** Blocks. */
+    @Synchronized
+    fun find(id: Long): Note? {
+        ensureLoaded()
+        return current.value?.find { it.id == id }
+    }
+
     fun setText(id: Long, text: String) = change(
         { notes -> notes.map { if (it.id == id) it.copy(text = text) else it } },
         { update(TABLE, ContentValues().apply { put("text", text) }, "id = ?", arrayOf("$id")) }

@@ -156,8 +156,6 @@
     <string name="foreign_yes">Yes, add</string>
     <string name="foreign_add">Add</string>
     <string name="foreign_replace">Replace</string>
-    <string name="foreign_add_size">Add, %1$s MB</string>
-    <string name="foreign_not_now">Not now</string>
     <string name="foreign_downloading">Downloading %1$s</string>
     <string name="foreign_percent">%1$s%%</string>
     <string name="foreign_offline">No internet</string>

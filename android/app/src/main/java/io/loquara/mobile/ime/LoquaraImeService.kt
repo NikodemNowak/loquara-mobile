@@ -30,7 +30,6 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.loquara.mobile.MainActivity
 import io.loquara.mobile.app
 import io.loquara.mobile.dictation.DictationService
-import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.ui.theme.LoquaraTheme
@@ -51,6 +50,12 @@ class LoquaraImeService :
     private var shouldAutoStart = false
     private var lastDefaultIme: String? = null
     private var lastOrientation = 0
+
+    /** The last text put into a field: the field, what was dictated, and what went in. */
+    private var lastInsert: Triple<Any, String, String>? = null
+
+    /** Grows when the text around the cursor may have changed. */
+    private var edits by mutableStateOf(0)
     private val defaultImeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = onDefaultImeChanged(readDefaultIme())
     }
@@ -100,7 +105,9 @@ class LoquaraImeService :
                             onPaste = ::paste,
                             onKey = ::sendDownUpKeyEvents,
                             onEnter = ::enter,
-                            onSwitchKeyboard = ::switchKeyboard
+                            onSwitchKeyboard = ::switchKeyboard,
+                            canReplace = ::canReplace,
+                            onReplace = ::replace
                         )
                     )
                 }
@@ -111,9 +118,9 @@ class LoquaraImeService :
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         isPassword = isPasswordField(attribute)
-        if (isPassword) endKeyboardOfferIfDismissible()
         // A page in a browser is one field for Android, which only starts again with another look.
         val look = attribute?.run { listOf(packageName, fieldId, inputType, hintText?.toString()) }.orEmpty()
+        edits++
         if (restarting && look == fieldLook) return
         field = Any()
         fieldLook = look
@@ -155,19 +162,21 @@ class LoquaraImeService :
         return id == component.flattenToShortString() || id == component.flattenToString()
     }
 
-    override fun onFinishInputView(finishingInput: Boolean) {
-        super.onFinishInputView(finishingInput)
-        endKeyboardOfferIfDismissible()
-        registry.currentState = Lifecycle.State.CREATED
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        edits++
     }
 
-    private fun endKeyboardOfferIfDismissible() {
-        val offer = app.dictation.state.value.offer
-        if (offer?.surface == OfferSurface.Keyboard &&
-            (offer.step is OfferStep.Asking || offer.step is OfferStep.Done)
-        ) {
-            app.dictation.endOffer()
-        }
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        registry.currentState = Lifecycle.State.CREATED
     }
 
     override fun onDestroy() {
@@ -182,9 +191,32 @@ class LoquaraImeService :
     }
 
     private fun insert(text: String): Boolean {
-        val field = currentInputConnection ?: return false
-        val previous = field.getTextBeforeCursor(1, 0)?.lastOrNull()
-        return field.commitText(app.settings.settings.value.style.insertion(text, previous), 1)
+        val input = currentInputConnection ?: return false
+        val previous = input.getTextBeforeCursor(1, 0)?.lastOrNull()
+        val inserted = app.settings.settings.value.style.insertion(text, previous)
+        if (!input.commitText(inserted, 1)) return false
+        lastInsert = Triple(field, text, inserted)
+        return true
+    }
+
+    /** Only in the same field, without a selection, and with all of it still right before the cursor. */
+    internal fun canReplace(original: String): Boolean {
+        // Read so that the keyboard looks again after every change.
+        edits
+        val (where, text, inserted) = lastInsert ?: return false
+        val input = currentInputConnection ?: return false
+        return where === field && text == original && input.getSelectedText(0).isNullOrEmpty() &&
+            input.getTextBeforeCursor(inserted.length, 0)?.toString() == inserted
+    }
+
+    internal fun replace(original: String, text: String) {
+        if (!canReplace(original)) return
+        val input = currentInputConnection ?: return
+        val length = lastInsert?.third?.length ?: return
+        input.beginBatchEdit()
+        input.deleteSurroundingText(length, 0)
+        insert(text)
+        input.endBatchEdit()
     }
 
     internal fun dictate() {

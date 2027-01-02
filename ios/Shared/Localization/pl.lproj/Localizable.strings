@@ -183,8 +183,6 @@
 "foreign_yes" = "Tak, dodaj";
 "foreign_add" = "Dodaj";
 "foreign_replace" = "Zamień";
-"foreign_add_size" = "Dodaj, %1$@ MB";
-"foreign_not_now" = "Nie teraz";
 "foreign_downloading" = "Pobieranie: %1$@";
 "foreign_percent" = "%1$@%%";
 "foreign_offline" = "Brak internetu";

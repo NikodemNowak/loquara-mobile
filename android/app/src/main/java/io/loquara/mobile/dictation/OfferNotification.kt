@@ -7,10 +7,16 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
 import androidx.core.app.NotificationCompat
 import io.loquara.mobile.MainActivity
 import io.loquara.mobile.R
 import io.loquara.mobile.app
+import io.loquara.mobile.speech.DownloadFailure
+import io.loquara.mobile.ui.components.offerWords
+import io.loquara.mobile.ui.light.GlobeShape
+import io.loquara.mobile.ui.light.globeBitmap
 
 /**
  * Shows and updates a foreign-language offer in the same notification that belonged to the
@@ -24,10 +30,12 @@ object OfferNotification {
     const val ACTION_DISMISS = "io.loquara.mobile.OFFER_DISMISS"
 
     fun build(context: Context, offer: LanguageOffer): Notification {
-        val channel = ensureChannel(context)
-        val heard = context.getString(R.string.foreign_question, offer.languageName)
-        val builder = NotificationCompat.Builder(context, channel)
+        val words = offerWords(context, offer)
+        val step = offer.step
+        val builder = NotificationCompat.Builder(context, ensureChannel(context))
             .setSmallIcon(R.drawable.ic_mark)
+            .setLargeIcon(globe(context, step))
+            .setContentTitle(words.title)
             .setContentIntent(
                 PendingIntent.getActivity(
                     context,
@@ -39,72 +47,59 @@ object OfferNotification {
             .setOnlyAlertOnce(true)
             .setDeleteIntent(broadcast(context, ACTION_DISMISS, 4))
 
-        return when (val step = offer.step) {
+        fun action(label: Int, action: String, code: Int) {
+            builder.addAction(0, context.getString(label), broadcast(context, action, code))
+        }
+
+        val text = if (step is OfferStep.Done) step.text else words.body
+        builder.setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        when (step) {
             OfferStep.Asking -> {
-                val addLabel = if (offer.downloadBytes > 0) {
-                    context.getString(R.string.foreign_add_size, offer.downloadMegabytes)
-                } else {
-                    context.getString(R.string.foreign_add)
-                }
-                builder
-                    .setContentTitle(heard)
-                    .setOngoing(false)
-                    .setAutoCancel(false)
-                    .addAction(0, addLabel, broadcast(context, ACTION_ADD, 1))
-                    .addAction(0, context.getString(R.string.foreign_not_now), broadcast(context, ACTION_NOT_NOW, 2))
-                    .build()
+                action(R.string.foreign_yes, ACTION_ADD, 1)
+                action(R.string.foreign_no, ACTION_NOT_NOW, 2)
             }
 
             is OfferStep.Downloading -> {
-                val failure = step.failure
-                if (failure != null) {
-                    val reason = context.getString(failure.message)
+                if (step.failure == null) {
                     builder
-                        .setContentTitle(heard)
-                        .setContentText(reason)
-                        .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
-                        .setOngoing(false)
-                        .setAutoCancel(false)
-                        .addAction(0, context.getString(R.string.common_try_again), broadcast(context, ACTION_RETRY, 1))
-                        .addAction(
-                            0,
-                            context.getString(R.string.common_cancel),
-                            broadcast(context, ACTION_NOT_NOW, 2)
-                        )
-                        .build()
-                } else {
-                    val waiting = context.getString(R.string.languages_waiting).takeIf { step.percent == null }
-                    builder
-                        .setContentTitle(context.getString(R.string.foreign_downloading, offer.languageName))
-                        .setContentText(waiting)
                         .setOngoing(true)
                         .setProgress(100, step.percent ?: 0, step.percent == null)
-                        .addAction(
-                            0,
-                            context.getString(R.string.common_cancel),
-                            broadcast(context, ACTION_NOT_NOW, 2)
-                        )
-                        .build()
+                    // Android 16 may keep a download the user asked for in sight.
+                    builder.extras.putBoolean("android.requestPromotedOngoing", true)
+                } else if (step.failure != DownloadFailure.Network) {
+                    action(R.string.common_try_again, ACTION_RETRY, 1)
                 }
+                action(R.string.common_cancel, ACTION_NOT_NOW, 2)
             }
 
-            OfferStep.Reading ->
-                builder
-                    .setContentTitle(context.getString(R.string.foreign_reading))
-                    .setOngoing(true)
-                    .setProgress(0, 0, true)
-                    .build()
+            OfferStep.Reading -> builder.setOngoing(true).setProgress(0, 0, true)
 
-            is OfferStep.Done ->
-                builder
-                    .setContentTitle(context.getString(R.string.foreign_done))
-                    .setContentText(step.text)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(step.text))
-                    .setOngoing(false)
-                    .setAutoCancel(true)
-                    .addAction(0, context.getString(R.string.common_copy), broadcast(context, ACTION_COPY, 3))
-                    .build()
+            OfferStep.Failed -> {
+                action(R.string.common_try_again, ACTION_RETRY, 1)
+                action(R.string.common_cancel, ACTION_NOT_NOW, 2)
+            }
+
+            is OfferStep.Done -> {
+                builder.setAutoCancel(true)
+                action(R.string.common_copy, ACTION_COPY, 3)
+            }
         }
+        return builder.build()
+    }
+
+    /** A still globe in the colours of the system's notifications, with the progress of a download. */
+    private fun globe(context: Context, step: OfferStep): Bitmap {
+        val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val downloading = step as? OfferStep.Downloading
+        return globeBitmap(
+            44f,
+            context.resources.displayMetrics.density,
+            isLight = night != Configuration.UI_MODE_NIGHT_YES,
+            GlobeShape(
+                progress = downloading?.let { (it.percent ?: 0) / 100f },
+                isColourless = downloading?.failure != null
+            )
+        )
     }
 
     fun show(context: Context, offer: LanguageOffer) {

@@ -70,15 +70,21 @@ fun LanguageMenu(app: LoquaraApp, modifier: Modifier = Modifier) {
 
 /** A language in a list. What it calls itself helps those who cannot read the app's language. */
 @Composable
-fun LanguageRow(language: Language, modifier: Modifier = Modifier, value: @Composable () -> Unit = {}) {
+fun LanguageRow(
+    language: Language,
+    modifier: Modifier = Modifier,
+    status: String? = null,
+    value: @Composable () -> Unit = {}
+) {
     Row(
-        modifier.heightIn(min = 58.dp),
+        modifier.heightIn(min = 64.dp),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(language.displayName(), style = Theme.note)
-            if (language.nativeName() != language.displayName()) Caption(language.nativeName())
+            val below = status ?: language.nativeName().takeIf { it != language.displayName() }
+            below?.let { Caption(it) }
         }
         value()
     }

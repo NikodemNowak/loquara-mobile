@@ -1,5 +1,6 @@
 package io.loquara.mobile.ime
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,10 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -49,9 +55,14 @@ import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.settings.TextStyle
+import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.ui.Block
 import io.loquara.mobile.ui.components.Announcement
+import io.loquara.mobile.ui.components.CardButton
+import io.loquara.mobile.ui.components.IconAction
+import io.loquara.mobile.ui.components.offerWords
 import io.loquara.mobile.ui.components.pressable
+import io.loquara.mobile.ui.light.Globe
 import io.loquara.mobile.ui.light.SpectrumText
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
@@ -61,7 +72,14 @@ private enum class Shown { Chips, Words, Message, Offer }
 
 /** What to dictate in and how, then the words as they come, then a short word about the outcome. */
 @Composable
-fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions, modifier: Modifier = Modifier) {
+fun KeyboardWords(
+    app: LoquaraApp,
+    isPassword: Boolean,
+    actions: KeyboardActions,
+    modifier: Modifier = Modifier,
+    isCollapsed: Boolean = false,
+    onExpand: () -> Unit = {}
+) {
     val state by app.dictation.state.collectAsStateWithLifecycle()
     val offer = state.offer?.takeIf { it.surface == OfferSurface.Keyboard && !isPassword }
     // Every dictation starts without an error, so the same one shows again after the next.
@@ -84,12 +102,12 @@ fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions
     val shown = when {
         message != null -> Shown.Message
         state.phase != Phase.Idle -> Shown.Words
-        offer != null -> Shown.Offer
+        offer != null && !isCollapsed -> Shown.Offer
         else -> Shown.Chips
     }
     AnimatedContent(shown, modifier, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "words") {
         when (it) {
-            Shown.Chips -> Chips(app, actions)
+            Shown.Chips -> Chips(app, actions, offer.takeIf { isCollapsed }, onExpand)
             Shown.Words -> Words(words)
             Shown.Message -> Message(message)
             Shown.Offer -> if (offer != null) OfferStrip(app, offer, actions)
@@ -97,122 +115,97 @@ fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions
     }
 }
 
+/** One line about an offer, in the height of the words. */
 @Composable
 private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardActions) {
-    LaunchedEffect(offer.code, offer.step) {
-        if (offer.step is OfferStep.Asking || offer.step is OfferStep.Done) {
-            delay(OFFER_MS)
-            app.dictation.endOffer()
+    val dictation = app.dictation
+    val step = offer.step
+    val words = offerWords(offer)
+    val configuration = LocalConfiguration.current
+    val close = if (step is OfferStep.Done) dictation::endOffer else dictation::declineOffer
+    val main: Pair<String, () -> Unit>? = when {
+        step == OfferStep.Asking -> stringResource(R.string.foreign_add) to dictation::acceptOffer
+
+        step == OfferStep.Failed ||
+            step is OfferStep.Downloading && step.failure != null && step.failure != DownloadFailure.Network ->
+            stringResource(R.string.common_try_again) to dictation::retryOffer
+
+        step is OfferStep.Done -> {
+            val original = step.original
+            val isReplaceable = original != null && actions.canReplace(original)
+            stringResource(if (isReplaceable) R.string.foreign_replace else R.string.keyboard_paste) to {
+                if (isReplaceable) actions.onReplace(original.orEmpty(), step.text) else actions.onPaste(step.text)
+                dictation.endOffer()
+            }
         }
+
+        else -> null
     }
-    val contentModifier = Modifier
-        .fillMaxSize()
-        .padding(horizontal = 16.dp)
-        .semantics { liveRegion = LiveRegionMode.Polite }
-    when (val step = offer.step) {
-        OfferStep.Asking -> {
-            val heard = stringResource(R.string.foreign_question, offer.languageName)
-            val addLabel = if (offer.downloadBytes > 0) {
-                stringResource(R.string.foreign_add_size, offer.downloadMegabytes)
-            } else {
-                stringResource(R.string.foreign_add)
-            }
-            Column(contentModifier, Arrangement.Center) {
-                Announcement(heard)
-                Text(heard, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StripAction(stringResource(R.string.foreign_not_now), app.dictation::declineOffer)
-                    StripPrimaryAction(addLabel, app.dictation::acceptOffer)
-                }
-            }
+    val title = if (step == OfferStep.Asking) {
+        stringResource(R.string.foreign_question_short, offer.title)
+    } else {
+        words.title
+    }
+    val body = when {
+        step != OfferStep.Asking -> words.body
+        offer.downloadBytes > 0 -> stringResource(R.string.foreign_size, offer.downloadMegabytes)
+        else -> null
+    }
+    Announcement(words.title)
+    if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), Arrangement.Center, Alignment.CenterVertically) {
+            val text = main?.let { "$title ${it.first}" } ?: title
+            Chip(text, isOn = main != null) { main?.second?.invoke() }
+            if (step != OfferStep.Reading) IconAction(Icons.Rounded.Close, R.string.common_close, onClick = close)
         }
-
-        is OfferStep.Downloading -> {
-            val failure = step.failure
-            if (failure != null) {
-                val reason = stringResource(failure.message)
-                Column(contentModifier, Arrangement.Center) {
-                    Announcement(reason)
-                    Text(reason, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StripAction(stringResource(R.string.common_cancel), app.dictation::declineOffer)
-                        StripPrimaryAction(stringResource(R.string.common_try_again), app.dictation::retryOffer)
-                    }
-                }
-            } else {
-                val status = step.percent?.let { stringResource(R.string.foreign_downloading, offer.languageName) }
-                    ?: stringResource(R.string.languages_waiting)
-                val look = Theme.look
-                Row(contentModifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
-                        Text(status, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.line)) {
-                            Box(Modifier.fillMaxWidth((step.percent ?: 0) / 100f).height(1.5.dp).background(look.text))
-                        }
-                    }
-                    Chip(stringResource(R.string.common_cancel), onClick = app.dictation::declineOffer)
-                }
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp), Alignment.Center) {
+        // The words need the room more than the globe does.
+        val hasGlobe = maxWidth >= NARROW_STRIP && LocalDensity.current.fontScale < LARGE_TEXT
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (hasGlobe) {
+                Globe(
+                    40.dp,
+                    Modifier.padding(start = 6.dp, end = 6.dp),
+                    progress = (step as? OfferStep.Downloading)?.let { (it.percent ?: 0) / 100f },
+                    isColourless = (step as? OfferStep.Downloading)?.failure != null,
+                    isGreeting = step == OfferStep.Asking,
+                    isReading = step == OfferStep.Reading
+                )
             }
-        }
-
-        OfferStep.Reading -> Box(contentModifier, Alignment.CenterStart) {
-            Text(
-                stringResource(R.string.foreign_reading),
-                style = Theme.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        is OfferStep.Done -> {
-            val done = stringResource(R.string.foreign_done)
-            Row(contentModifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Announcement(done)
-                Column(Modifier.weight(1f)) {
-                    Text(done, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                if (step is OfferStep.Done) {
+                    Text(step.text, style = Theme.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else {
                     Text(
-                        step.text,
-                        style = Theme.caption,
-                        color = Theme.look.secondaryText,
-                        maxLines = 1,
+                        title,
+                        style = Theme.headline,
+                        maxLines = if (body == null) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    body?.let {
+                        Text(
+                            it,
+                            style = Theme.caption,
+                            color = Theme.look.cardText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Chip(stringResource(R.string.keyboard_paste), isOn = true) {
-                    actions.onPaste(step.text)
-                    app.dictation.endOffer()
-                }
-                Chip(stringResource(R.string.common_copy), onClick = app.dictation::copyOffer)
             }
+            if (step != OfferStep.Reading) IconAction(Icons.Rounded.Close, R.string.common_close, onClick = close)
+            main?.let { (label, onClick) -> CardButton(label, isMain = true, height = 40.dp, onClick = onClick) }
         }
     }
 }
 
-@Composable
-private fun StripAction(text: String, onClick: () -> Unit) = Box(
-    Modifier.height(34.dp).pressable(onClick = onClick),
-    Alignment.Center
-) { Text(text, style = Theme.label, maxLines = 1) }
-
-@Composable
-private fun StripPrimaryAction(text: String, onClick: () -> Unit) {
-    val look = Theme.look
-    Box(
-        Modifier
-            .height(32.dp)
-            .pressable(onClick = onClick)
-            .background(look.text, CircleShape)
-            .padding(horizontal = 14.dp),
-        Alignment.Center
-    ) { Text(text, style = Theme.caption, color = look.background, maxLines = 1) }
+/** Whether the offer shows a white button, next to which dictating steps back. */
+fun hasMainAction(offer: LanguageOffer): Boolean = when (val step = offer.step) {
+    OfferStep.Asking, OfferStep.Failed, is OfferStep.Done -> true
+    is OfferStep.Downloading -> step.failure != null && step.failure != DownloadFailure.Network
+    OfferStep.Reading -> false
 }
 
 /** As much of a long text as the rows need. The line break keeps the end in its place when the beginning goes. */
@@ -260,7 +253,7 @@ private fun Message(text: String?) {
 }
 
 @Composable
-private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
+private fun Chips(app: LoquaraApp, actions: KeyboardActions, collapsed: LanguageOffer?, onExpand: () -> Unit) {
     val context = LocalContext.current
     val settings by app.settings.settings.collectAsStateWithLifecycle()
     val notes by app.notes.notes.collectAsStateWithLifecycle()
@@ -271,6 +264,14 @@ private fun Chips(app: LoquaraApp, actions: KeyboardActions) {
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically
     ) {
+        // Typing put the question aside, it is still there.
+        if (collapsed != null) {
+            val question = offerWords(collapsed).title
+            Box(
+                Modifier.size(48.dp).pressable(onClick = onExpand).semantics { contentDescription = question },
+                Alignment.Center
+            ) { Globe(28.dp) }
+        }
         if (isChoosingStyle) {
             TextStyle.entries.forEach { style ->
                 Chip(stringResource(style.title), isOn = style == settings.style) {
@@ -320,4 +321,5 @@ fun Chip(text: String, label: String? = null, isOn: Boolean = false, onClick: ()
 }
 
 private const val ERROR_MS = 5_000L
-private const val OFFER_MS = 15_000L
+private const val LARGE_TEXT = 1.3f
+private val NARROW_STRIP = 340.dp

@@ -5,8 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.loquara.mobile.dictation.DictationState
-import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.Phase
+import io.loquara.mobile.notes.Note
 
 /** The words of the last dictation, on top of the notes until the next one begins or the user leaves the app. */
 @Stable
@@ -22,7 +22,7 @@ class Spoken {
 
     var session by mutableStateOf(Session())
         private set
-    private var finished: Long? = null
+    private var finished: Note? = null
 
     fun follow(state: DictationState) {
         val note = state.lastNote
@@ -34,15 +34,12 @@ class Spoken {
             }
 
             note != null -> {
-                if (note.id != finished) {
-                    finished = note.id
+                // Also when it was corrected, or the correction undone.
+                if (note.id != finished?.id || note.text != finished?.text) {
+                    finished = note
                     session.note = note.id
                     // The words are usually there already. Without them, the whole text arrives at once.
                     session.phrases = listOf(note.text)
-                }
-                val done = state.offer?.step as? OfferStep.Done
-                if (done != null && session.note == done.noteId) {
-                    session.phrases = listOf(done.text)
                 }
             }
 

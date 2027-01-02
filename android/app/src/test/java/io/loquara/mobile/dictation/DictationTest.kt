@@ -397,7 +397,9 @@ class DictationTest {
         val note = notes.notes.value!!.single()
         assertEquals("Hallo Welt.", note.text)
         assertEquals("de", note.language)
-        assertEquals(OfferStep.Done("Hallo Welt.", note.id), dictation.state.value.offer!!.step)
+        assertEquals("Hallo Welt.", (dictation.state.value.offer!!.step as OfferStep.Done).text)
+        dictation.undoOffer()
+        assertEquals("a note that was never there goes", emptyList<Any>(), notes.notes.value)
         assertEquals(emptyList<String>(), copied)
         assertEquals(emptyList<String>(), files())
     }
@@ -442,13 +444,20 @@ class DictationTest {
         val updated = notes.notes.value!!.single()
         assertEquals("Nový text.", updated.text)
         assertEquals("cs", updated.language)
-        assertEquals(OfferStep.Done("Nový text.", updated.id), dictation.state.value.offer!!.step)
+        val done = dictation.state.value.offer!!.step as OfferStep.Done
+        assertEquals("Old text.", done.original)
+        assertEquals("Old text.", done.previous!!.text)
         assertEquals(emptyList<String>(), copied)
         assertFalse(dictation.pending.isWaiting.value)
         assertEquals(emptyList<String>(), files())
 
         dictation.copyOffer()
         assertEquals(listOf("Nový text."), copied)
+        assertNotNull("stays until it is closed", dictation.state.value.offer)
+
+        dictation.undoOffer()
+        assertEquals("Old text.", notes.notes.value!!.single().text)
+        assertEquals("pl", notes.notes.value!!.single().language)
         assertNull(dictation.state.value.offer)
     }
 
@@ -538,6 +547,90 @@ class DictationTest {
         dictation.deleteAll()
         assertNull(dictation.state.value.offer)
         assertEquals(emptyList<Any>(), notes.notes.value)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    /** Accepted, but the download waits for a connection. */
+    private fun acceptWithoutConnection(text: String = "Wrong.") {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript(text, "en")
+        core.foreignLanguage = "de"
+        core.downloadFailure = DownloadFailure.Network
+        assertTrue(dictation.checkForeign(dictation.transcribe(recordWithSeconds(4))!!))
+        dictation.acceptOffer()
+        dictation.onPacksChanged(packs.state.value)
+    }
+
+    private fun connectAgain(dictation: Dictation = this.dictation) {
+        core.downloadFailure = null
+        core.transcript = Transcript("Richtig.", "de")
+        dictation.retryOffer()
+        dictation.onPacksChanged(packs.state.value)
+    }
+
+    @Test
+    fun `an accepted job survives the next dictation and corrects only its own note`() {
+        acceptWithoutConnection()
+        core.transcript = Transcript("Second.", "en")
+        core.foreignLanguage = ""
+        val second = recordWithSeconds(4)
+        assertNotNull(dictation.state.value.offer)
+        dictation.onTranscribing()
+        assertNull("one job at a time", dictation.transcribe(second))
+
+        connectAgain()
+        assertEquals(setOf("Second.", "Richtig."), notes.notes.value!!.map { it.text }.toSet())
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `a note that was changed keeps its text and the correction is a new note`() {
+        acceptWithoutConnection()
+        notes.setText(notes.notes.value!!.single().id, "My words.")
+
+        connectAgain()
+        assertEquals(setOf("My words.", "Richtig."), notes.notes.value!!.map { it.text }.toSet())
+        assertNull((dictation.state.value.offer!!.step as OfferStep.Done).previous)
+    }
+
+    @Test
+    fun `an accepted job goes on after the app was closed`() {
+        acceptWithoutConnection()
+        val restarted = start()
+        restarted.rescue()
+        assertEquals("never a second note", 1, notes.notes.value!!.size)
+
+        core.downloadFailure = null
+        core.transcript = Transcript("Richtig.", "de")
+        restarted.resume()
+        restarted.onPacksChanged(packs.state.value)
+        assertEquals("Richtig.", notes.notes.value!!.single().text)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `a job that is a day old is deleted`() {
+        acceptWithoutConnection()
+        now += DAY + 1
+        val later = start()
+        later.resume()
+        assertNull(later.state.value.offer)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `a reading that fails keeps the note and can be tried again`() {
+        acceptWithoutConnection()
+        core.downloadFailure = null
+        core.transcript = Transcript("", "")
+        dictation.retryOffer()
+        dictation.onPacksChanged(packs.state.value)
+        assertEquals(OfferStep.Failed, dictation.state.value.offer!!.step)
+        assertEquals("Wrong.", notes.notes.value!!.single().text)
+
+        core.transcript = Transcript("Richtig.", "de")
+        dictation.retryOffer()
+        assertEquals("Richtig.", notes.notes.value!!.single().text)
         assertEquals(emptyList<String>(), files())
     }
 

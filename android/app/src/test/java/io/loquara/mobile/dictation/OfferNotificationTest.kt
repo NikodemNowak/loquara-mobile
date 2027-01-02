@@ -30,8 +30,8 @@ class OfferNotificationTest {
     fun `asking notification shows language and two actions`() {
         val offer = LanguageOffer("de", "German", 35_000_000L, OfferSurface.Notification, OfferStep.Asking)
         val notification = OfferNotification.build(context, offer)
-        assertEquals("That sounded like German", notification.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals(listOf("Add, 35 MB", "Not now"), notification.actions.map { it.title.toString() })
+        assertEquals("Was that German?", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(listOf("Yes, add", "No"), notification.actions.map { it.title.toString() })
         assertNotNull(notification.deleteIntent)
     }
 
@@ -39,7 +39,7 @@ class OfferNotificationTest {
     fun `asking notification omits size when pack is already installed`() {
         val offer = LanguageOffer("cs", "Czech", 0L, OfferSurface.Notification, OfferStep.Asking)
         val notification = OfferNotification.build(context, offer)
-        assertEquals(listOf("Add", "Not now"), notification.actions.map { it.title.toString() })
+        assertEquals(listOf("Yes, add", "No"), notification.actions.map { it.title.toString() })
     }
 
     @Test
@@ -65,14 +65,18 @@ class OfferNotificationTest {
             OfferStep.Downloading(percent = null, failure = DownloadFailure.Network)
         )
         val retry = OfferNotification.build(context, failed)
-        assertEquals(listOf("Try again", "Cancel"), retry.actions.map { it.title.toString() })
+        assertEquals("offline it goes on by itself", listOf("Cancel"), retry.actions.map { it.title.toString() })
+
+        val full = failed.copy(step = OfferStep.Downloading(percent = null, failure = DownloadFailure.Storage))
+        val again = OfferNotification.build(context, full)
+        assertEquals(listOf("Try again", "Cancel"), again.actions.map { it.title.toString() })
     }
 
     @Test
     fun `reading and done notifications use standard actions`() {
         val reading = LanguageOffer("de", "German", 35_000_000L, OfferSurface.Notification, OfferStep.Reading)
         val readingNotification = OfferNotification.build(context, reading)
-        assertEquals("Reading it again…",readingNotification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Reading it again", readingNotification.extras.getString(Notification.EXTRA_TITLE))
         assertTrue(readingNotification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
 
         val done = LanguageOffer(
@@ -83,7 +87,7 @@ class OfferNotificationTest {
             OfferStep.Done("Guten Tag.", noteId = 1)
         )
         val doneNotification = OfferNotification.build(context, done)
-        assertEquals("Here is what you said", doneNotification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Saved as a new note", doneNotification.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Guten Tag.", doneNotification.extras.getString(Notification.EXTRA_TEXT))
         assertEquals(listOf("Copy"), doneNotification.actions.map { it.title.toString() })
     }
@@ -95,8 +99,8 @@ class OfferNotificationTest {
         val polish = context.createConfigurationContext(config)
         val offer = LanguageOffer("de", "niemiecki", 35_000_000L, OfferSurface.Notification, OfferStep.Asking)
         val notification = OfferNotification.build(polish, offer)
-        assertEquals("To brzmiało jak niemiecki", notification.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals(listOf("Dodaj, 35 MB", "Nie teraz"), notification.actions.map { it.title.toString() })
+        assertEquals("Czy to był niemiecki?", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(listOf("Tak, dodaj", "Nie"), notification.actions.map { it.title.toString() })
     }
 
     @Test
