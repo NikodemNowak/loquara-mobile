@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Text
@@ -24,9 +25,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -172,20 +175,31 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPrevi
             } else {
                 stringResource(R.string.offer_add)
             }
+            val look = Theme.look
             Column(
                 Modifier
                     .fillMaxWidth()
                     .bottomFade(28.dp, below = 48.dp + extraBottom)
-                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = extraBottom)
+                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = extraBottom),
+                Arrangement.spacedBy(10.dp)
             ) {
                 Announcement(heard)
                 Text(heard, style = Theme.caption)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TextAction(addLabel, onClick = app.dictation::acceptOffer)
                     TextAction(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                    Box(
+                        Modifier
+                            .pressable(onClick = app.dictation::acceptOffer)
+                            .clip(CircleShape)
+                            .background(look.text)
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        Alignment.Center
+                    ) { Text(addLabel, style = Theme.label, color = look.background, maxLines = 1) }
                 }
             }
         }
@@ -204,16 +218,19 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPrevi
                     val text = stringResource(failure.message)
                     Announcement(text)
                     Text(text, style = Theme.caption)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End)
+                    ) {
+                        TextAction(stringResource(R.string.common_cancel), onClick = app.dictation::declineOffer)
                         TextAction(stringResource(R.string.common_try_again), onClick = app.dictation::retryOffer)
-                        TextAction(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
                     }
                 } else {
                     val status = step.percent?.let { stringResource(R.string.languages_downloading, "$it") }
                         ?: stringResource(R.string.languages_waiting)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(status, Modifier.weight(1f).padding(end = 16.dp), style = Theme.caption)
-                        TextAction(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                        TextAction(stringResource(R.string.common_cancel), onClick = app.dictation::declineOffer)
                     }
                     val fraction = (step.percent ?: 0) / 100f
                     Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.line)) {
@@ -225,13 +242,34 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPrevi
 
         OfferStep.Reading -> Notice(stringResource(R.string.offer_reading)) {}
 
-        is OfferStep.Done -> Notice(stringResource(R.string.offer_done)) {
-            TextAction(
-                stringResource(R.string.common_copy),
-                Modifier.padding(end = 6.dp),
-                onClick = app.dictation::copyOffer
-            )
-            IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::endOffer)
+        is OfferStep.Done -> {
+            val title = stringResource(R.string.offer_done)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .bottomFade(28.dp, below = 48.dp)
+                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin - 14.dp, bottom = 16.dp)
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Announcement(title)
+                Column(Modifier.weight(1f).padding(end = 16.dp), Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = Theme.caption)
+                    Text(
+                        step.text,
+                        style = Theme.caption,
+                        color = Theme.look.secondaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextAction(
+                    stringResource(R.string.common_copy),
+                    Modifier.padding(end = 6.dp),
+                    onClick = app.dictation::copyOffer
+                )
+                IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::endOffer)
+            }
         }
     }
 }

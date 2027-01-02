@@ -69,7 +69,7 @@ object OfferNotification {
                         .addAction(0, context.getString(R.string.common_try_again), broadcast(context, ACTION_RETRY, 1))
                         .addAction(
                             0,
-                            context.getString(R.string.offer_not_now),
+                            context.getString(R.string.common_cancel),
                             broadcast(context, ACTION_NOT_NOW, 2)
                         )
                         .build()
@@ -83,7 +83,7 @@ object OfferNotification {
                         .setProgress(100, step.percent ?: 0, step.percent == null)
                         .addAction(
                             0,
-                            context.getString(R.string.offer_not_now),
+                            context.getString(R.string.common_cancel),
                             broadcast(context, ACTION_NOT_NOW, 2)
                         )
                         .build()

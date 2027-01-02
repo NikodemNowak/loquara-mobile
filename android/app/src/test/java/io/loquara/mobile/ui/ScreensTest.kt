@@ -580,7 +580,6 @@ class ScreensTest(private val look: String) {
         show()
         pass(500)
         val german = if (isPolish) "niemiecki" else "German"
-        val noteId = app.notes.notes.value!!.first().id
         val doneText = if (isPolish) "Guten Tag, wie geht es dir?" else "Guten Tag, how are you?"
         val take = startRecording()
         take.recording.append(ShortArray(4 * 16_000) { 1_000 })
@@ -614,8 +613,11 @@ class ScreensTest(private val look: String) {
         pass(600)
         picture("35-offer-reading")
 
+        val correctedId = stateFlow.value.lastNote!!.id
+        app.notes.correct(correctedId, doneText, "de")
         stateFlow.value = stateFlow.value.copy(
-            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.App, OfferStep.Done(doneText, noteId))
+            lastNote = stateFlow.value.lastNote!!.copy(text = doneText, language = "de"),
+            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.App, OfferStep.Done(doneText, correctedId))
         )
         pass(600)
         picture("36-offer-done")

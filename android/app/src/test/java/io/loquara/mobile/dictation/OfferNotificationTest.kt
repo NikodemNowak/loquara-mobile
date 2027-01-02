@@ -55,6 +55,7 @@ class OfferNotificationTest {
         assertEquals("Downloading, 42%", progress.extras.getString(Notification.EXTRA_TEXT))
         assertEquals(42, progress.extras.getInt(Notification.EXTRA_PROGRESS))
         assertEquals(100, progress.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(listOf("Cancel"), progress.actions.map { it.title.toString() })
 
         val failed = LanguageOffer(
             "de",
@@ -64,7 +65,7 @@ class OfferNotificationTest {
             OfferStep.Downloading(percent = null, failure = DownloadFailure.Network)
         )
         val retry = OfferNotification.build(context, failed)
-        assertEquals(listOf("Try again", "Not now"), retry.actions.map { it.title.toString() })
+        assertEquals(listOf("Try again", "Cancel"), retry.actions.map { it.title.toString() })
     }
 
     @Test

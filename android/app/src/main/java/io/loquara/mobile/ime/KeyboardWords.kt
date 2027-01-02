@@ -123,11 +123,12 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                 Announcement(heard)
                 Text(heard, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StripAction(addLabel, app.dictation::acceptOffer)
                     StripAction(stringResource(R.string.offer_not_now), app.dictation::declineOffer)
+                    StripPrimaryAction(addLabel, app.dictation::acceptOffer)
                 }
             }
         }
@@ -140,11 +141,12 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                     Announcement(reason)
                     Text(reason, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StripAction(stringResource(R.string.common_try_again), app.dictation::retryOffer)
-                        StripAction(stringResource(R.string.offer_not_now), app.dictation::declineOffer)
+                        StripAction(stringResource(R.string.common_cancel), app.dictation::declineOffer)
+                        StripPrimaryAction(stringResource(R.string.common_try_again), app.dictation::retryOffer)
                     }
                 }
             } else {
@@ -158,7 +160,7 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                             Box(Modifier.fillMaxWidth((step.percent ?: 0) / 100f).height(1.5.dp).background(look.text))
                         }
                     }
-                    Chip(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                    Chip(stringResource(R.string.common_cancel), onClick = app.dictation::declineOffer)
                 }
             }
         }
@@ -176,7 +178,16 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
             val done = stringResource(R.string.offer_done)
             Row(contentModifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Announcement(done)
-                Text(done, Modifier.weight(1f), style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f)) {
+                    Text(done, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        step.text,
+                        style = Theme.caption,
+                        color = Theme.look.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Chip(stringResource(R.string.keyboard_paste), isOn = true) {
                     actions.onPaste(step.text)
                     app.dictation.endOffer()
@@ -192,6 +203,19 @@ private fun StripAction(text: String, onClick: () -> Unit) = Box(
     Modifier.height(34.dp).pressable(onClick = onClick),
     Alignment.Center
 ) { Text(text, style = Theme.label, maxLines = 1) }
+
+@Composable
+private fun StripPrimaryAction(text: String, onClick: () -> Unit) {
+    val look = Theme.look
+    Box(
+        Modifier
+            .height(32.dp)
+            .pressable(onClick = onClick)
+            .background(look.text, CircleShape)
+            .padding(horizontal = 14.dp),
+        Alignment.Center
+    ) { Text(text, style = Theme.caption, color = look.background, maxLines = 1) }
+}
 
 /** As much of a long text as the rows need. The line break keeps the end in its place when the beginning goes. */
 private fun newest(words: List<String>): List<String> {
