@@ -475,10 +475,19 @@ class Dictation(
         val removed = synchronized(offerLock) {
             activeOffer.also { activeOffer = null }
         }
-        offerTake?.cancel()
+        val runningTake = offerTake
         offerTake = null
         current.update { if (it.offer != null) it.copy(offer = null) else it }
-        removed?.recording?.delete()
+        val scope = background
+        if (scope != null) {
+            scope.launch {
+                runningTake?.cancel()
+                removed?.recording?.delete()
+            }
+        } else {
+            runningTake?.cancel()
+            removed?.recording?.delete()
+        }
     }
 
     /** Copies the corrected text of a finished offer and closes it. */

@@ -90,20 +90,22 @@ object OfferNotification {
                 }
             }
 
-            OfferStep.Reading -> builder
-                .setContentTitle(context.getString(R.string.offer_reading))
-                .setOngoing(true)
-                .setProgress(0, 0, true)
-                .build()
+            OfferStep.Reading ->
+                builder
+                    .setContentTitle(context.getString(R.string.offer_reading))
+                    .setOngoing(true)
+                    .setProgress(0, 0, true)
+                    .build()
 
-            is OfferStep.Done -> builder
-                .setContentTitle(context.getString(R.string.offer_done))
-                .setContentText(step.text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(step.text))
-                .setOngoing(false)
-                .setAutoCancel(true)
-                .addAction(0, context.getString(R.string.common_copy), broadcast(context, ACTION_COPY, 3))
-                .build()
+            is OfferStep.Done ->
+                builder
+                    .setContentTitle(context.getString(R.string.offer_done))
+                    .setContentText(step.text)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(step.text))
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .addAction(0, context.getString(R.string.common_copy), broadcast(context, ACTION_COPY, 3))
+                    .build()
         }
     }
 
