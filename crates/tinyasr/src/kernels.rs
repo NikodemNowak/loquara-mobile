@@ -554,7 +554,7 @@ mod four {
     use core::arch::aarch64::*;
 
     /// Vectors in lockstep, to fill the time a fused multiply-add waits for the one before.
-    pub const LANES: usize = 4;
+    pub const LANES: usize = 6;
     pub type V<const W: usize> = [float32x4_t; W];
 
     /// For the tables of `horner`.
@@ -2648,9 +2648,14 @@ mod neon {
         unsafe { vdupq_n_f32(0.0) }
     }
 
+    /// From the start of a cache line on: the tiles load two vectors at a time, which costs more across two lines.
+    #[repr(align(64))]
+    struct Line<T>(T);
+
     /// Where the sums of a group of g start.
     fn starts(g: usize) -> &'static [f32; 8] {
-        if g <= SMALL { &[START; 8] } else { &[0.0; 8] }
+        static SMALLS: [Line<[f32; 8]>; 2] = [Line([START; 8]), Line([0.0; 8])];
+        &SMALLS[(g > SMALL) as usize].0
     }
 
     /// The sum of a group as a float; it started at the bits of `start`, for a group over SMALL 0.
@@ -2993,7 +2998,7 @@ mod neon {
         ($name:ident $weights:ident $size:ident $(($r:literal $a:ident $s:ident $an:literal $sn:literal $x:literal $i0:literal $i1:literal $i2:literal $i3:literal $at:literal))*) => {
             #[target_feature(enable = "i8mm")]
             unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 4]; 4] {
-                let mut f = [[zero(); 4]; 4];
+                let mut f = Line([[zero(); 4]; 4]);
                 // SAFETY: reads the caller's (`panel_mm`) 4 row pairs, their scales, a panel and its scales, ng > 0 groups of
                 // g > 0; writes f.
                 unsafe {
@@ -3014,7 +3019,7 @@ mod neon {
                         "b.ne 2b",
                         $($a = inout(reg) a.add($r * 2 * k) => _, $s = inout(reg) sa.add($r * 4 * ng) => _,)*
                         w = inout(reg) w => _, sw = inout(reg) sw => _, c = inout(reg) ng => _, n = out(reg) _,
-                        turns = in(reg) g / 32, start = in(reg) starts(g).as_ptr(), f = in(reg) f.as_mut_ptr(),
+                        turns = in(reg) g / 32, start = in(reg) starts(g).as_ptr(), f = in(reg) f.0.as_mut_ptr(),
                         in("v31") vld1q_f32(starts(g).as_ptr()),
                         out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
                         out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
@@ -3023,7 +3028,7 @@ mod neon {
                         options(nostack)
                     );
                 }
-                f
+                f.0
             }
         };
         ($($name:ident $weights:ident $size:ident),*) => {
@@ -3182,7 +3187,7 @@ mod neon {
         ($name:ident $rows:literal $weights:ident $size:ident $(($r:literal $a:ident $an:literal $s:ident $x:literal $i0:literal $i1:literal $at:literal))*) => {
             #[target_feature(enable = "dotprod")]
             unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 2]; $rows] {
-                let mut f = [[zero(); 2]; $rows];
+                let mut f = Line([[zero(); 2]; $rows]);
                 // SAFETY: reads the caller's (`panel4`) rows, their scales, a panel and its scales, ng > 0 groups of g > 0;
                 // writes f.
                 unsafe {
@@ -3206,7 +3211,7 @@ mod neon {
                         "b.ne 2b",
                         $($a = inout(reg) a.add($r * k) => _, $s = inout(reg) sa.add($r * ng) => _,)*
                         w = inout(reg) w => _, sw = inout(reg) sw => _, c = inout(reg) ng => _, n = out(reg) _,
-                        turns = in(reg) g / 32, start = in(reg) starts(g).as_ptr(), f = in(reg) f.as_mut_ptr(),
+                        turns = in(reg) g / 32, start = in(reg) starts(g).as_ptr(), f = in(reg) f.0.as_mut_ptr(),
                         in("v26") vld1q_f32(starts(g).as_ptr()), in("v27") vdupq_n_u8(0xf0),
                         out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
                         out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
@@ -3215,7 +3220,7 @@ mod neon {
                         options(nostack)
                     );
                 }
-                f
+                f.0
             }
         };
     }
