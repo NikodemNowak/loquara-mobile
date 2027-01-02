@@ -152,13 +152,14 @@ impl CausalSeqNorm {
         Ok(Self { scale, offset, ballast_frames, ballast_sum })
     }
 
-    fn apply(&self, x: &mut [f32], d: usize) {
+    /// `run`: the sum over the `past` frames before these (with the ballast), carried on.
+    fn apply(&self, x: &mut [f32], d: usize, past: usize, run: &mut Option<f32>) {
         let inv_d = 1.0 / d as f32;
-        let mut run = self.ballast_sum;
+        let run = run.get_or_insert(self.ballast_sum);
         for (t, row) in x.chunks_exact_mut(d).enumerate() {
             let s = crate::kernels::sum_sq(row);
-            run += s * inv_d;
-            let len = self.ballast_frames + (t + 1) as f32;
+            *run += s * inv_d;
+            let len = self.ballast_frames + (past + t + 1) as f32;
             let mult = self.scale * (len / run.max(1e-12)).sqrt() + self.offset;
             for v in row.iter_mut() {
                 *v *= mult;
@@ -406,7 +407,7 @@ impl ZapConv {
         })
     }
 
-    fn forward(&self, x: &[f32], t: usize) -> Vec<f32> {
+    fn forward(&self, x: &[f32], t: usize, cache: &mut LayerCache) -> Vec<f32> {
         crate::prof::prof!("zap: convolution");
         let d = self.dim;
         let k = self.kernel;
@@ -432,22 +433,28 @@ impl ZapConv {
 
         // Causal depthwise conv1d + causal weighted mean, then multiply by y_gate
         let mut h = any(t * d);
-        let mut cumsum = vec![0.0f32; d];
+        // the frames before these that the taps still read, then these
+        let before = cache.conv_x.len() / d;
+        let mut seq = core::mem::take(&mut cache.conv_x);
+        seq.extend_from_slice(&x_part);
+        cache.conv_sum.resize(d, 0.0);
+        let cumsum = &mut cache.conv_sum;
         for i in 0..t {
             let cur = &x_part[i * d..(i + 1) * d];
             for c in 0..d {
                 cumsum[c] += cur[c];
             }
-            let inv_n = 1.0 / (i + 1) as f32;
+            let inv_n = 1.0 / (cache.frames + i + 1) as f32;
             let dst = &mut h[i * d..(i + 1) * d];
-            // tap j in 0..k reads time (i + j - left_pad); valid when i + j >= left_pad
-            let j0 = left_pad.saturating_sub(i);
+            // tap j in 0..k reads time (i + j - left_pad), the first frame in `seq` being -before
+            let at = before + i;
+            let j0 = left_pad.saturating_sub(at);
             taps(
                 dst,
                 None,
                 (j0..k).map(|j| {
-                    let ti = i + j - left_pad;
-                    (&self.dw_w[j * d..(j + 1) * d], &x_part[ti * d..(ti + 1) * d])
+                    let ti = at + j - left_pad;
+                    (&self.dw_w[j * d..(j + 1) * d], &seq[ti * d..(ti + 1) * d])
                 }),
             );
             let yg = &y_gate[i * d..(i + 1) * d];
@@ -457,6 +464,8 @@ impl ZapConv {
         }
         give(x_part);
         give(y_gate);
+        seq.drain(..(before + t).saturating_sub(left_pad) * d);
+        cache.conv_x = seq;
 
         silu(&mut h);
         let out = self.out_proj.apply(&h, t);
@@ -501,16 +510,20 @@ impl ZapAttn {
         x_vg: &[f32],
         t: usize,
         dim: usize,
-        basis_p: &Packed, // packed (2*t - 1) x (2*NUM_FREQS)
+        basis_p: &Packed, // packed (2*(past + t) - 1) x (2*NUM_FREQS), past = the cached frames
         chunk_s: usize, // 0 = full context, >0 = chunk size at this stack's rate
         left_chunks: usize,
+        cache: &mut LayerCache,
+        keep: usize, // frames of keys and values the next chunk attends to
     ) -> Vec<f32> {
 
         crate::prof::prof!("zap: attention");        let (h, qd, pd, vd) = (self.heads, self.qd, self.pd, self.vd);
         let qdim = h * qd;
         let vdim = h * vd;
         let qkp_dim = 2 * qdim + h * pd;
-        let n_lags = 2 * t - 1;
+        let past = cache.vals.len() / vdim;
+        let tk = past + t;
+        let n_lags = 2 * tk - 1;
 
         let mut xq = copy(x_qkp);
         self.in_norm.apply(&mut xq, dim);
@@ -541,23 +554,32 @@ impl ZapAttn {
 
         // Causal weighted mean over gated v_all
         let mut wm = any(t * vdim);
-        let mut cumsum = vec![0.0f32; vdim];
+        cache.att_sum.resize(vdim, 0.0);
+        let cumsum = &mut cache.att_sum;
         for i in 0..t {
             let vrow = &v_all[i * vdim..(i + 1) * vdim];
             let wrow = &mut wm[i * vdim..(i + 1) * vdim];
-            let inv_n = 1.0 / (i + 1) as f32;
+            let inv_n = 1.0 / (cache.frames + i + 1) as f32;
             for c in 0..vdim {
                 cumsum[c] += vrow[c];
                 wrow[c] = cumsum[c] * inv_n * self.wm_w[c];
             }
         }
 
+        // keys and values: the cached frames, then these
+        let mut keys = core::mem::take(&mut cache.keys);
+        for row in qkp.chunks_exact(qkp_dim) {
+            keys.extend_from_slice(&row[..qdim]);
+        }
+        let mut vals = core::mem::take(&mut cache.vals);
+        vals.extend_from_slice(&v_all);
+
         // Per-head Q, K*scale, P, V -> attention -> out_v (t x vdim)
         let k_scale = 1.0 / (qd as f32).sqrt();
         let mut out_v = any(t * vdim);
 
         let mut head_outs = any(h * t * vd);
-        crate::par::chunks_mut(&mut head_outs, t * vd, h * t * t * (qd + vd), |hi, out_h| {
+        crate::par::chunks_mut(&mut head_outs, t * vd, h * t * tk * (qd + vd), |hi, out_h| {
             let mut qh = any(t * qd);
             let mut ph = any(t * pd);
             for i in 0..t {
@@ -570,8 +592,8 @@ impl ZapAttn {
                 ph[i * pd..(i + 1) * pd].copy_from_slice(&row[2 * qdim + hi * pd..2 * qdim + (hi + 1) * pd]);
             }
 
-            // scores = (qh * k_scale) @ kh^T: (t x t)
-            let mut scores = gemm_attn_qk(&qh, t, &qkp, t, qd, qkp_dim, qdim + hi * qd);
+            // scores = (qh * k_scale) @ kh^T: (t x tk)
+            let mut scores = gemm_attn_qk(&qh, t, &keys, tk, qd, qdim, hi * qd);
 
             // pos_all = ph @ rwb_h: ph is (t x pd), rwb_h is (pd x n_lags)
             let rwb_h = &rwb[hi * pd * n_lags..(hi + 1) * pd * n_lags];
@@ -580,29 +602,30 @@ impl ZapAttn {
 
             // Add strided pos_scores, apply chunk mask if streaming, softmax each row
             for i in 0..t {
-                let srow = &mut scores[i * t..(i + 1) * t];
-                let prow = &pos_all[i * n_lags + (t - 1 - i)..i * n_lags + (t - 1 - i) + t];
-                let (lo_j, hi_j) = if chunk_s > 0 {
+                let srow = &mut scores[i * tk..(i + 1) * tk];
+                let prow = &pos_all[i * n_lags + (t - 1 - i)..i * n_lags + (t - 1 - i) + tk];
+                // a live stream gives one chunk after the cached frames: all of them are in reach
+                let (lo_j, hi_j) = if chunk_s > 0 && past == 0 {
                     let tc = i / chunk_s;
                     let lo_c = tc.saturating_sub(left_chunks);
                     (lo_c * chunk_s, ((tc + 1) * chunk_s).min(t))
                 } else {
-                    (0, t)
+                    (0, tk)
                 };
-                if lo_j == 0 && hi_j == t {
-                    for j in 0..t {
+                if lo_j == 0 && hi_j == tk {
+                    for j in 0..tk {
                         srow[j] += prow[j];
                     }
                 } else {
-                    for j in 0..t {
+                    for j in 0..tk {
                         srow[j] = if j < lo_j || j >= hi_j { -1000.0 } else { srow[j] + prow[j] };
                     }
                 }
                 crate::kernels::softmax_inplace(srow);
             }
 
-            // out_h = scores (t x t) @ vh (t x vd)
-            let oh = gemm_attn_wv(&scores, t, t, &v_all, vd, vdim, hi * vd);
+            // out_h = scores (t x tk) @ vh (tk x vd)
+            let oh = gemm_attn_wv(&scores, t, tk, &vals, vd, vdim, hi * vd);
             out_h.copy_from_slice(&oh);
             give(oh);
 
@@ -619,6 +642,10 @@ impl ZapAttn {
         give(qkp);
         give(rwb);
         give(v_all);
+        let old = tk.saturating_sub(keep);
+        keys.drain(..old * qdim);
+        vals.drain(..old * vdim);
+        (cache.keys, cache.vals) = (keys, vals);
 
         for i in 0..t * vdim {
             out_v[i] = (out_v[i] + wm[i]) * g_out[i];
@@ -630,6 +657,25 @@ impl ZapAttn {
         give(out_v);
         y
     }
+}
+
+/// What a layer remembers of the frames before the ones it is given: nothing for a whole recording.
+#[derive(Default)]
+struct LayerCache {
+    frames: usize,
+    keys: Vec<f32>,
+    vals: Vec<f32>,
+    att_sum: Vec<f32>,
+    conv_x: Vec<f32>,
+    conv_sum: Vec<f32>,
+    norm_run: Option<f32>,
+}
+
+/// A live stream's encoder memory: every frame goes through the network once.
+#[derive(Default)]
+pub struct ZapState {
+    layers: Vec<Vec<LayerCache>>, // per stack
+    basis: Vec<(usize, Packed)>,  // per stack, for the length it was made for
 }
 
 struct ZapLayer {
@@ -649,6 +695,8 @@ impl ZapLayer {
         basis_p: &Packed,
         chunk_s: usize,
         left_chunks: usize,
+        cache: &mut LayerCache,
+        keep: usize,
     ) {
         let src_orig = copy(src);
 
@@ -658,13 +706,13 @@ impl ZapLayer {
         give(f1);
 
         // self_attn(src_pre_ff1 = src_orig, src)
-        let sa = self.attn.forward(&src_orig, src, t, dim, basis_p, chunk_s, left_chunks);
+        let sa = self.attn.forward(&src_orig, src, t, dim, basis_p, chunk_s, left_chunks, cache, keep);
         add(src, &sa);
         give(sa);
 
         // optional conv + ff2
         if let Some(conv) = &self.conv {
-            let cv = conv.forward(src, t);
+            let cv = conv.forward(src, t, cache);
             add(src, &cv);
             give(cv);
             if let Some(ff2) = &self.ff2 {
@@ -680,7 +728,8 @@ impl ZapLayer {
         }
         give(src_orig);
 
-        self.norm.apply(src, dim);
+        self.norm.apply(src, dim, cache.frames, &mut cache.norm_run);
+        cache.frames += t;
         for v in src.iter_mut() {
             *v = v.clamp(-5.0, 5.0);
         }
@@ -698,7 +747,13 @@ struct ZapStack {
 }
 
 impl ZapStack {
-    fn forward(&self, x_full: &mut [f32], t_pad: usize, d0: usize, chunk_size: usize, left_chunks: usize) {
+    /// The basis for a stack that attends to `len` frames.
+    fn basis(len: usize) -> Packed {
+        Packed::from_rows(&angular_freq_basis(len), 2 * len - 1, 2 * NUM_FREQS)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward(&self, x_full: &mut [f32], t_pad: usize, d0: usize, chunk_size: usize, left_chunks: usize, caches: &mut [LayerCache], basis_p: &Packed) {
         crate::prof::prof!("zap: stack rest");
         let t = t_pad / self.ds;
         let full_dim = d0 * self.ds;
@@ -715,10 +770,8 @@ impl ZapStack {
             src[i] *= isc;
         }
 
-        let basis = angular_freq_basis(t);
-        let basis_p = Packed::from_rows(&basis, 2 * t - 1, 2 * NUM_FREQS);
-        for (l, layer) in self.layers.iter().enumerate() {
-            layer.forward(&mut src, t, dim, &basis_p, chunk_s, left_chunks);
+        for (l, (layer, cache)) in self.layers.iter().zip(caches).enumerate() {
+            layer.forward(&mut src, t, dim, basis_p, chunk_s, left_chunks, cache, left_chunks * chunk_s);
             let rl = self.residual_scales[l + 1];
             for (b, &s) in bypass.iter_mut().zip(&src) {
                 *b += rl * s;
@@ -866,9 +919,41 @@ impl ZapEncoder {
 
         let left_chunks = if chunk_size > 0 { left_frames / chunk_size } else { 0 };
         for st in &self.stacks {
-            st.forward(&mut e, t_pad, d0, chunk_size, left_chunks);
+            let mut caches: Vec<LayerCache> = st.layers.iter().map(|_| LayerCache::default()).collect();
+            st.forward(&mut e, t_pad, d0, chunk_size, left_chunks, &mut caches, &ZapStack::basis(t_pad / st.ds));
         }
+        self.finish(e, tc)
+    }
 
+    /// Whether chunks of this many rows can be streamed: a whole number of frames in every stack.
+    pub fn streams(&self, chunk: usize) -> bool {
+        chunk > 0 && chunk % self.ds_max == 0
+    }
+
+    /// The next chunk of a live stream: its rows (`ZapEmbed::rows`, a multiple of every stack's downsampling) ->
+    /// their encoder output, attending to `left_frames` frames before them. The same as a whole recording
+    /// encoded in chunks, with every frame computed once.
+    pub fn stream(&self, mut e: Vec<f32>, tc: usize, lang_vec: &[f32], left_frames: usize, state: &mut ZapState) -> (Vec<f32>, usize) {
+        let d0 = self.d0;
+        e.chunks_exact_mut(d0).for_each(|r| add(r, lang_vec));
+        if state.layers.is_empty() {
+            state.layers = self.stacks.iter().map(|s| s.layers.iter().map(|_| LayerCache::default()).collect()).collect();
+            state.basis = self.stacks.iter().map(|_| (1, ZapStack::basis(1))).collect();
+        }
+        for ((st, caches), basis) in self.stacks.iter().zip(&mut state.layers).zip(&mut state.basis) {
+            let chunk_s = tc / st.ds;
+            let left_chunks = left_frames / tc;
+            // the frames its keys cover: the cached ones (the same in every layer) and this chunk
+            let cached = (caches[0].frames).min(left_chunks * chunk_s);
+            if basis.0 != cached + chunk_s {
+                *basis = (cached + chunk_s, ZapStack::basis(cached + chunk_s));
+            }
+            st.forward(&mut e, tc, d0, tc, left_chunks, caches, &basis.1);
+        }
+        self.finish(e, tc)
+    }
+
+    fn finish(&self, mut e: Vec<f32>, tc: usize) -> (Vec<f32>, usize) {
         // Output downsample_by(out_ds) + truncate to ceil(tc / out_ds) + out_norm
         let t_out = tc.div_ceil(self.out_ds);
         let enc_dim = self.enc_dim;

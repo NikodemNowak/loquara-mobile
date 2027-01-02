@@ -2014,6 +2014,9 @@ impl Model {
             None => None,
         };
         let (vad_on, vad_off) = vad_thresholds(&w.text)?;
+        if zap.as_ref().is_some_and(|z| !z.streams(chunk)) {
+            return Err(SHAPE);
+        }
         Ok(Model {
             head,
             pnc,
@@ -2966,7 +2969,8 @@ pub struct Stream<'m> {
     /// Encoder output of every chunk so far (frames x 512), kept when `keep_enc` is set (tests).
     pub keep_enc: bool,
     pub enc: Vec<f32>,
-    zap_feats: Vec<f32>, // sliding fbank window for Zapformer live streaming
+    zap_feats: Vec<f32>, // Zapformer: the features before the next chunk that its first rows read
+    zap: crate::zapformer::ZapState,
 }
 
 impl<'m> Stream<'m> {
@@ -3005,6 +3009,7 @@ impl<'m> Stream<'m> {
             keep_enc: false,
             enc: Vec::new(),
             zap_feats: Vec::new(),
+            zap: Default::default(),
         }
     }
 
@@ -3047,31 +3052,21 @@ impl<'m> Stream<'m> {
         let m = self.m;
         let win = self.window();
         if let Some(z) = &m.zap {
-            // Sliding causal chunked window for Zapformer live streaming (memory-bounded to ~left_context + chunk)
+            // the chunk's rows also read the 6 features before this window
+            let skip = if self.zap_feats.is_empty() { 0 } else { 3 };
+            let mut x = core::mem::take(&mut self.zap_feats);
+            x.extend_from_slice(&feats[..win * BINS]);
+            let (rows, tc) = z.rows(&x, x.len() / BINS, skip, m.chunk);
             let step = 2 * m.chunk;
-            let max_f = 2 * (m.left + m.chunk) + 13; // whole chunks + the 13 frames the front end looks ahead
-            if self.zap_feats.is_empty() {
-                self.zap_feats.extend_from_slice(&feats[..win * BINS]);
-            } else {
-                let tail_start = (win - step) * BINS;
-                self.zap_feats.extend_from_slice(&feats[tail_start..win * BINS]);
-                let cur_f = self.zap_feats.len() / BINS;
-                if cur_f > max_f {
-                    self.zap_feats.drain(..(cur_f - max_f) * BINS);
-                }
-            }
-            let nf = self.zap_feats.len() / BINS;
-            let (enc, te) = z.encode(&self.zap_feats, nf, &m.lang_vec[self.lang], m.chunk, m.left);
-            let out_step = (m.chunk / 2).max(1);
-            let Some((start, end)) = zap_chunk_slice(te, out_step) else {
-                return Vec::new();
-            };
-            let slice = &enc[start * z.enc_dim..end * z.enc_dim];
+            x.clear();
+            x.extend_from_slice(&feats[(step - 6) * BINS..step * BINS]);
+            self.zap_feats = x;
+            let (enc, te) = z.stream(rows, tc, &m.lang_vec[self.lang], m.left, &mut self.zap);
             if self.keep_enc {
-                self.enc.extend_from_slice(slice);
+                self.enc.extend_from_slice(&enc);
             }
-            let frame0 = (self.chunks * out_step) as u32;
-            return m.greedy(slice, end - start, self.lang, &mut self.dec, frame0, None);
+            let frame0 = (self.chunks * m.chunk / 2) as u32;
+            return m.greedy(&enc, te, self.lang, &mut self.dec, frame0, None);
         }
         let Some(emb) = &m.embed else {
             return Vec::new();
@@ -3120,14 +3115,6 @@ fn vad_thresholds(text: &BTreeMap<String, String>) -> R<(f32, f32)> {
 
 /// Output frame range `(start, end)` for a Zapformer live chunk, omitting the 2 trailing frames that belong
 /// to the next, unfinished chunk.
-fn zap_chunk_slice(te: usize, out_step: usize) -> Option<(usize, usize)> {
-    let take = out_step.min(te);
-    if take == 0 {
-        return None;
-    }
-    let end = te.saturating_sub(2).max(take);
-    Some((end - take, end))
-}
 
 #[cfg(test)]
 mod tests {
@@ -3190,15 +3177,6 @@ mod tests {
         bad.extend_from_slice(&0u32.to_le_bytes()); // tensors
         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
         assert!(Model::from_bytes(&bad).is_err());
-    }
-
-    #[test]
-    fn zap_chunk_slice_omits_two_unfinished_trailing_frames() {
-        assert_eq!(zap_chunk_slice(0, 8), None);
-        assert_eq!(zap_chunk_slice(1, 8), Some((0, 1)));
-        assert_eq!(zap_chunk_slice(2, 8), Some((0, 2)));
-        assert_eq!(zap_chunk_slice(10, 8), Some((0, 8)));
-        assert_eq!(zap_chunk_slice(18, 8), Some((8, 16)));
     }
 
     #[test]
