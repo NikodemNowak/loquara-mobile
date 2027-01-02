@@ -2048,7 +2048,7 @@ impl Quant {
             // for more than one tile of rows an int4 panel is unpacked once, into the L1 cache (the plain kernels: any panel)
             let once = self.lay == Lay::Pair || self.int4 && rows > neon::ROWS4;
             let mut u = if once { crate::pool::any_i8(k * 8) } else { Vec::new() };
-            self.panels(rows, rows <= 4 && self.lay == Lay::Dot4, jp0, jp1, bias, out, c0, stride, |w, sw, b, two, op, st| {
+            self.panels(rows, rows <= neon::TWO && self.lay == Lay::Dot4, jp0, jp1, bias, out, c0, stride, |w, sw, b, two, op, st| {
                 let (q, sa, w, sw, b) = (q.as_ptr(), sa.as_ptr(), w.as_ptr(), sw.as_ptr(), b.as_ptr());
                 // SAFETY: rows of k codes in q and of ng scales in sa (asserted); the panels, their scales, bias and rows of
                 // out as `panels` promises. The `sdot` layout is built only on a CPU with dotprod (`layout`; tests ask).
@@ -2566,6 +2566,9 @@ mod neon {
     pub const ROWS4: usize = 8;
     pub const PAIRS: usize = 3;
 
+    /// The most rows to take two panels at a time for with `sdot`: Apple's four multiplies a cycle want 12 sums or more.
+    pub const TWO: usize = if cfg!(target_vendor = "apple") { 4 } else { 2 };
+
     /// The sums of a group of at most SMALL start at the bits of 1.5 * 2^23. They stay under 2^22 (127 * 128 * 256), so the
     /// bits are those of the float 1.5 * 2^23 + sum and a subtraction makes that the sum; scvtf takes a Cortex or Neoverse
     /// core four times as long.
@@ -2582,7 +2585,7 @@ mod neon {
 
     /// Whether the groups are for the tiles in assembly.
     fn whole(g: usize) -> bool {
-        g % 64 == 0 && g <= SMALL
+        g % 32 == 0 && g <= SMALL
     }
 
     /// Splits `n` rows (or pairs) into tiles of `max`, the last two evened out: no tail of one row, which would wait for its
@@ -2755,18 +2758,18 @@ mod neon {
     /// 24..=26, weights 27..=30, START 31. 12 sums are enough for a latency of 3 at four multiplies a cycle.
     #[target_feature(enable = "i8mm")]
     unsafe fn smmla3(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 4]; 3] {
-        let zero = vdupq_n_f32(0.0);
-        let mut f = [[zero; 4]; 3];
-        let [[f0, f1, f2, f3], [f4, f5, f6, f7], [f8, f9, f10, f11]] = &mut f;
         // SAFETY: reads the caller's (`panel_mm`) 3 row pairs, their scales, a panel and its scales, ng > 0 groups of g > 0.
         unsafe {
+            let zero = vdupq_n_f32(0.0);
+            let mut f = [[zero; 4]; 3];
+            let [[f0, f1, f2, f3], [f4, f5, f6, f7], [f8, f9, f10, f11]] = &mut f;
             core::arch::asm!(
                 "2:",
                 "ldp q0, q1, [{start}]", "ldp q2, q3, [{start}]", "ldp q4, q5, [{start}]",
                 "ldp q6, q7, [{start}]", "ldp q8, q9, [{start}]", "ldp q10, q11, [{start}]",
                 "mov {n}, {blocks}",
-                "3:", // 64 k
-                ".rept 8",
+                "3:", // 32 k
+                ".rept 4",
                 "ldr q24, [{a0}], #16", "ldr q25, [{a1}], #16", "ldr q26, [{a2}], #16",
                 "ldp q27, q28, [{w}], #32", "ldp q29, q30, [{w}], #32",
                 "smmla v0.4s, v24.16b, v27.16b", "smmla v4.4s, v25.16b, v27.16b", "smmla v8.4s, v26.16b, v27.16b",
@@ -2786,7 +2789,7 @@ mod neon {
                 a0 = inout(reg) a => _, a1 = inout(reg) a.add(2 * k) => _, a2 = inout(reg) a.add(4 * k) => _,
                 s0 = inout(reg) sa => _, s1 = inout(reg) sa.add(4 * ng) => _, s2 = inout(reg) sa.add(8 * ng) => _,
                 w = inout(reg) w => _, sw = inout(reg) sw => _, c = inout(reg) ng => _, n = out(reg) _,
-                blocks = in(reg) g / 64, start = in(reg) STARTS.as_ptr(), in("v31") vdupq_n_f32(START),
+                blocks = in(reg) g / 32, start = in(reg) STARTS.as_ptr(), in("v31") vdupq_n_f32(START),
                 inout("v12") zero => *f0, inout("v13") zero => *f1, inout("v14") zero => *f2, inout("v15") zero => *f3,
                 inout("v16") zero => *f4, inout("v17") zero => *f5, inout("v18") zero => *f6, inout("v19") zero => *f7,
                 inout("v20") zero => *f8, inout("v21") zero => *f9, inout("v22") zero => *f10, inout("v23") zero => *f11,
@@ -2795,8 +2798,8 @@ mod neon {
                 out("v29") _, out("v30") _,
                 options(nostack, readonly)
             );
+            f
         }
-        f
     }
 
     /// dotprod, `sdot` layout: `rows` rows x one panel (`two`, for at most 4 rows: two); row r's sums + bias at
@@ -2920,16 +2923,16 @@ mod neon {
         ($name:ident, $rows:literal, $($r:literal $a:ident $s:ident $lo:literal $hi:literal $x:literal $at:literal),*) => {
             #[target_feature(enable = "dotprod")]
             unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 2]; $rows] {
-                let mut f = [[vdupq_n_f32(0.0); 2]; $rows];
                 // SAFETY: reads the caller's (`panel4`) rows, their scales, a panel and its scales, ng > 0 groups of g > 0;
                 // writes f.
                 unsafe {
+                    let mut f = [[vdupq_n_f32(0.0); 2]; $rows];
                     core::arch::asm!(
                         "2:",
                         $(concat!("ldp q", $lo, ", q", $hi, ", [{start}]"),)*
                         "mov {n}, {blocks}",
-                        "3:", // 64 k
-                        ".rept 4",
+                        "3:", // 32 k
+                        ".rept 2",
                         $(concat!("ldr q", $x, ", [{", stringify!($a), "}], #16"),)*
                         "ldp q24, q25, [{w}], #32",
                         $(concat!("sdot v", $lo, ".4s, v24.16b, v", $x, ".4b[0]"), concat!("sdot v", $hi, ".4s, v25.16b, v", $x, ".4b[0]"),)*
@@ -2958,15 +2961,15 @@ mod neon {
                         "b.ne 2b",
                         $($a = inout(reg) a.add($r * k) => _, $s = inout(reg) sa.add($r * ng) => _,)*
                         w = inout(reg) w => _, sw = inout(reg) sw => _, c = inout(reg) ng => _, n = out(reg) _,
-                        blocks = in(reg) g / 64, start = in(reg) STARTS.as_ptr(), f = in(reg) f.as_mut_ptr(), in("v26") vdupq_n_f32(START),
+                        blocks = in(reg) g / 32, start = in(reg) STARTS.as_ptr(), f = in(reg) f.as_mut_ptr(), in("v26") vdupq_n_f32(START),
                         out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
                         out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
                         out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
                         out("v24") _, out("v25") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
                         options(nostack)
                     );
+                    f
                 }
-                f
             }
         };
     }

@@ -32,7 +32,7 @@ edit('prof.rs', [[`        out.push((format!("{kind}: {m} x {k} by {n}"), (m * n
     // the same product with weights, activations and results that were not in the cache (64 MB of weights, by turns)
     for (m, n, k) in [(51, 384, 768), (51, 768, 384), (51, 1024, 384)] {
         let many = (64 << 20) / (n * k / 2);
-        let ls: Vec<Linear> = (0..many).map(|_| Linear { w: Weight::Int(Quant::new(n, k, 64, true, |_, _| code() >> 4, |_, _| 0.01)), b: None }).collect();
+        let ls: Vec<Linear> = (0..many).map(|_| Linear { w: Weight::Int(Quant::new(n, k, 64, true, |j, p| ((j * 31 + p * 17 + j * p) % 16) as i8 - 8, |_, _| 0.01)), b: None }).collect();
         let a: Vec<Vec<f32>> = (0..many / 4).map(|_| (0..m * k).map(|_| code() as f32 / 100.0).collect()).collect();
         for (what, one_l, one_a) in [("hot", true, true), ("weights cold", false, true), ("activations cold", true, false), ("both cold", false, false)] {
             let (mut best, mut sum) = (f64::MAX, 0.0);
