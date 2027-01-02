@@ -142,6 +142,9 @@
     <string name="microphone_phone">Phone</string>
     <string name="microphone_headset">Headset</string>
     <string name="microphone_body">Automatic uses the phone, which usually hears best, or a headset with a cable. Choose Headset to speak into Bluetooth earphones.</string>
+    <string name="settings_haptics">Vibration</string>
+    <string name="settings_haptics_body">Feel when Loquara listens, stops and writes</string>
+    <string name="settings_key_haptics">Vibrate on keys</string>
     <string name="style_plain">Plain</string>
     <string name="style_message">Message</string>
     <string name="style_list">List</string>

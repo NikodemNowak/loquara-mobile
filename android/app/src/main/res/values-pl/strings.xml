@@ -142,6 +142,9 @@
     <string name="microphone_phone">Telefon</string>
     <string name="microphone_headset">Słuchawki</string>
     <string name="microphone_body">Automatycznie wybiera telefon, bo zwykle słyszy najlepiej, albo słuchawki na kablu. Wybierz Słuchawki, aby mówić do słuchawek Bluetooth.</string>
+    <string name="settings_haptics">Wibracje</string>
+    <string name="settings_haptics_body">Czujesz, kiedy Loquara słucha, kończy i zapisuje</string>
+    <string name="settings_key_haptics">Wibracje klawiszy</string>
     <string name="style_plain">Zwykły</string>
     <string name="style_message">Wiadomość</string>
     <string name="style_list">Lista</string>
