@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -19,11 +20,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -211,18 +213,28 @@ fun Globe(
     val isLight = !Theme.look.isDark
     val density = LocalDensity.current.density
     val turned = remember { Animatable(if (isGreeting && !isCalm) 0f else 1f) }
-    LaunchedEffect(Unit) { turned.animateTo(1f, tween(GREETING_MS)) }
-    val phase = if (isReading && !isCalm) movingPhase() else remember { mutableFloatStateOf(0f) }
-    val moving by phase
+    LaunchedEffect(Unit) { turned.animateTo(1f, tween(GREETING_MS, easing = LinearEasing)) }
+    // Both move in steps: a picture is made for each step, not for each frame.
+    val turnStep by remember { derivedStateOf { (turned.value * TURN_STEPS).roundToInt() } }
+    val waveStep = if (isReading && !isCalm) movingStep() else 0
     val shape = GlobeShape(
         progress = progress,
         wave = if (isReading) 0.3f else 0.2f,
-        phase = if (isReading) 2.4f + moving else 0f,
-        turn = cos(acos(RESTING_TURN) + turned.value * TWO_PI),
+        phase = if (isReading) 2.4f + waveStep * TWO_PI / WAVE_STEPS else 0f,
+        turn = cos(acos(RESTING_TURN) + FastOutSlowInEasing.transform(turnStep.toFloat() / TURN_STEPS) * TWO_PI),
         isColourless = isColourless
     )
+    // The wave goes round, so its pictures are made once and shown again.
+    val wavePictures = remember(isReading, isLight, density, size) { arrayOfNulls<ImageBitmap>(WAVE_STEPS) }
+    val draw = { globeBitmap(size.value, density, isLight, shape).asImageBitmap() }
     val picture = remember(shape, isLight, density, size) {
-        globeBitmap(size.value, density, isLight, shape).asImageBitmap()
+        if (isReading && turnStep == TURN_STEPS) {
+            wavePictures[waveStep] ?: draw().also {
+                wavePictures[waveStep] = it
+            }
+        } else {
+            draw()
+        }
     }
     Canvas(modifier.size(size).clearAndSetSemantics {}) {
         val padding = (picture.width - this.size.width) / 2
@@ -231,12 +243,20 @@ fun Globe(
 }
 
 @Composable
-private fun movingPhase() = rememberInfiniteTransition(label = "wave").animateFloat(
-    0f,
-    TWO_PI,
-    infiniteRepeatable(tween(WAVE_MS, easing = LinearEasing), RepeatMode.Restart),
-    label = "phase"
-)
+private fun movingStep(): Int {
+    val phase = rememberInfiniteTransition(label = "wave").animateFloat(
+        0f,
+        WAVE_STEPS.toFloat(),
+        infiniteRepeatable(tween(WAVE_MS, easing = LinearEasing), RepeatMode.Restart),
+        label = "phase"
+    )
+    val step by remember { derivedStateOf { phase.value.toInt() % WAVE_STEPS } }
+    return step
+}
 
 private const val GREETING_MS = 2_400
 private const val WAVE_MS = 1_800
+
+/** 20 a second while it turns, and 13 for the wave. */
+private const val TURN_STEPS = 48
+private const val WAVE_STEPS = 24

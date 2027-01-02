@@ -177,7 +177,8 @@ class DictationEndToEndTest {
 
         // From the question to the corrected note, with the real download and the real model.
         device.findObject(By.text(context.getString(R.string.foreign_yes))).click()
-        waitUntil { app.dictation.state.value.offer?.step !is OfferStep.Asking }
+        // The card of the work, not only its state: the question must have left the screen.
+        assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.common_cancel))), WAIT_MS))
         picture("foreign-working")
         waitUntil(DOWNLOAD_MS) { app.dictation.state.value.offer?.step is OfferStep.Done }
         assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.common_copy))), WAIT_MS))

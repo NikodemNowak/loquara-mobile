@@ -22,8 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,7 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -46,6 +46,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
@@ -59,6 +62,7 @@ import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.ui.Block
 import io.loquara.mobile.ui.components.Announcement
 import io.loquara.mobile.ui.components.CardButton
+import io.loquara.mobile.ui.components.Glyphs
 import io.loquara.mobile.ui.components.IconAction
 import io.loquara.mobile.ui.components.offerWords
 import io.loquara.mobile.ui.components.pressable
@@ -147,8 +151,13 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
         words.title
     }
     val body = when {
+        step is OfferStep.Downloading && step.failure == DownloadFailure.Network ->
+            stringResource(R.string.foreign_offline_short)
+
         step != OfferStep.Asking -> words.body
+
         offer.downloadBytes > 0 -> stringResource(R.string.foreign_size, offer.downloadMegabytes)
+
         else -> null
     }
     Announcement(words.title)
@@ -156,7 +165,7 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), Arrangement.Center, Alignment.CenterVertically) {
             val text = main?.let { "$title ${it.first}" } ?: title
             Chip(text, isOn = main != null) { main?.second?.invoke() }
-            if (step != OfferStep.Reading) IconAction(Icons.Rounded.Close, R.string.common_close, onClick = close)
+            if (step != OfferStep.Reading) IconAction(Glyphs.Close, R.string.common_close, onClick = close)
         }
         return
     }
@@ -175,7 +184,7 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                     isReading = step == OfferStep.Reading
                 )
             }
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Column(Modifier.weight(1f).padding(start = 8.dp).fitHeight(MOST_TEXT)) {
                 if (step is OfferStep.Done) {
                     Text(step.text, style = Theme.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 } else {
@@ -188,18 +197,29 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                         onTextLayout = { layout -> if (layout.lineCount > 1) isCramped = true }
                     )
                     body?.let {
-                        Text(
-                            it,
-                            style = Theme.caption,
-                            color = Theme.look.cardText,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(it, style = Theme.caption, color = Theme.look.cardText, maxLines = 2)
                     }
                 }
             }
-            if (step != OfferStep.Reading) IconAction(Icons.Rounded.Close, R.string.common_close, onClick = close)
+            if (step != OfferStep.Reading) IconAction(Glyphs.Close, R.string.common_close, onClick = close)
             main?.let { (label, onClick) -> CardButton(label, isMain = true, height = 40.dp, onClick = onClick) }
+        }
+    }
+}
+
+/**
+ * The keyboard never changes its height, so large text that does not fit between [most] gets smaller as a whole
+ * instead of being cut off or touching the edge.
+ */
+private fun Modifier.fitHeight(most: Dp) = layout { measurable, constraints ->
+    val text = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+    val height = minOf(text.height, most.roundToPx())
+    val scale = height.toFloat() / text.height
+    layout(text.width, height) {
+        text.placeWithLayer(0, (height - text.height) / 2) {
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin(if (layoutDirection == LayoutDirection.Ltr) 0f else 1f, 0.5f)
         }
     }
 }
@@ -252,7 +272,15 @@ private fun Message(text: String?) {
     Box(
         Modifier.fillMaxSize().padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
         Alignment.CenterStart
-    ) { Text(last, style = Theme.caption, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    ) {
+        Text(
+            last,
+            Modifier.fitHeight(MOST_TEXT),
+            style = Theme.caption,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
@@ -323,6 +351,8 @@ fun Chip(text: String, label: String? = null, isOn: Boolean = false, onClick: ()
     }
 }
 
+/** Of the 64 of the words, so that 6 stay free above and below. */
+private val MOST_TEXT = 52.dp
 private const val ERROR_MS = 5_000L
 private const val LARGE_TEXT = 1.3f
 private val NARROW_STRIP = 340.dp
