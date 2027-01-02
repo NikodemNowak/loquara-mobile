@@ -2098,7 +2098,8 @@ impl Quant {
         {
             // for more than two tiles of rows an int4 panel is unpacked once, into the L1 cache (the plain kernels: any panel)
             let once = self.lay == Lay::Pair || self.int4 && rows > 2 * neon::ROWS4;
-            let mut u = if once { crate::pool::any_i8(k * 8) } else { Vec::new() };
+            let mut u = if once { crate::pool::any_i8(k * 8 + 63) } else { Vec::new() };
+            let at = u.as_ptr().align_offset(64).min(u.len()); // from the start of a cache line on, as the tiles load two vectors at a time
             self.panels(rows, rows <= neon::TWO && self.lay == Lay::Dot4, jp0, jp1, bias, out, c0, stride, |w, sw, b, two, op, st| {
                 let (q, sa, w, sw, b) = (q.as_ptr(), sa.as_ptr(), w.as_ptr(), sw.as_ptr(), b.as_ptr());
                 // SAFETY: rows of k codes in q and of ng scales in sa (asserted); the panels, their scales, bias and rows of
@@ -2106,8 +2107,8 @@ impl Quant {
                 unsafe {
                     match (self.lay, self.int4) {
                         (Lay::Dot4, true) if once => {
-                            neon::unpack::<2>(w, k, &mut u);
-                            neon::panel4::<false>(q, sa, rows, u.as_ptr() as *const u8, sw, two, k, ng, g, b, op, st);
+                            neon::unpack::<2>(w, k, &mut u[at..]);
+                            neon::panel4::<false>(q, sa, rows, u[at..].as_ptr() as *const u8, sw, two, k, ng, g, b, op, st);
                         }
                         (Lay::Dot4, true) => neon::panel4::<true>(q, sa, rows, w, sw, two, k, ng, g, b, op, st),
                         (Lay::Dot4, false) => neon::panel4::<false>(q, sa, rows, w, sw, two, k, ng, g, b, op, st),
@@ -2148,7 +2149,8 @@ impl Quant {
         let (k, g, ng, pairs) = (self.k, self.group, self.k / self.group, rows.div_ceil(2));
         assert!(act.q.len() >= pairs * 2 * k && act.s.len() >= pairs * ng * 4 && g % 16 == 0 && k % g == 0 && k > 0 && self.lay == Lay::Pair);
         let once = self.int4 && pairs > 2 * neon::PAIRS; // as in `block4_neon`
-        let mut u = if once { crate::pool::any_i8(k * 8) } else { Vec::new() };
+        let mut u = if once { crate::pool::any_i8(k * 8 + 63) } else { Vec::new() };
+        let at = u.as_ptr().align_offset(64).min(u.len()); // from the start of a cache line on, as the tiles load two vectors at a time
         #[allow(unsafe_code)]
         self.panels(rows, rows == 2, jp0, jp1, bias, out, c0, stride, |w, sw, b, two, op, st| {
             let (q, sa, w, sw, b) = (act.q.as_ptr(), act.s.as_ptr(), w.as_ptr(), sw.as_ptr(), b.as_ptr());
@@ -2156,8 +2158,8 @@ impl Quant {
             // scales in act (asserted); the panels, their scales, bias and rows of out as `panels` promises.
             unsafe {
                 if once {
-                    neon::unpack::<4>(w, k, &mut u);
-                    neon::panel_mm::<false>(q, sa, rows, u.as_ptr() as *const u8, sw, two, k, ng, g, b, op, st);
+                    neon::unpack::<4>(w, k, &mut u[at..]);
+                    neon::panel_mm::<false>(q, sa, rows, u[at..].as_ptr() as *const u8, sw, two, k, ng, g, b, op, st);
                 } else if self.int4 {
                     neon::panel_mm::<true>(q, sa, rows, w, sw, two, k, ng, g, b, op, st);
                 } else {
