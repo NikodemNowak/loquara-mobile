@@ -3,6 +3,8 @@ name: ARM live
 
 on:
   workflow_dispatch:
+  push:
+    branches: [arm-unpack]
 
 permissions:
   contents: read
