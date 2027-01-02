@@ -60,6 +60,7 @@ class DictationEndToEndTest {
         tile()
         keyboard()
         arabicToEnglish()
+        foreignNotification()
         foreignOffer()
         foreignAppCannotRecord()
     }
@@ -173,7 +174,6 @@ class DictationEndToEndTest {
         // Wait for Compose layout/fade to settle while keeping the system clipboard preview in view if present.
         Thread.sleep(600)
         picture("foreign-offer")
-        notificationPicture("foreign-notification")
 
         // From the question to the corrected note, with the real download and the real model.
         device.findObject(By.text(context.getString(R.string.foreign_yes))).click()
@@ -183,14 +183,23 @@ class DictationEndToEndTest {
         assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.common_copy))), WAIT_MS))
         Thread.sleep(600)
         picture("foreign-done")
-        notificationPicture("foreign-done-notification")
         assertEquals("de", newest().language)
     }
 
-    private fun notificationPicture(name: String) {
+    /** After the tile there is no screen of ours, so the question comes as a notification. */
+    private fun foreignNotification() {
+        speak("de.wav")
+        val component = "${context.packageName}/io.loquara.mobile.dictation.DictationTileService"
+        shell("cmd statusbar expand-settings")
+        shell("cmd statusbar click-tile $component")
+        waitUntil { app.dictation.state.value.phase == Phase.Recording }
+        Thread.sleep(SPEECH_MS)
+        shell("cmd statusbar click-tile $component")
+        waitUntil(60_000L) { app.dictation.state.value.offer != null }
+        shell("cmd statusbar collapse")
         shell("cmd statusbar expand-notifications")
-        Thread.sleep(1_500)
-        picture(name)
+        assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.foreign_yes))), WAIT_MS))
+        picture("foreign-notification")
         shell("cmd statusbar collapse")
         Thread.sleep(1_000)
     }
