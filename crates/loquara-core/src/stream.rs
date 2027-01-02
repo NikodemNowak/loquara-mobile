@@ -13,9 +13,8 @@ use serde::Serialize;
 use tinyasr::{DEFAULT_CONTEXT_SCORE, Event, Models, Options, Session, Word, lid};
 
 use crate::audio::{Advice, Conditioner};
-use crate::recognizer::{Recognizer, Transcript, join};
-
-const SECOND: usize = 16_000;
+use crate::recognizer::{Engine, Recognizer, Transcript, join};
+use crate::switch::{self, SECOND, Switcher};
 
 /// What a stream made of the samples pushed last.
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -75,7 +74,8 @@ struct Shared {
 
 impl Stream {
     /// Returns at once; the models are loaded in the background. With several `languages` the
-    /// spoken one is detected. Until that is certain all text is tentative. The likeliest language
+    /// spoken one is detected and followed across language changes unless [`Recognizer::save_memory`]
+    /// is on. Until the initial language is certain all text is tentative. The likeliest language
     /// should come first, because its text shows up sooner.
     pub fn start(
         recognizer: Arc<Mutex<Recognizer>>,
@@ -101,6 +101,7 @@ impl Stream {
             },
             heard: sender,
             shown: String::new(),
+            past_text: String::new(),
         };
         let worker = thread::Builder::new()
             .name("loquara-stream".to_owned())
@@ -229,6 +230,8 @@ struct Worker {
     heard: Sender<Heard>,
     /// The tentative text sent last.
     shown: String,
+    /// Finished parts from previous languages, joined by empty lines.
+    past_text: String,
 }
 
 impl Worker {
@@ -241,19 +244,122 @@ impl Worker {
             }
             _ => self.guess(&mut listener)?,
         };
+        let live_switch = self.languages.len() > 1 && !self.lock().saves_memory();
         let vocabulary = std::mem::take(&mut self.vocabulary);
+        let mut replay_start = self.queue.taken.saturating_sub(listener.audio.len());
+        // Keep `listener.audio` until the initial language is confirmed at `ENOUGH` speech.
+        let mut replay = if listener.is_sure {
+            std::mem::take(&mut listener.audio)
+        } else {
+            listener.audio.clone()
+        };
+        let mut last_language = String::new();
+        let mut switcher = live_switch.then(|| Switcher::new(&replay));
+        let mut held_phrases = Vec::new();
+        let mut switched_in = false;
+
         while let Some(language) = guess {
-            // Loaded models can be used without holding up others.
+            last_language.clone_from(&language);
             let engine = self.lock().engine_for(&language)?;
             let mut live = Live::new(&engine.models, &language, &vocabulary)?;
-            live.position = self.queue.taken - listener.audio.len();
-            live.push(&listener.audio, 0)?;
-            guess = self.listen(&mut live, &language, &mut listener)?;
-            if guess.is_none() {
-                return Ok(Transcript::new(live.finish(), language));
+            live.position = replay_start;
+            live.origin = replay_start;
+            live.committed_end = replay_start;
+            live.push(&replay, 0, true)?;
+            if let Some(sw) = &mut switcher {
+                if std::mem::take(&mut switched_in) {
+                    listener.is_sure = true;
+                    sw.reset_after_switch(&replay);
+                } else {
+                    sw.sync_recent(&replay);
+                }
+            } else if std::mem::take(&mut switched_in) {
+                listener.is_sure = true;
+            }
+            let outcome = self.listen(
+                &mut live,
+                &engine,
+                &language,
+                &mut listener,
+                switcher.as_mut(),
+                &mut held_phrases,
+            )?;
+            match outcome {
+                Listen::End => {
+                    let mut parts = std::mem::take(&mut live.parts);
+                    let tail = live.finish_tail();
+                    for p in &parts {
+                        self.push_past(&p.text);
+                    }
+                    if let Some(t) = &tail {
+                        self.push_past(&t.text);
+                        parts.push(t.clone());
+                    }
+                    if !parts.is_empty() {
+                        self.heard
+                            .send(Heard {
+                                phrases: Vec::new(),
+                                tentative: String::new(),
+                                parts,
+                            })
+                            .ok();
+                    }
+                    return Ok(Transcript::new(self.past_text, language));
+                }
+                Listen::InitialSwitch(next_lang) => {
+                    // Drop any phrases held for the rejected first guess.
+                    held_phrases.clear();
+                    self.shown.clear();
+                    replay_start = self.queue.taken.saturating_sub(listener.audio.len());
+                    replay = std::mem::take(&mut listener.audio);
+                    switched_in = true;
+                    guess = Some(next_lang);
+                }
+                Listen::Switch {
+                    language: next_lang,
+                    replay: next_audio,
+                    replay_start: next_start,
+                    prefix_phrases,
+                    part,
+                } => {
+                    held_phrases.clear();
+                    if let Some(p) = part {
+                        self.push_past(&p.text);
+                        self.heard
+                            .send(Heard {
+                                phrases: prefix_phrases,
+                                tentative: String::new(),
+                                parts: vec![p],
+                            })
+                            .ok();
+                    } else if !prefix_phrases.is_empty() {
+                        self.heard
+                            .send(Heard {
+                                phrases: prefix_phrases,
+                                tentative: String::new(),
+                                parts: Vec::new(),
+                            })
+                            .ok();
+                    }
+                    self.shown.clear();
+                    replay = next_audio;
+                    replay_start = next_start;
+                    switched_in = true;
+                    guess = Some(next_lang);
+                }
             }
         }
-        Ok(Transcript::default())
+        Ok(Transcript::new(self.past_text, last_language))
+    }
+
+    fn push_past(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if !self.past_text.is_empty() {
+            self.past_text.push_str("\n\n");
+        }
+        self.past_text.push_str(text);
     }
 
     /// Waits for enough speech to try a language. None when nobody said anything.
@@ -283,19 +389,28 @@ impl Worker {
         self.lock().detect(&listener.audio, &self.candidates())
     }
 
-    /// Recognizes until the audio ends, or returns the language if it turns out to be another.
+    /// Recognizes until the audio ends, or returns a language switch.
     fn listen(
         &mut self,
         live: &mut Live,
+        engine: &Arc<Engine>,
         language: &str,
         listener: &mut Listener,
-    ) -> Result<Option<String>, String> {
+        mut switcher: Option<&mut Switcher>,
+        held_phrases: &mut Vec<String>,
+    ) -> Result<Listen, String> {
         loop {
-            self.show(live, listener.is_sure);
+            let pending = switcher.as_ref().is_some_and(|s| s.turn_pending);
+            let hold = !listener.is_sure || pending;
+            self.show(live, !hold, held_phrases);
             let samples = self.queue.next();
             self.check_cancelled()?;
             if let Some(samples) = &samples {
-                live.push(samples, self.queue.backlog())?;
+                // Delay 5-minute division briefly while a pending turn switch is being decided.
+                live.push(samples, self.queue.backlog(), !pending)?;
+                if let Some(sw) = switcher.as_deref_mut() {
+                    sw.push(samples);
+                }
             }
             if !listener.is_sure {
                 match &samples {
@@ -306,27 +421,393 @@ impl Worker {
                 }
                 if listener.is_sure {
                     let spoken = self.lock().detect(&listener.audio, &self.candidates())?;
-                    if spoken.as_deref().is_some_and(|spoken| spoken != language) {
-                        return Ok(spoken);
+                    if let Some(spoken) = spoken
+                        && spoken != language
+                    {
+                        return Ok(Listen::InitialSwitch(spoken));
                     }
+                    let tail_start = listener.audio.len().saturating_sub(Switcher::SLIDE_WINDOW);
+                    let keep_tail = listener
+                        .audio
+                        .get(tail_start..)
+                        .unwrap_or_default()
+                        .to_vec();
                     listener.audio = Vec::new();
+                    if let Some(sw) = switcher.as_deref_mut() {
+                        sw.reset_after_switch(&keep_tail);
+                        // Wait only 1 s after the initial lock before rolling checks start.
+                        sw.since_switch = Switcher::SLIDE_WINDOW.saturating_sub(SECOND);
+                    }
+                    self.show(live, true, held_phrases);
+                }
+            } else if let Some(sw) = switcher.as_deref_mut() {
+                let is_eof = samples.is_none();
+                if !sw.turn_pending && !live.phrases.is_empty() {
+                    // Show finished sentences right away, then inspect the next turn from the end
+                    // of the last committed word so speech spoken before the commit is not lost.
+                    self.show(live, true, held_phrases);
+                    sw.begin_turn(
+                        live.position,
+                        live.committed_end,
+                        live.words.len(),
+                        live.session_gen,
+                    );
+                    if is_eof {
+                        return Ok(Listen::End);
+                    }
+                    continue;
+                }
+                let saw_commit = !live.phrases.is_empty();
+                if let Some(next) =
+                    self.maybe_switch(live, engine, language, sw, saw_commit, is_eof)?
+                {
+                    return Ok(next);
                 }
             }
             if samples.is_none() {
-                return Ok(None);
+                if switcher.as_ref().is_some_and(|s| s.turn_pending) {
+                    self.show(live, true, held_phrases);
+                }
+                return Ok(Listen::End);
             }
         }
     }
 
+    /// Checks for a language change after a sentence ends, or on a rolling pause-free window.
+    fn maybe_switch(
+        &mut self,
+        live: &mut Live,
+        engine: &Arc<Engine>,
+        language: &str,
+        sw: &mut Switcher,
+        saw_commit: bool,
+        is_eof: bool,
+    ) -> Result<Option<Listen>, String> {
+        let mut turn_ended = is_eof;
+        if sw.turn_pending && saw_commit && !sw.turn_audio.is_empty() {
+            turn_ended = true;
+        }
+        // Check the start of a new turn right after a committed sentence.
+        if sw.turn_pending {
+            let need_check =
+                sw.turn_unchecked >= SECOND / 2 || (turn_ended && !sw.turn_audio.is_empty());
+            if need_check {
+                sw.turn_unchecked = 0;
+                // Skip Silero VAD until cheap frame energy suggests enough speech is present.
+                let min_loud = if turn_ended {
+                    Switcher::TURN_SHORT
+                } else {
+                    Switcher::TURN_CHECK
+                };
+                if switch::loud_samples(&sw.turn_audio) < min_loud {
+                    if turn_ended || sw.turn_audio.len() >= Listener::LONGEST {
+                        sw.turn_pending = false;
+                        sw.turn_audio.clear();
+                    }
+                    return Ok(None);
+                }
+                let (speech, spoken) = {
+                    let mut guard = self.lock();
+                    let lid_m = guard.language_id()?;
+                    let ranges = lid_m.speech_ranges(&sw.turn_audio).unwrap_or_default();
+                    let spoken: usize = ranges.iter().map(|(a, b)| b.saturating_sub(*a)).sum();
+                    let speech = switch::collect_ranges(&sw.turn_audio, &ranges);
+                    if let Some(&(first, _)) = ranges.first() {
+                        let trim =
+                            first.saturating_sub(SECOND) / Listener::FRAMES * Listener::FRAMES;
+                        if trim > 0 && trim <= sw.turn_audio.len() {
+                            sw.turn_audio.drain(..trim);
+                            sw.turn_start += trim;
+                        }
+                    }
+                    (speech, spoken)
+                };
+                if turn_ended && spoken < Switcher::TURN_SHORT {
+                    sw.turn_pending = false;
+                    sw.turn_audio.clear();
+                    return Ok(None);
+                }
+                if spoken >= Switcher::TURN_CHECK || (turn_ended && spoken >= Switcher::TURN_SHORT)
+                {
+                    let clip = speech
+                        .get(..speech.len().min(Switcher::TURN_MAX))
+                        .unwrap_or(&speech);
+                    let probs = self.lid_probs(clip)?;
+                    if let Some((best_l, best_p)) = probs.first().cloned() {
+                        if best_l == language {
+                            sw.turn_pending = false;
+                            sw.turn_audio.clear();
+                            sw.streak = None;
+                            return Ok(None);
+                        }
+                        if spoken >= Switcher::TURN_SURE || best_p >= 0.85 || turn_ended {
+                            let cur_p = probs
+                                .iter()
+                                .find(|(l, _)| l == language)
+                                .map_or(0.001, |(_, p)| *p);
+                            let accept = best_p >= 0.45
+                                && self.verify_with_fit(
+                                    clip,
+                                    engine,
+                                    language,
+                                    &best_l,
+                                    cur_p,
+                                    best_p,
+                                    Switcher::ASR_MARGIN_TURN,
+                                    Switcher::FIT_HYS_TURN,
+                                );
+                            if accept {
+                                let part =
+                                    live.end_turn(sw.turn_word_mark, sw.turn_gen, sw.turn_start);
+                                let replay = std::mem::take(&mut sw.turn_audio);
+                                let replay_start = sw.turn_start;
+                                return Ok(Some(Listen::Switch {
+                                    language: best_l,
+                                    replay,
+                                    replay_start,
+                                    prefix_phrases: Vec::new(),
+                                    part,
+                                }));
+                            }
+                            sw.turn_pending = false;
+                            sw.turn_audio.clear();
+                            sw.cooldown = Switcher::REJECT_COOLDOWN;
+                            return Ok(None);
+                        }
+                    }
+                } else if sw.turn_audio.len() >= Listener::LONGEST {
+                    sw.turn_pending = false;
+                    sw.turn_audio.clear();
+                }
+            }
+            return Ok(None);
+        }
+
+        // Rolling check for switches without a pause.
+        if sw.cooldown > 0
+            || sw.since_switch < Switcher::SLIDE_WINDOW
+            || sw.slide_unchecked < sw.slide_step()
+            || sw.recent.len() < Switcher::SLIDE_WINDOW
+        {
+            return Ok(None);
+        }
+        sw.slide_unchecked = 0;
+        let win_start = sw.recent.len() - Switcher::SLIDE_WINDOW;
+        let win = sw.recent.get(win_start..).unwrap_or_default();
+        if switch::is_quiet(win) {
+            sw.streak = None;
+            sw.reset_confident();
+            return Ok(None);
+        }
+        let (speech, spoken) = {
+            let mut guard = self.lock();
+            let lid_m = guard.language_id()?;
+            let ranges = lid_m.speech_ranges(win).unwrap_or_default();
+            let spoken: usize = ranges.iter().map(|(a, b)| b.saturating_sub(*a)).sum();
+            (switch::collect_ranges(win, &ranges), spoken)
+        };
+        if spoken < Switcher::SLIDE_MIN_SPEECH {
+            sw.streak = None;
+            sw.reset_confident();
+            return Ok(None);
+        }
+        let probs = self.lid_probs(&speech)?;
+        let Some((best_l, best_p)) = probs.first().cloned() else {
+            return Ok(None);
+        };
+        if best_l == language {
+            sw.streak = None;
+            sw.note_confident(best_p);
+            return Ok(None);
+        }
+        sw.reset_confident();
+        if best_p < 0.85 {
+            sw.streak = None;
+            return Ok(None);
+        }
+        let hits = match &sw.streak {
+            Some((prev, n)) if prev == &best_l => n + 1,
+            _ => 1,
+        };
+        sw.streak = Some((best_l.clone(), hits));
+        if best_p < 0.90 && hits < 2 {
+            return Ok(None);
+        }
+        let cur_p = probs
+            .iter()
+            .find(|(l, _)| l == language)
+            .map_or(0.001, |(_, p)| *p);
+        if !self.verify_with_fit(
+            &speech,
+            engine,
+            language,
+            &best_l,
+            cur_p,
+            best_p,
+            Switcher::ASR_MARGIN_SLIDE,
+            Switcher::FIT_HYS_SLIDE,
+        ) {
+            sw.streak = None;
+            sw.cooldown = Switcher::REJECT_COOLDOWN;
+            return Ok(None);
+        }
+        // Step back in 1 s chunks to find roughly where the new language began.
+        let recent_len = sw.recent.len();
+        let recent_origin = live.position.saturating_sub(recent_len);
+        let mut back = Switcher::SLIDE_WINDOW;
+        while back + Switcher::BACKTRACK_STEP <= recent_len {
+            let end = recent_len - back;
+            let start = end - Switcher::BACKTRACK_STEP;
+            let chunk = sw.recent.get(start..end).unwrap_or_default();
+            if switch::is_quiet(chunk) {
+                break;
+            }
+            let chunk_speech = {
+                let mut guard = self.lock();
+                guard.language_id()?.speech(chunk).unwrap_or_default()
+            };
+            if chunk_speech.len() < Switcher::BACKTRACK_MIN_SPEECH {
+                break;
+            }
+            let bp = self.lid_probs(&chunk_speech)?;
+            if bp.first().is_some_and(|(l, _)| l == &best_l) {
+                back += Switcher::BACKTRACK_STEP;
+            } else {
+                break;
+            }
+        }
+        let approx = live.position.saturating_sub(back).max(live.committed_end);
+        let cut = switch::quiet_cut(
+            &sw.recent,
+            recent_origin,
+            approx,
+            live.committed_end,
+            &live.last_open_words,
+            live.origin,
+        );
+        let (prefix_phrases, part) = live.end_session_at(cut);
+        let keep_from = cut.saturating_sub(recent_origin).min(sw.recent.len());
+        let replay = sw.recent.get(keep_from..).unwrap_or_default().to_vec();
+        Ok(Some(Listen::Switch {
+            language: best_l,
+            replay,
+            replay_start: cut,
+            prefix_phrases,
+            part,
+        }))
+    }
+
+    fn lid_probs(&mut self, speech: &[f32]) -> Result<Vec<(String, f32)>, String> {
+        if speech.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut guard = self.lock();
+        let lid_m = guard.language_id()?;
+        let probs = lid_m.predict_parallel(speech, lid::Mode::Fast);
+        let cands = self.candidates();
+        let restricted = lid_m.restrict(&probs, &cands);
+        let mut out: Vec<(String, f32)> = cands
+            .iter()
+            .filter_map(|&c| {
+                let idx = lid_m
+                    .languages()
+                    .iter()
+                    .position(|l| l.eq_ignore_ascii_case(c))?;
+                let p = *restricted.get(idx)?;
+                Some((c.to_owned(), p))
+            })
+            .collect();
+        // Renormalize over the chosen languages so "other" mass does not block confident switches.
+        let sum: f32 = out.iter().map(|(_, p)| *p).sum();
+        if sum > 0.0 {
+            for (_, p) in &mut out {
+                *p /= sum;
+            }
+        }
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(out)
+    }
+
+    /// Scores the active and candidate recognizers on the same audio using
+    /// `logp + 0.7 * n_tokens + 2.0 * ln(lid_p + 0.001)`, also requiring the candidate's own
+    /// `logp + 0.7 * n_tokens` score to clear `asr_margin`. On rejection or candidate load error,
+    /// keeps the active pack loaded and stays with the current language.
+    #[allow(clippy::too_many_arguments)]
+    fn verify_with_fit(
+        &mut self,
+        speech: &[f32],
+        cur_engine: &Arc<Engine>,
+        cur_lang: &str,
+        cand_lang: &str,
+        cur_p: f32,
+        cand_p: f32,
+        asr_margin: f32,
+        hysteresis: f32,
+    ) -> bool {
+        let mut padded = Vec::with_capacity(speech.len() + 9_600);
+        padded.resize(3_200, 0.0);
+        padded.extend_from_slice(speech);
+        padded.resize(padded.len() + 6_400, 0.0);
+
+        let Ok(cur_fit) = cur_engine
+            .models
+            .fit_score(&padded, cur_lang, tinyasr::DEFAULT_BEAM)
+        else {
+            return false;
+        };
+        let cand_engine = self.lock().engine_for(cand_lang);
+        let cand_fit = match cand_engine {
+            Ok(eng) => match eng
+                .models
+                .fit_score(&padded, cand_lang, tinyasr::DEFAULT_BEAM)
+            {
+                Ok(fit) => fit,
+                Err(_) => {
+                    self.lock().restore_engine(cur_engine.clone());
+                    return false;
+                }
+            },
+            Err(_) => {
+                self.lock().restore_engine(cur_engine.clone());
+                return false;
+            }
+        };
+        let asr_score = |(nt, lp): (usize, f32)| -> f32 {
+            if !lp.is_finite() {
+                return f32::NEG_INFINITY;
+            }
+            lp + 0.7 * nt as f32
+        };
+        let cur_asr = asr_score(cur_fit);
+        let cand_asr = asr_score(cand_fit);
+        let cur_score = cur_asr + 2.0 * (cur_p + 0.001).ln();
+        let cand_score = cand_asr + 2.0 * (cand_p + 0.001).ln();
+        let win = cand_asr > cur_asr + asr_margin && cand_score > cur_score + hysteresis;
+        if !win {
+            self.lock().restore_engine(cur_engine.clone());
+        }
+        win
+    }
+
     /// Everything is tentative until the language is sure.
-    fn show(&mut self, live: &mut Live, is_sure: bool) {
+    fn show(&mut self, live: &mut Live, is_sure: bool, held_phrases: &mut Vec<String>) {
         let mut parts = Vec::new();
         let (phrases, tentative) = if is_sure {
+            let mut flushed = std::mem::take(held_phrases);
+            flushed.append(&mut live.phrases);
             parts = std::mem::take(&mut live.parts);
-            (std::mem::take(&mut live.phrases), live.tentative.clone())
+            for p in &parts {
+                self.push_past(&p.text);
+            }
+            (flushed, live.tentative.clone())
         } else {
-            let all = live.phrases.iter().chain([&live.tentative]);
-            let all: Vec<&str> = all.map(String::as_str).filter(|s| !s.is_empty()).collect();
+            held_phrases.append(&mut live.phrases);
+            let all = held_phrases
+                .iter()
+                .chain([&live.tentative])
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>();
             (Vec::new(), all.join(" "))
         };
         if phrases.is_empty() && parts.is_empty() && tentative == self.shown {
@@ -359,6 +840,18 @@ impl Worker {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+enum Listen {
+    End,
+    InitialSwitch(String),
+    Switch {
+        language: String,
+        replay: Vec<f32>,
+        replay_start: usize,
+        prefix_phrases: Vec<String>,
+        part: Option<Part>,
+    },
 }
 
 /// Collects audio until there is enough speech to tell its language.
@@ -423,10 +916,18 @@ struct Live<'a> {
     parts: Vec<Part>,
     /// Samples of the stream heard so far, ...
     position: usize,
+    /// Stream sample where this session started (word times are relative to it).
+    origin: usize,
+    /// Stream sample at the end of the last committed word in this session.
+    committed_end: usize,
+    /// Bumped whenever `restart` or `divide` begins a new underlying session.
+    session_gen: u64,
     /// ... and by this session.
     length: usize,
     /// The last sentence is over and the next one has not begun.
     is_between: bool,
+    /// Latest uncommitted full-context words (times relative to `origin`).
+    last_open_words: Vec<Word>,
     /// The end of the audio.
     recent: Vec<f32>,
     /// Samples since the session last had something to say.
@@ -473,14 +974,18 @@ impl<'a> Live<'a> {
             text: String::new(),
             parts: Vec::new(),
             position: 0,
+            origin: 0,
+            committed_end: 0,
+            session_gen: 0,
             length: 0,
             is_between: false,
+            last_open_words: Vec::new(),
             recent: Vec::new(),
             idle: 0,
         })
     }
 
-    fn push(&mut self, samples: &[f32], backlog: usize) -> Result<(), String> {
+    fn push(&mut self, samples: &[f32], backlog: usize, may_divide: bool) -> Result<(), String> {
         self.pace.set(if backlog >= Self::BEHIND {
             Self::PACE_BEHIND
         } else if self.tentative.is_empty() {
@@ -505,7 +1010,8 @@ impl<'a> Live<'a> {
             self.recent.drain(..old);
             if self.idle >= Self::PAUSE {
                 self.restart()?;
-            } else if self.length >= Self::LONG
+            } else if may_divide
+                && self.length >= Self::LONG
                 && self.is_between
                 && let Some(next) = self.next_sentence()
             {
@@ -525,6 +1031,10 @@ impl<'a> Live<'a> {
         self.take(events);
         let again = if hears_again { self.recent.len() } else { 0 };
         self.end_session(self.position - again);
+        self.origin = self.position - again;
+        self.committed_end = self.origin;
+        self.last_open_words.clear();
+        self.session_gen += 1;
         self.idle = 0;
         self.length = again;
         self.is_between = false;
@@ -574,6 +1084,10 @@ impl<'a> Live<'a> {
             }
         }
         self.end_session(self.position - next);
+        self.origin = self.position - next;
+        self.committed_end = self.origin;
+        self.last_open_words.clear();
+        self.session_gen += 1;
         self.idle = 0;
         self.length = next;
         self.is_between = false;
@@ -593,14 +1107,22 @@ impl<'a> Live<'a> {
                         self.idle = 0;
                         self.phrases.push(phrase);
                     }
+                    if let Some(last) = words.last() {
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let end_pos = self.origin
+                            + (last.end.clamp(0.0, 1e9) * SECOND as f32).round() as usize;
+                        self.committed_end = self.committed_end.max(end_pos.min(self.position));
+                    }
                     self.tentative.clear();
+                    self.last_open_words.clear();
                     self.is_between = true;
                     self.words.extend(words);
                 }
                 // The same words with paragraphs, at the end.
                 Event::Replace(words) => self.words = words,
                 Event::Partial { open, tail } => {
-                    self.tentative = join(&[open, tail].concat());
+                    self.tentative = join(&[open.clone(), tail].concat());
+                    self.last_open_words = open;
                     if !self.tentative.is_empty() {
                         self.is_between = false;
                         self.idle = 0;
@@ -613,27 +1135,65 @@ impl<'a> Live<'a> {
 
     /// `end` is where the next one begins.
     fn end_session(&mut self, end: usize) {
+        if let Some(part) = self.take_part(end) {
+            if !self.text.is_empty() {
+                // Whoever is silent or speaks for so long starts something new.
+                self.text.push_str("\n\n");
+            }
+            self.text.push_str(&part.text);
+            self.parts.push(part);
+        }
+    }
+
+    fn take_part(&mut self, end: usize) -> Option<Part> {
         let text = join(&std::mem::take(&mut self.words));
         if text.is_empty() {
-            return;
+            return None;
         }
-        if !self.text.is_empty() {
-            // Whoever is silent or speaks for so long starts something new.
-            self.text.push_str("\n\n");
-        }
-        self.text.push_str(&text);
-        self.parts.push(Part {
+        Some(Part {
             text,
             language: self.language.to_owned(),
             end,
-        });
+        })
     }
 
-    fn finish(mut self) -> String {
+    /// Ends the session at a turn switch, dropping any words committed while the new turn was
+    /// pending so the replayed audio is never emitted twice in two languages.
+    fn end_turn(&mut self, word_mark: usize, mark_gen: u64, turn_start: usize) -> Option<Part> {
+        if self.session_gen == mark_gen {
+            self.words.truncate(word_mark.min(self.words.len()));
+        } else {
+            let cut_sec = turn_start.saturating_sub(self.origin) as f32 / SECOND as f32;
+            self.words.retain(|w| w.start < cut_sec);
+        }
+        self.phrases.clear();
+        self.last_open_words.clear();
+        self.take_part(turn_start)
+    }
+
+    /// Ends the session at `cut`, keeping open words that ended before the cut.
+    fn end_session_at(&mut self, cut: usize) -> (Vec<String>, Option<Part>) {
+        let cut_sec = cut.saturating_sub(self.origin) as f32 / SECOND as f32;
+        let prefix: Vec<Word> = self
+            .last_open_words
+            .drain(..)
+            .filter(|w| w.end <= cut_sec + 0.02)
+            .collect();
+        let mut prefix_phrases = Vec::new();
+        if !prefix.is_empty() {
+            let p = join(&prefix);
+            if !p.is_empty() {
+                prefix_phrases.push(p);
+            }
+            self.words.extend(prefix);
+        }
+        (prefix_phrases, self.take_part(cut))
+    }
+
+    fn finish_tail(mut self) -> Option<Part> {
         let events = self.session.finish();
         self.take(events);
-        self.end_session(self.position);
-        self.text
+        self.take_part(self.position)
     }
 }
 

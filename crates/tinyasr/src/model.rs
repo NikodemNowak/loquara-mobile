@@ -2460,6 +2460,36 @@ impl Model {
         }
     }
 
+    /// Full-context decoding score `(num_tokens, sum_logp)` for comparing candidate languages on the same audio.
+    pub fn fit_score(&self, audio: &[f32], lang: usize, beam: usize) -> (usize, f32) {
+        let Some((enc, te)) = self.encode_audio(audio, lang, None) else {
+            return (0, f32::NEG_INFINITY);
+        };
+        let mut steps = Steps::default();
+        steps.begin();
+        if beam > 1 {
+            let hyps = if let Some(dur) = &self.dur {
+                let mut h = Vec::new();
+                let best = self.beam_tdt_hyps(dur, &enc, te, lang, beam, None, &mut steps);
+                h.extend(best);
+                h
+            } else {
+                let mut hyps = self.start_beam(lang, &mut steps);
+                self.beam_rnnt(&enc, te, lang, &mut hyps, 0, beam, None, &mut steps);
+                hyps
+            };
+            let (toks, lp) = Model::best_with_score(&hyps);
+            if !lp.is_finite() {
+                return (0, f32::NEG_INFINITY);
+            }
+            return (toks.len(), lp);
+        }
+        let mut dec = Decoding::start(self, lang, &mut steps);
+        let toks = self.greedy(&enc, te, lang, &mut dec, 0, Some(&mut steps));
+        let lp: f32 = toks.iter().map(|t| t.logp).sum();
+        (toks.len(), lp)
+    }
+
     fn beam_tdt(
         &self,
         dur: &Linear,
@@ -2470,6 +2500,19 @@ impl Model {
         ctx: Option<&crate::context::ContextGraph>,
         steps: &mut Steps,
     ) -> Vec<Token> {
+        Model::best(&self.beam_tdt_hyps(dur, enc, t, lang, beam, ctx, steps))
+    }
+
+    fn beam_tdt_hyps(
+        &self,
+        dur: &Linear,
+        enc: &[f32],
+        t: usize,
+        lang: usize,
+        beam: usize,
+        ctx: Option<&crate::context::ContextGraph>,
+        steps: &mut Steps,
+    ) -> Vec<Hyp> {
         let ep = self.joiner.enc.apply(enc, t);
         let (out, ids) = &self.joiner.out[lang];
         let same = |a: &Hyp, b: &Hyp| a.toks.len() == b.toks.len() && a.toks.iter().zip(&b.toks).all(|(x, y)| x.id == y.id);
@@ -2607,7 +2650,7 @@ impl Model {
                 h.logp += cg.finalize(h.ctx);
             }
         }
-        Model::best(&done)
+        done
     }
 
     fn start_beam(&self, lang: usize, steps: &mut Steps) -> Vec<Hyp> {
@@ -2616,6 +2659,19 @@ impl Model {
 
     fn best(hyps: &[Hyp]) -> Vec<Token> {
         hyps.iter().max_by(|a, b| a.logp.total_cmp(&b.logp)).map(|h| h.toks.clone()).unwrap_or_default()
+    }
+
+    fn best_with_score(hyps: &[Hyp]) -> (Vec<Token>, f32) {
+        // Pick the hypothesis that maximizes the length-regularized fit objective so an
+        // all-blank path does not mask a valid mid-sentence transcript on short windows.
+        hyps.iter()
+            .max_by(|a, b| {
+                let sa = a.logp + 0.7 * a.toks.len() as f32;
+                let sb = b.logp + 0.7 * b.toks.len() as f32;
+                sa.total_cmp(&sb)
+            })
+            .map(|h| (h.toks.clone(), h.logp))
+            .unwrap_or((Vec::new(), f32::NEG_INFINITY))
     }
 
     /// TDT greedy (tdt_decode.py): after a token or blank the frame pointer moves on by the predicted duration (a blank

@@ -19,3 +19,4 @@ mod packs;
 pub mod recognizer;
 pub mod store;
 pub mod stream;
+mod switch;
