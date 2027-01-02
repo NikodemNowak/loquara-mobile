@@ -61,8 +61,26 @@ pub fn choose_kernel(threads: usize, trial: &mut dyn KernelTrial) -> KernelRepor
 }
 
 #[cfg(not(target_arch = "aarch64"))]
-fn choose(_: usize, _: &mut dyn KernelTrial) -> KernelReport {
+fn choose(threads: usize, _: &mut dyn KernelTrial) -> KernelReport {
+    #[cfg(target_arch = "x86_64")]
+    {
+        return choose_x86(threads);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
     plain("the processor's features")
+}
+
+/// On x86-64 without AVX the integer kernel is SSSE3 (same bits as the AVX one). Cap with TINYASR_X86=sse2 to
+/// simulate the old f32 path, or TINYASR_X86=ssse3 on a machine that has AVX.
+#[cfg(target_arch = "x86_64")]
+fn choose_x86(_: usize) -> KernelReport {
+    if crate::kernels::x86() == crate::kernels::X86::Ssse3 {
+        let mut r = plain("SSSE3, no AVX");
+        r.kernel = "ssse3";
+        r
+    } else {
+        plain("the processor's features")
+    }
 }
 
 fn plain(why: &'static str) -> KernelReport {
