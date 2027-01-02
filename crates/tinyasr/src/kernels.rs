@@ -5476,6 +5476,32 @@ mod tests {
         }
     }
 
+    /// Activations as int8 are the plain definition's, by rows and in pairs: any number of groups, groups of zeros, halves.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn arm_packing_same_bits() {
+        let mut seed = 23;
+        for (m, groups, g) in [(1, 1, 16), (2, 3, 64), (3, 4, 48), (5, 5, 16), (4, 9, 128), (7, 2, 512)] {
+            let k = groups * g;
+            let mut a: Vec<f32> = (0..m * k).map(|i| if i % 3 == 0 { (rnd(&mut seed) * 127.0).trunc() + 0.5 } else { rnd(&mut seed) * 126.0 }).collect();
+            a.chunks_exact_mut(g).step_by(2).for_each(|x| x[g / 2] = -127.0); // so that the codes are the values, rounded
+            a.chunks_exact_mut(g).skip(1).step_by(5).for_each(|x| x.fill(0.0));
+            let (q, s) = pack_rows(&a, m, k, g);
+            let act = pack_act(&a, m, k, g);
+            for (at, x) in a.chunks_exact(g).enumerate() {
+                let (r, c) = (at / groups, at % groups);
+                let max = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+                let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+                let pair = (r / 2 * groups + c) * 4 + r % 2 * 2;
+                assert_eq!([s[at], act.s[pair], act.s[pair + 1]], [max / 127.0; 3]);
+                for (i, v) in x.iter().enumerate() {
+                    let (code, p) = ((v * inv).round() as i8, c * g + i);
+                    assert_eq!([q[r * k + p], act.q[r / 2 * 2 * k + p / 8 * 16 + r % 2 * 8 + p % 8]], [code; 2], "{v} of {max}");
+                }
+            }
+        }
+    }
+
     /// The vector functions give the bits of the same steps one value at a time, fused.
     #[cfg(target_arch = "aarch64")]
     #[test]
@@ -5504,10 +5530,12 @@ mod tests {
         let mut seed = 5;
         let x: Vec<f32> = (0..4096).map(|i| [0.0, -0.0, 1e-30, 88.0, -88.0, 300.0, -300.0, 1e30].get(i).copied().unwrap_or_else(|| rnd(&mut seed) * 30.0)).collect();
         let check = |what: &str, go: &dyn Fn(&mut [f32]), want: &dyn Fn(f32) -> f32| {
-            let mut y = x.clone();
-            go(&mut y);
-            for (y, &x) in y.iter().zip(&x) {
-                assert!(y.to_bits() == want(x).to_bits(), "{what}({x}): {y} vs {}", want(x));
+            for n in [16, 32, 48, 4096] {
+                let mut y = x[..n].to_vec();
+                go(&mut y);
+                for (y, &x) in y.iter().zip(&x) {
+                    assert!(y.to_bits() == want(x).to_bits(), "{what}({x}), {n} values: {y} vs {}", want(x));
+                }
             }
         };
         check("swoosh", &|x| swoosh4(x, 4.0, 0.035), &|v| swoosh(v, 1.0, 1.0, 4.0, 0.035));
