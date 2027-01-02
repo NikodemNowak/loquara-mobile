@@ -400,3 +400,26 @@ fn switches_between_english_and_arabic() {
     assert!(result.text.contains("satellite"), "{}", result.text);
     assert!(result.text.contains("القطار"), "{}", result.text);
 }
+
+#[test]
+#[ignore = "downloads the models"]
+fn finds_a_language_that_nobody_chose() {
+    let root = models();
+    let mut recognizer = Recognizer::new(root, 0);
+    for (spoken, chosen, expected) in [
+        ("de", ["pl", "en"], Some("de")),
+        ("en", ["pl", "ar"], Some("en")),
+        ("pl", ["de", "en"], Some("pl")),
+        ("pl", ["pl", "en"], None),
+        ("en", ["pl", "en"], None),
+        ("de", ["pl", "de"], None),
+    ] {
+        let found = recognizer.foreign_language(&wav(&format!("{spoken}.wav")), &chosen);
+        assert_eq!(found, Ok(expected), "{spoken} with {chosen:?}");
+    }
+    let short = wav("de.wav")
+        .into_iter()
+        .take(2 * 16_000)
+        .collect::<Vec<_>>();
+    assert_eq!(recognizer.foreign_language(&short, &["pl"]), Ok(None));
+}
