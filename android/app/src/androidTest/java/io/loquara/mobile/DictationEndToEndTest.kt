@@ -141,7 +141,9 @@ class DictationEndToEndTest {
         waitUntil { app.dictation.state.value.phase == Phase.Recording }
         Thread.sleep(AR_EN_MS)
         tapDescription(R.string.record_finish)
-        waitUntil(60_000L) { app.dictation.state.value.phase == Phase.Idle && app.dictation.state.value.lastNote != null }
+        waitUntil(60_000L) {
+            app.dictation.state.value.phase == Phase.Idle && app.dictation.state.value.lastNote != null
+        }
         val note = newest()
         assertTrue("Expected Arabic part in: ${note.text}", note.text.contains("القطار"))
         assertTrue("Expected English part in: ${note.text}", note.text.contains("thousands of miles"))

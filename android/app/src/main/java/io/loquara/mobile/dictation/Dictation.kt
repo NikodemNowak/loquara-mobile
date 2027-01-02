@@ -527,8 +527,8 @@ class Dictation(
                 val others = packs.usableLanguages().filter { it != active.code }
                 core.openStream(listOf(active.code) + others, settings.settings.value.vocabulary)
             },
-            report = { _, _, _, _ -> },
-            fromStart = true
+            fromStart = true,
+            report = { _, _, _, _ -> }
         )
         offerTake = take
         try {

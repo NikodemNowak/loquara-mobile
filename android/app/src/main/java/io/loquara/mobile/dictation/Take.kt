@@ -17,8 +17,8 @@ class Take(
     val recording: Recording,
     /** With the language of the text so far, null at the beginning. */
     private val open: (language: String?) -> SpeechStream,
-    private val report: (Take, phrases: List<String>, tentative: String, advice: SoundAdvice?) -> Unit,
-    private val fromStart: Boolean = false
+    private val fromStart: Boolean = false,
+    private val report: (Take, phrases: List<String>, tentative: String, advice: SoundAdvice?) -> Unit
 ) {
     private var stream: SpeechStream? = null
 
