@@ -110,7 +110,8 @@ class LoquaraCore(root: File) : SpeechCore {
 
         @JvmStatic external fun nativeUnload(handle: Long)
 
-        @JvmStatic external fun nativeForeignLanguage(handle: Long, samples: FloatArray, languages: ByteArray): ByteArray
+        @JvmStatic
+        external fun nativeForeignLanguage(handle: Long, samples: FloatArray, languages: ByteArray): ByteArray
 
         @JvmStatic external fun nativeStreamStart(handle: Long, languages: ByteArray, vocabulary: ByteArray): Long
 
