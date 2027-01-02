@@ -8,7 +8,8 @@ struct KeyboardSetup: Equatable {
     /// What the user wrote to try it.
     var trial = ""
 
-    var isDone: Bool { isOn && hadAccess && !trial.isEmpty }
+    var isReady: Bool { isOn && hadAccess }
+    var isDone: Bool { isReady && !trial.isEmpty }
 
     mutating func look() {
         isOn = Self.findKeyboard()
@@ -22,7 +23,7 @@ struct KeyboardSetup: Equatable {
     }
 }
 
-/// Shows only what comes next: the switches in Settings, or a field to try the keyboard in.
+/// Shows only what comes next: the switches in Settings, the one for full access, or a field to try the keyboard in.
 struct KeyboardGuide: View {
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var isTrying: Bool
@@ -32,7 +33,13 @@ struct KeyboardGuide: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if setup.isOn { trial } else { switches }
+            if setup.isOn {
+                if !setup.hadAccess { access }
+                // Stays the same when access is found, as the keyboard is up by then.
+                trial
+            } else {
+                switches
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: scenePhase) { setup.look() }
@@ -60,13 +67,26 @@ struct KeyboardGuide: View {
         .background(Theme.fill.opacity(0.5), in: .rect(cornerRadius: 24, style: .continuous))
     }
 
-    private func row(_ number: Int, _ title: String, @ViewBuilder picture: () -> some View) -> some View {
+    /// Only the keyboard itself knows whether it has access, and it has to appear once to tell.
+    private var access: some View {
+        VStack(spacing: 0) {
+            row(nil, localized("keyboard_name")) { EmptyView() }
+            Theme.line.frame(height: 1).padding(.leading, 52)
+            row(2, localized("onboarding_ios_row_access")) { SwitchPicture() }
+        }
+        .background(Theme.fill.opacity(0.5), in: .rect(cornerRadius: 24, style: .continuous))
+    }
+
+    /// What is done has a check mark instead of its number.
+    private func row(_ number: Int?, _ title: String, @ViewBuilder picture: () -> some View) -> some View {
         HStack(spacing: 14) {
-            Text(String(number))
-                .font(Theme.labelFont)
-                .foregroundStyle(Theme.background)
-                .frame(width: 26, height: 26)
-                .background(Theme.text, in: .circle)
+            Group {
+                if let number { Text(String(number)) } else { Image(systemName: "checkmark") }
+            }
+            .font(Theme.labelFont)
+            .foregroundStyle(Theme.background)
+            .frame(width: 26, height: 26)
+            .background(Theme.text, in: .circle)
             Text(title).font(Theme.bodyFont).frame(maxWidth: .infinity, alignment: .leading)
             picture()
         }
@@ -82,12 +102,13 @@ struct KeyboardGuide: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.line) }
-            .onAppear { isTrying = focuses }
+            // The text is much smaller than the frame around it.
+            .contentShape(.rect)
+            .onTapGesture { isTrying = true }
+            // The keyboard would hide what is still to do.
+            .onAppear { isTrying = focuses && setup.hadAccess }
         if setup.isDone {
             Label(localized("onboarding_ios_keyboard_done"), systemImage: "checkmark").font(Theme.labelFont)
-        } else if !setup.hadAccess {
-            Caption(localized("onboarding_ios_keyboard_access_body"))
-            KeyboardSettingsButton().buttonStyle(CapsuleStyle(isMain: false))
         }
     }
 }

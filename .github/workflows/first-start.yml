@@ -3,6 +3,10 @@ name: First start
 # Goes through the introduction of both apps, with real downloads and with everything that can go wrong.
 on:
   workflow_dispatch:
+    inputs:
+      test:
+        description: Only this test on the iPhone, such as testFullDisk
+        default: ""
 
 permissions:
   contents: read
@@ -51,10 +55,16 @@ jobs:
           SwitchAudioSource -t input -s "BlackHole 2ch"
           SwitchAudioSource -t output -s "BlackHole 2ch"
           # Only now, so that the simulator finds the new microphone.
+          # Otherwise the simulator hides its keyboard.
+          xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO
+          xcrun simctl spawn "$UDID" defaults write com.apple.Preferences AutomaticMinimizationEnabled -bool NO
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl shutdown "$UDID"
           xcrun simctl bootstatus "$UDID" -b
       - name: First start
         if: ${{ !cancelled() && env.UDID != '' }}
+        env:
+          ONLY: ${{ inputs.test }}
         run: bash ios/first-start.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -63,6 +73,7 @@ jobs:
           path: first-start
 
   android:
+    if: ${{ !inputs.test }}
     runs-on: ubuntu-latest
     concurrency: { group: "first-start-android-${{ github.ref }}", cancel-in-progress: true }
     timeout-minutes: 90

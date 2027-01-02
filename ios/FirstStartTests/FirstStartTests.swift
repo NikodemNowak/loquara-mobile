@@ -195,7 +195,7 @@ final class FirstStartTests: XCTestCase {
         expect("onboarding_keyboard_title")
     }
 
-    /// The very last, as the keyboard stays on. iOS closes the app when the switches change.
+    /// Nearly the last, as the keyboard stays on. iOS closes the app when the switches change.
     func testZZKeyboardTurnedOnInSettings() {
         ask("network on")
         open()
@@ -207,14 +207,19 @@ final class FirstStartTests: XCTestCase {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
         let keyboards = row("Keyboards", in: settings)
-        // The simulator does not always open the page of the app.
-        if !keyboards.waitForExistence(timeout: 8) {
+        // The simulator does not always open the page of the app, and at first its list of apps is empty.
+        for attempt in 0..<4 where !keyboards.waitForExistence(timeout: 8) {
+            if attempt > 0 {
+                settings.terminate()
+                settings.launch()
+            }
             for row in [row("Apps", in: settings), settings.buttons["io.loquara.mobile"].firstMatch] {
                 // The search field covers the end of the page.
                 let end = settings.frame.height * 0.8
                 for _ in 0..<8 where !row.exists || row.frame.maxY > end { settings.swipeUp(velocity: .slow) }
+                guard row.exists else { break }
                 row.tap()
-                sleep(2)
+                sleep(4)
             }
         }
         XCTAssertTrue(keyboards.waitForExistence(timeout: 15), settings.debugDescription)
@@ -232,9 +237,49 @@ final class FirstStartTests: XCTestCase {
         picture("settings-keyboards")
         print("FIRST: after the switches the app is in state \(app.state.rawValue)")
         app.activate()
-        expect("onboarding_ios_keyboard_try_title", 15)
-        sleep(2)
+        // Only the keyboard can tell that it has full access, so it has to appear first.
+        expect("onboarding_ios_keyboard_access_title", 15)
+        picture("keyboard-access")
+        tap("onboarding_later")
+        expect("onboarding_ios_button_title")
+    }
+
+    /// The app stays where it is, and the words arrive in its own field. The keyboard stays on, so this is the very last.
+    func testZZZKeyboardInItsOwnApp() {
+        ask("network on")
+        ask("keyboard")
+        open()
+        tap("common_continue")
+        startDownload()
+        allowMicrophone()
+        expect("onboarding_ios_keyboard_access_title")
+        app.textFields.firstMatch.exists ? app.textFields.firstMatch.tap() : app.textViews.firstMatch.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 10) { app.textFields.firstMatch.tap() }
+        print("FIRST: a keyboard is on the screen: \(app.keyboards.firstMatch.waitForExistence(timeout: 10))")
+        for _ in 0..<5 where !title("onboarding_ios_keyboard_try_title").waitForExistence(timeout: 4) {
+            picture("keyboard-next")
+            let next = app.buttons.matching(NSPredicate(format: "label IN {'Next keyboard', 'Emoji'}")).firstMatch
+            guard next.exists else { continue }
+            next.press(forDuration: 1.5)
+            picture("keyboard-list")
+            let ours = app.tables.cells.matching(NSPredicate(format: "label CONTAINS 'Loquara'")).firstMatch
+            if ours.waitForExistence(timeout: 3) { ours.tap() } else { next.tap() }
+        }
+        expect("onboarding_ios_keyboard_try_title")
         picture("keyboard-on")
+        let ready = label(texts["onboarding_ios_keyboard_try_body"]!)
+        XCTAssertTrue(ready.waitForExistence(timeout: Self.downloadTime), "the language is not ready")
+
+        button("record_start").tap()
+        ask("say \(language)")
+        sleep(8)
+        picture("keyboard-speaking")
+        XCTAssertTrue(title("onboarding_ios_keyboard_try_title").exists, "the field is gone")
+        tap("record_finish")
+        ask("quiet")
+        let isDone = label(texts["onboarding_ios_keyboard_done"]!).waitForExistence(timeout: 60)
+        picture("keyboard-done")
+        XCTAssertTrue(isDone, app.debugDescription)
         tap("common_continue")
         expect("onboarding_ios_button_title")
     }

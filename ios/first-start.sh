@@ -57,6 +57,14 @@ serve() {
           simctl install "$UDID" "$bundle"
           ;;
         allow) simctl privacy "$UDID" grant microphone $app ;;
+        # As the switches in Settings, which the simulator shows only now and then.
+        keyboard)
+          simctl spawn "$UDID" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=Automatic" $app.keyboard emoji@sw=Emoji
+          simctl spawn "$UDID" defaults read -g AppleKeyboards
+          sqlite3 "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db" \
+            "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
+             VALUES ('kTCCServiceKeyboardNetwork', '$app.keyboard', 0, 2, 3, 1, 0)"
+          ;;
         light | dark) simctl ui "$UDID" appearance "$what" ;;
         text) simctl ui "$UDID" content_size "$value" ;;
         # Again and again, as the first sound may come late.
@@ -86,6 +94,7 @@ trap 'kill $server; network up; network on; sudo pfctl -q -d' EXIT
 
 export TEST_RUNNER_FIRST_START=$folder
 xcodebuild test-without-building -project ios/Loquara.xcodeproj -scheme FirstStart -destination "id=$UDID" \
+  ${ONLY:+"-only-testing:FirstStartTests/FirstStartTests/$ONLY"} \
   -derivedDataPath ios/build -resultBundlePath "$folder/result.xcresult" \
   -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 2>&1 |
   tee "$out/tests.txt" | grep -E "Test Case|error:|FIRST:|Executed|\*\* "

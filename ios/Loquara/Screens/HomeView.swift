@@ -26,7 +26,9 @@ struct HomeView: View {
     /// The user should go back to the app they came from.
     let startedFromKeyboard: Bool
 
-    private var isOn: Bool { state.phase == .recording || app.recording.isStarting }
+    private var isOn: Bool {
+        state.phase == .recording || (app.recording.isStarting && !app.recording.isForOwnField)
+    }
     private var isBusy: Bool { isOn || state.phase == .transcribing }
     /// Until the first words come, the screen shows only the way back.
     private var isReturning: Bool { startedFromKeyboard && isOn && spoken.isEmpty && !state.isPaused }

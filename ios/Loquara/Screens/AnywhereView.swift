@@ -7,8 +7,11 @@ struct AnywhereView: View {
     var body: some View {
         Page(title: localized("anywhere_title")) {
             GroupTitle("anywhere_keyboard")
+            if keyboard.isOn, !keyboard.hadAccess {
+                Caption(localized("onboarding_ios_keyboard_access_body")).padding(.bottom, 16)
+            }
             KeyboardGuide(setup: $keyboard)
-            if !keyboard.isOn {
+            if !keyboard.isReady {
                 KeyboardSettingsButton().buttonStyle(CapsuleStyle(isMain: false)).padding(.top, 16)
             }
             GroupTitle("anywhere_ios_action_button")

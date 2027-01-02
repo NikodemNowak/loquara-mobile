@@ -119,7 +119,7 @@ struct OnboardingView: View {
     private var keyboard: some View {
         OnboardingPage(title: localized(keyboardTitle), text: localized(keyboardText)) {
             KeyboardGuide(setup: $keyboardSetup, focuses: true)
-            if keyboardSetup.isOn, Self.offeredMinutes.contains(app.settings.value.standbyMinutes) {
+            if keyboardSetup.isReady, Self.offeredMinutes.contains(app.settings.value.standbyMinutes) {
                 SwitchRow(
                     title: localized("onboarding_ios_standby_title"),
                     detail: localized("onboarding_ios_standby_body"),
@@ -128,7 +128,7 @@ struct OnboardingView: View {
                 .padding(.top, 20)
             }
         } button: {
-            if keyboardSetup.isOn {
+            if keyboardSetup.isReady {
                 Button(localized("common_continue"), action: next)
             } else {
                 VStack(spacing: 4) {
@@ -140,11 +140,13 @@ struct OnboardingView: View {
     }
 
     private var keyboardTitle: String {
-        keyboardSetup.isOn ? "onboarding_ios_keyboard_try_title" : "onboarding_keyboard_title"
+        guard keyboardSetup.isOn else { return "onboarding_keyboard_title" }
+        return keyboardSetup.hadAccess ? "onboarding_ios_keyboard_try_title" : "onboarding_ios_keyboard_access_title"
     }
 
     private var keyboardText: String {
         guard keyboardSetup.isOn else { return "onboarding_ios_keyboard_body" }
+        guard keyboardSetup.hadAccess else { return "onboarding_ios_keyboard_access_body" }
         let isReady = app.settings.value.activeLanguages.contains { app.packs.isReady($0) }
         return isReady ? "onboarding_ios_keyboard_try_body" : "onboarding_ios_keyboard_wait_body"
     }

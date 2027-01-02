@@ -12,6 +12,9 @@ final class DictationController {
     /// The user should go back to the app they came from.
     private(set) var startedFromKeyboard = false
 
+    /// The keyboard was used in this app, so the field stays on the screen and there is nowhere to go back to.
+    private(set) var isForOwnField = false
+
     /// The microphone stays open until then, so that the keyboard can start without opening the app.
     private(set) var standsByUntil: Date? {
         didSet { dictation.isStandingBy = standsByUntil != nil }
@@ -37,6 +40,8 @@ final class DictationController {
     private var id = UUID()
     /// Another app or a call holds the microphone.
     private var isInterrupted = false
+    /// When the app last came to the front. Nil in the background.
+    private var inFrontSince: Date?
     private var watch = AdviceWatch()
     private var standby: Task<Void, Never>?
     /// Until a discarded dictation is gone for good.
@@ -79,6 +84,9 @@ final class DictationController {
         let center = NotificationCenter.default
         observers = [
             center.observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in self?.onActive() },
+            center.observe(UIApplication.didEnterBackgroundNotification) { [weak self] _ in
+                self?.inFrontSince = nil
+            },
             center.observe(DarwinNotification.keyboardAppeared.name) { [weak self] _ in self?.resume() },
             center.observe(DarwinNotification.startRequested.name) { [weak self] _ in self?.takeStandbyRequest() },
             center.observe(DarwinNotification.ordered.name) { [weak self] _ in self?.obeyKeyboard() },
@@ -88,10 +96,16 @@ final class DictationController {
     // MARK: - Requests
 
     private func onActive() {
+        if inFrontSince == nil { inFrontSince = .now }
         shared.isMicrophoneAllowed = microphone.isPermitted
         resume()
         startFeedback.prepare()
         if takeRequest() == nil { microphone.prepare() }
+    }
+
+    /// Nobody reaches the keyboard within the first second, but the system may be late to tell that the app is active.
+    private func isFromHere(_ request: SharedState.Start) -> Bool {
+        inFrontSince.map { request.askedAt > $0 + 1 } ?? false
     }
 
     private func resume() {
@@ -191,6 +205,8 @@ final class DictationController {
     func start(_ request: SharedState.Start? = nil) async -> Bool {
         guard dictation.state.phase == .idle, !isStarting else { return false }
         let requestedAt = ContinuousClock.now
+        isForOwnField = request.map(isFromHere) ?? false
+        startedFromKeyboard = request != nil && !isForOwnField
         isStarting = true
         isDiscarded = false
         isInterrupted = false
@@ -200,8 +216,9 @@ final class DictationController {
         id = request?.id ?? UUID()
         standby?.cancel()
         defer { isStarting = false }
-        startedFromKeyboard = request != nil
-        Diary.note("app: starts, for the keyboard \(request != nil), active \(isActive())")
+        Diary.note(
+            "app: starts, for the keyboard \(request != nil), here \(isForOwnField), active \(isActive())"
+        )
         shared.pending.expect(request?.target)
         dictation.dismiss()
         let languages = await packs.usableLanguages()
