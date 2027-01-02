@@ -2873,6 +2873,10 @@ mod neon {
                 "add {w}, {w}, #256"
             )
         };
+        // long panels straight from memory: ask for what comes
+        (far, $($row:tt)*) => {
+            concat!(".irp i, 0, 1, 2, 3\nprfm pldl1keep, [{w}, #64*\\i+1024]\n.endr\n", smmla_step!(int8, $($row)*))
+        };
         // the low nibbles are the first 8 k, the high ones the next
         (int4, $(($a:literal $x:literal $i0:literal $i1:literal $i2:literal $i3:literal))*) => {
             concat!(
@@ -2966,7 +2970,7 @@ mod neon {
         ($int4:ident $int8:ident $big:ident $pairs:literal $($row:tt)*) => {
             smmla_tile!($int4 $pairs int4 small $($row)*);
             smmla_tile!($int8 $pairs int8 small $($row)*);
-            smmla_tile!($big $pairs int8 big $($row)*);
+            smmla_tile!($big $pairs far big $($row)*);
         };
     }
     smmla_tiles!(smmla2_int4 smmla2_int8 smmla2_big 2
@@ -3041,7 +3045,7 @@ mod neon {
                 (3 a3 s3 "a3" "s3" "19" "12" "13" "14" "15" "192"));)*
         };
     }
-    smmla_tall!(smmla4_int4 int4 small, smmla4_int8 int8 small, smmla4_big int8 big);
+    smmla_tall!(smmla4_int4 int4 small, smmla4_int8 int8 small, smmla4_big far big);
 
     /// dotprod, `sdot` layout: `rows` rows x one panel (`two`, for at most 4 rows: two); row r's sums + bias at
     /// out + r * stride.
@@ -3171,6 +3175,9 @@ mod neon {
                 sdot_step!(@next "256" $($row)*)
             )
         };
+        (far, $($row:tt)*) => {
+            concat!(".irp i, 0, 1, 2, 3\nprfm pldl1keep, [{w}, #64*\\i+1024]\n.endr\n", sdot_step!(int8, $($row)*))
+        };
         // the low nibbles are the first 4 k, the high ones the next
         (int4, $($row:tt)*) => {
             concat!(
@@ -3237,7 +3244,7 @@ mod neon {
         ($int4:ident $int8:ident $big:ident $rows:literal $($row:tt)*) => {
             sdot_tile!($int4 $rows int4 small $($row)*);
             sdot_tile!($int8 $rows int8 small $($row)*);
-            sdot_tile!($big $rows int8 big $($row)*);
+            sdot_tile!($big $rows far big $($row)*);
         };
     }
     sdot_tiles!(sdot5_int4 sdot5_int8 sdot5_big 5 (0 a0 "a0" s0 "16" "0" "1" "0") (1 a1 "a1" s1 "17" "2" "3" "32") (2 a2 "a2" s2 "18" "4" "5" "64") (3 a3 "a3" s3 "19" "6" "7" "96") (4 a4 "a4" s4 "20" "8" "9" "128"));
