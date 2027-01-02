@@ -60,4 +60,3 @@ final class KeyboardHapticsTests: XCTestCase {
         XCTAssertEqual(player.played.filter { $0 == .discarded }.count, 1)
     }
 }
-

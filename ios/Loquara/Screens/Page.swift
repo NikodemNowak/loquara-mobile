@@ -111,7 +111,12 @@ private struct ValueBeside: Layout {
             let height = max(title.height, value.height)
             return [
                 CGRect(x: 0, y: (height - title.height) / 2, width: title.width, height: title.height),
-                CGRect(x: width - value.width, y: (height - value.height) / 2, width: value.width, height: value.height),
+                CGRect(
+                    x: width - value.width,
+                    y: (height - value.height) / 2,
+                    width: value.width,
+                    height: value.height
+                ),
             ]
         }
         let above = subviews[0].sizeThatFits(full)
