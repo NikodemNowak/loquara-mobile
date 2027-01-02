@@ -769,10 +769,22 @@ final class Dictation {
         guard let recording = folders.lazy.compactMap({ $0.find(id: incoming.recordingID) }).first else { return }
         recording.markOffered()
         heldOfferRecording = recording
-        var offer = incoming
-        offer.surface = .app
-        offer.expiresAt = nil
-        state.foreignOffer = offer
+        let matchingNote =
+            incoming.noteID
+            ?? notes.notes.first { abs($0.createdAt.timeIntervalSince(incoming.createdAt)) < 5 }?.id
+        state.foreignOffer = ForeignOffer(
+            recordingID: incoming.recordingID,
+            noteID: matchingNote,
+            createdAt: incoming.createdAt,
+            duration: incoming.duration,
+            code: incoming.code,
+            languageName: incoming.languageName,
+            downloadMB: incoming.downloadMB,
+            step: incoming.step,
+            percent: incoming.percent,
+            surface: .app,
+            expiresAt: nil
+        )
         acceptOffer()
     }
 

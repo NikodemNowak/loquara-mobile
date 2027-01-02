@@ -28,13 +28,16 @@ struct RecognitionGuard {
         var silentAt: Date?
     }
 
+    var hasEnoughMemory: Bool {
+        availableMemory().map { $0 >= Self.neededMemory } ?? true
+    }
+
     var isAllowed: Bool {
         let record = record
         let isSilent =
             record.silent >= Self.maxFailures
             && clock().timeIntervalSince(record.silentAt ?? .distantPast) < Self.silenceLasts
-        return record.unfinished < Self.maxFailures && !isSilent
-            && availableMemory().map { $0 >= Self.neededMemory } ?? true
+        return record.unfinished < Self.maxFailures && !isSilent && hasEnoughMemory
     }
 
     func begin() {

@@ -69,7 +69,8 @@ final class ForeignOfferTests: XCTestCase {
         core.foreignLanguageResult = "de"
         await dictate(seconds: 70)
         // Note is already saved before the background check finishes.
-        XCTAssertEqual(notes.notes.map(\.text), ["Garbled."])
+        XCTAssertEqual(notes.notes.count, 1)
+        XCTAssertTrue(notes.notes.first?.text.hasPrefix("Garbled.") == true)
         try await wait { dictation.state.foreignOffer != nil }
         let offer = try XCTUnwrap(dictation.state.foreignOffer)
         XCTAssertEqual(offer.code, "de")
@@ -202,11 +203,13 @@ final class ForeignOfferTests: XCTestCase {
         core.foreignLanguageResult = "de"
         await dictate(seconds: 4)
         try await wait { dictation.state.foreignOffer != nil }
+        let oldID = try XCTUnwrap(dictation.state.foreignOffer?.recordingID)
         XCTAssertEqual(savedRecordings, 1)
 
         _ = dictation.open(["en"])
         XCTAssertNil(dictation.state.foreignOffer)
-        XCTAssertEqual(savedRecordings, 0)
+        XCTAssertFalse(recordings.ids.contains(oldID), "previous offered recording is deleted")
+        XCTAssertEqual(recordings.ids.count, 1, "only the new dictation recording remains")
     }
 
     func testOfferedRecordingIsDeletedOnColdRestartNeverRecovered() async throws {

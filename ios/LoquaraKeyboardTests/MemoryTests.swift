@@ -10,6 +10,23 @@ final class MemoryTests: XCTestCase {
         for pack in core.catalogue.missingPacks(for: ["pl", "en"], installed: core.installedPacks()) {
             try core.download(pack) { _, _ in true }
         }
+        // Measure `foreignLanguage` cold on 60 seconds of audio before any ASR model is loaded.
+        let minute = try loadWav("de", seconds: 60)
+        let beforeCold = MemoryUse.footprint
+        let peakCold = PeakMemory()
+        let detectedCold = try core.foreignLanguage(minute, languages: ["pl", "en"])
+        let highestCold = peakCold.stop()
+        let afterCold = MemoryUse.footprint
+        core.unload()
+        print(
+            "Memory for foreignLanguage cold (60s, de): detected \(detectedCold ?? "nil"),",
+            "peak \(megabytes(highestCold - beforeCold)),",
+            "after \(megabytes(afterCold - beforeCold)),",
+            "unloaded \(megabytes(MemoryUse.footprint - beforeCold))"
+        )
+        XCTAssertEqual(detectedCold, "de")
+        XCTAssertLessThan(highestCold - beforeCold, RecognitionGuard.neededMemory)
+
         let speech = try halfAMinute()
         for languages in [["pl"], ["pl", "en"]] {
             let before = MemoryUse.footprint
@@ -27,8 +44,7 @@ final class MemoryTests: XCTestCase {
             XCTAssertLessThan(highest - before, RecognitionGuard.neededMemory)
         }
 
-        // Measure `foreignLanguage` on 60 seconds of audio after unloading the ASR model.
-        let minute = try loadWav("de", seconds: 60)
+        // Measure `foreignLanguage` warm on 60 seconds of audio after unloading the ASR model.
         let beforeForeign = MemoryUse.footprint
         let peakForeign = PeakMemory()
         let detected = try core.foreignLanguage(minute, languages: ["pl", "en"])
@@ -36,7 +52,7 @@ final class MemoryTests: XCTestCase {
         let afterForeign = MemoryUse.footprint
         core.unload()
         print(
-            "Memory for foreignLanguage (60s, de): detected \(detected ?? "nil"),",
+            "Memory for foreignLanguage warm (60s, de): detected \(detected ?? "nil"),",
             "peak \(megabytes(highestForeign - beforeForeign)),",
             "after \(megabytes(afterForeign - beforeForeign)),",
             "unloaded \(megabytes(MemoryUse.footprint - beforeForeign))"

@@ -60,6 +60,7 @@ final class KeyboardModel {
     func dismissForeignOffer() {
         guard let offer = foreignOffer else { return }
         foreignOffer = nil
+        dictation.clearForeignOffer(deleteFile: true, declineCode: offer.code)
         if shared.foreignOffer?.recordingID == offer.recordingID {
             shared.foreignOffer = nil
             shared.foreignAnswer = ForeignAnswer(recordingID: offer.recordingID, code: offer.code, choice: .decline)
@@ -68,6 +69,8 @@ final class KeyboardModel {
 
     func prepareAcceptForeignOffer() -> ForeignOffer? {
         guard let offer = foreignOffer else { return nil }
+        // Keep the recording file on disk so the app can read it right after opening.
+        dictation.clearForeignOffer(deleteFile: false)
         shared.foreignAnswer = ForeignAnswer(recordingID: offer.recordingID, code: offer.code, choice: .accept)
         foreignOffer = nil
         return offer

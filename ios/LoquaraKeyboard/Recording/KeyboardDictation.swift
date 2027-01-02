@@ -46,6 +46,9 @@ final class KeyboardDictation {
     /// What the user may still want back.
     private var discarded: (take: Take, history: LevelHistory)?
     private var forgetting: Task<Void, Never>?
+    private var heldOfferRecording: Recording?
+    private var foreignCheckID = UUID()
+    private var declinedLanguages: Set<String> = []
     private let timeToRestore: @MainActor () -> TimeInterval
     private var silence = SilenceDetector()
     private var languages: [String] = []
@@ -89,6 +92,7 @@ final class KeyboardDictation {
     /// False when the app has to record instead. `document` is the field that waits for the text.
     func start(in document: UUID? = nil) -> Bool {
         guard status.phase == .idle, !isStarting else { return true }
+        clearForeignOffer(deleteFile: true)
         languages = usableLanguages()
         guard !isMicrophoneBroken, recognition.isAllowed, !languages.isEmpty else {
             Diary.note(
@@ -230,6 +234,7 @@ final class KeyboardDictation {
     /// soon.
     func dismiss() async {
         isDismissed = true
+        clearForeignOffer(deleteFile: true)
         // iOS may suspend the keyboard for long, and the sound with it.
         forgetDiscarded()
         if isStarting { abandon() }
@@ -345,23 +350,128 @@ final class KeyboardDictation {
         await copyIfWaiting()
     }
 
+    /// Clears a keyboard-side foreign-language check or offer and deletes its held recording.
+    func clearForeignOffer(deleteFile: Bool, declineCode: String? = nil) {
+        foreignCheckID = UUID()
+        if let declineCode { declinedLanguages.insert(declineCode) }
+        guard let recording = heldOfferRecording else { return }
+        heldOfferRecording = nil
+        if deleteFile { recording.delete() }
+    }
+
+    private func checkForeignLanguage(
+        recording: Recording,
+        createdAt: Date,
+        duration: TimeInterval,
+        chosen: [String],
+        spoken: [String],
+        hadText: Bool
+    ) {
+        clearForeignOffer(deleteFile: true)
+        let checkID = UUID()
+        foreignCheckID = checkID
+        heldOfferRecording = recording
+        let limit = min(recording.count, RecordingFolder.maxForeignSamples)
+        Task {
+            let found = await worker.run { [core] () -> String? in
+                // Keep memory low: unload the ASR model before loading language ID.
+                core.unload()
+                defer { core.unload() }
+                let samples = recording.read(from: 0, limit: limit)
+                return try? core.foreignLanguage(samples, languages: chosen)
+            }
+            guard checkID == foreignCheckID, !isDismissed, status.phase == .idle else {
+                if checkID == foreignCheckID { clearForeignOffer(deleteFile: true) }
+                return
+            }
+            guard
+                let code = found,
+                !code.isEmpty,
+                settings.value.onboarded,
+                let language = core.catalogue.language(code),
+                !settings.value.languages.contains(code),
+                !declinedLanguages.contains(code)
+            else {
+                heldOfferRecording = nil
+                if hadText {
+                    recording.delete()
+                } else if Discarding.canRestore(recorded: duration) {
+                    recording.setForeign(to: spoken, now: clock())
+                } else {
+                    recording.delete()
+                }
+                return
+            }
+            recording.markOffered()
+            let installed = core.installedPacks()
+            let bytes = core.catalogue.downloadBytes(for: [code], installed: installed)
+            let downloadMB = bytes > 0 ? max(1, Int((bytes + 999_999) / 1_000_000)) : 0
+            if !hadText { status.error = nil }
+            shared.foreignOffer = ForeignOffer(
+                recordingID: recording.id,
+                noteID: nil,
+                createdAt: createdAt,
+                duration: duration,
+                code: code,
+                languageName: language.sentenceName(),
+                downloadMB: downloadMB,
+                step: .asking,
+                surface: .keyboard,
+                expiresAt: clock() + 15
+            )
+        }
+    }
+
     private func finish(_ take: Take, isTapped: Bool) async {
         let finishedAt = clock()
         let spokenLanguages = languages
+        let chosenLanguages = settings.value.languages
         let transcript = try? await take.finish()
         MemoryUse.log("after recognition")
         recognition.end()
         // The recording stays, and the app tries again.
         guard let transcript else { return fail(.recognitionFailed) }
+        let canCheckForeign =
+            !isDismissed
+            && settings.value.onboarded
+            && !chosenLanguages.isEmpty
+            && recognition.hasEnoughMemory
+            && take.recording.count >= 3 * Recording.sampleRate
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty, Discarding.canRestore(recorded: take.recording.duration) {
-            // The app tries again when its language is added.
-            take.recording.setForeign(to: spokenLanguages)
-            return fail(.nothingRecognized)
+            if canCheckForeign {
+                fail(.nothingRecognized)
+                checkForeignLanguage(
+                    recording: take.recording,
+                    createdAt: finishedAt,
+                    duration: take.recording.duration,
+                    chosen: chosenLanguages,
+                    spoken: spokenLanguages,
+                    hadText: false
+                )
+            } else {
+                // The app tries again when its language is added.
+                take.recording.setForeign(to: spokenLanguages)
+                fail(.nothingRecognized)
+            }
+            return
         }
         guard !text.isEmpty else {
-            take.discard()
-            return fail(.noSpeech)
+            if canCheckForeign {
+                fail(.noSpeech)
+                checkForeignLanguage(
+                    recording: take.recording,
+                    createdAt: finishedAt,
+                    duration: take.recording.duration,
+                    chosen: chosenLanguages,
+                    spoken: spokenLanguages,
+                    hadText: false
+                )
+            } else {
+                take.discard()
+                fail(.noSpeech)
+            }
+            return
         }
         if shared.isDeleted(spokenUntil: finishedAt) {
             take.discard()
@@ -378,7 +488,14 @@ final class KeyboardDictation {
             )
         )
         // Otherwise the recording stays, and the app makes the note later.
-        if isSaved { take.discard() }
+        if isSaved {
+            if canCheckForeign {
+                take.recording.markOffered()
+                take.cancel()
+            } else {
+                take.discard()
+            }
+        }
         shared.lastNote = text
         shared.lastLanguage = transcript.language
         status = DictationStatus(error: isSaved ? nil : .notSaved)
@@ -389,8 +506,20 @@ final class KeyboardDictation {
         }
         // The app may have deleted everything between the check and the writing. It leaves out the note.
         if shared.isDeleted(spokenUntil: finishedAt) {
+            if isSaved, canCheckForeign { take.discard() }
             shared.lastNote = nil
             shared.pending.forgetOffer()
+            return
+        }
+        if isSaved, canCheckForeign {
+            checkForeignLanguage(
+                recording: take.recording,
+                createdAt: finishedAt,
+                duration: take.recording.duration,
+                chosen: chosenLanguages,
+                spoken: spokenLanguages,
+                hadText: true
+            )
         }
     }
 
