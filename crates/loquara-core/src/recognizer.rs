@@ -152,6 +152,14 @@ impl Recognizer {
             .ok_or_else(|| "no language pack loaded".to_owned())
     }
 
+    pub(crate) fn restore_engine(&mut self, engine: Arc<Engine>) {
+        self.engine = Some(engine);
+    }
+
+    pub(crate) fn saves_memory(&self) -> bool {
+        self.saves_memory
+    }
+
     pub(crate) fn language_id(&mut self) -> Result<&lid::Model, String> {
         if self.language_id.is_none() {
             let shared = self.root.join("shared");

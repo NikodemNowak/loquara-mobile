@@ -290,6 +290,13 @@ impl Models {
     fn eou(&self, turn: &[f32], lang: usize, front: Option<&mut model::FrontCache>, steps: &mut model::Steps) -> Option<f32> {
         self.asr.full_head(turn, lang, front, steps).1
     }
+
+    /// Full-context `(num_tokens, sum_logp)` score of `lang` on 16 kHz mono audio, used to compare
+    /// candidate languages on the same speech.
+    pub fn fit_score(&self, audio: &[f32], lang: &str, beam: usize) -> Result<(usize, f32), String> {
+        let lang = self.one_lang(lang)?;
+        Ok(self.with_threads(|| self.asr.fit_score(audio, lang, beam)))
+    }
 }
 
 /// Session settings.

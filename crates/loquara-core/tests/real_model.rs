@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use loquara_core::recognizer::{Recognizer, Transcript};
 use loquara_core::store;
-use loquara_core::stream::Stream;
+use loquara_core::stream::{Part, Stream};
 
 /// 16-bit mono 16 kHz WAV with a plain 44-byte header.
 fn wav(name: &str) -> Vec<f32> {
@@ -222,4 +222,181 @@ fn a_long_recording_can_go_on_after_a_crash() {
             );
         }
     }
+}
+
+/// Streams `audio` in 100 ms chunks, draining queued updates before finishing so parts emitted
+/// near the end of the recording are observed. Checks that final phrases never change.
+fn stream_with_parts(
+    recognizer: &Arc<Mutex<Recognizer>>,
+    audio: &[f32],
+    languages: &[&str],
+) -> (Transcript, Vec<Part>, Vec<String>) {
+    let mut stream = Stream::start(recognizer.clone(), languages, &[]).unwrap();
+    let mut phrases = Vec::new();
+    let mut parts = Vec::new();
+    for samples in audio.chunks(1600) {
+        let mut update = stream.push(samples).unwrap();
+        phrases.append(&mut update.phrases);
+        parts.append(&mut update.parts);
+        while update.waiting > 2.0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            update = stream.push(&[]).unwrap();
+            phrases.append(&mut update.phrases);
+            parts.append(&mut update.parts);
+        }
+    }
+    loop {
+        let mut update = stream.push(&[]).unwrap();
+        phrases.append(&mut update.phrases);
+        parts.append(&mut update.parts);
+        if update.waiting == 0.0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let mut update = stream.push(&[]).unwrap();
+    phrases.append(&mut update.phrases);
+    parts.append(&mut update.parts);
+    let result = stream.finish().unwrap();
+    let flat_text = result.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat_phrases = phrases
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        flat_text.starts_with(&flat_phrases),
+        "final phrases changed!\n  phrases={flat_phrases:?}\n  text={flat_text:?}"
+    );
+    let mut langs: Vec<String> = parts.iter().map(|p| p.language.clone()).collect();
+    if langs.last().map(String::as_str) != Some(result.language.as_str())
+        && !result.language.is_empty()
+    {
+        langs.push(result.language.clone());
+    }
+    (result, parts, langs)
+}
+
+#[test]
+#[ignore = "downloads the models"]
+fn switches_language_while_speaking() {
+    let root = models();
+    let (polish, english) = (wav("pl.wav"), wav("en.wav"));
+    let recognizer = Arc::new(Mutex::new(Recognizer::new(root, 0)));
+
+    for pause in [16_000usize, 0] {
+        let mut audio = polish.clone();
+        audio.resize(audio.len() + pause, 0.0);
+        audio.extend(&english);
+        audio.resize(audio.len() + pause, 0.0);
+        audio.extend(&polish);
+        let (result, parts, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
+        println!(
+            "pl->en->pl pause={pause} langs={langs:?} text={:?}",
+            result.text
+        );
+        assert_eq!(langs, vec!["pl", "en", "pl"]);
+        assert!(!result.text.contains("\n\n"), "{}", result.text);
+        assert!(parts.iter().all(|p| p.continues), "{parts:?}");
+        assert!(result.text.contains("biura podróży"), "{}", result.text);
+        assert!(result.text.contains("satellite"), "{}", result.text);
+    }
+}
+
+#[test]
+#[ignore = "downloads the models"]
+fn short_sentence_in_another_language_does_not_duplicate() {
+    let root = models();
+    let (polish, english) = (wav("pl.wav"), wav("en.wav"));
+    let recognizer = Arc::new(Mutex::new(Recognizer::new(root, 0)));
+    // 1.3 s of pure Polish speech from `pl.wav` (leading silence ends at 1.0 s), placed after a
+    // 3 s pause so Trigger A is pending when it commits.
+    let short_pl = &polish[16_000..36_800];
+    let mut audio = english.clone();
+    audio.resize(audio.len() + 3 * 16_000, 0.0);
+    audio.extend_from_slice(short_pl);
+    audio.resize(audio.len() + 3 * 16_000, 0.0);
+    audio.extend(&english);
+    let (result, parts, langs) = stream_with_parts(&recognizer, &audio, &["en", "pl"]);
+    println!("short_pl langs={langs:?} text={:?}", result.text);
+    assert_eq!(langs, vec!["en", "pl", "en"]);
+    assert!(!result.text.contains("\n\n"), "{}", result.text);
+    assert!(parts.iter().all(|p| p.continues), "{parts:?}");
+    let first_part = parts.first().map_or("", |p| p.text.as_str());
+    let tail = first_part.split("satellite").nth(1).unwrap_or("");
+    // Nothing from the Polish phrase may leak into the first English part before switching.
+    assert!(
+        tail.split_whitespace().count() <= 1,
+        "wrong-language text leaked into first part: {first_part:?}"
+    );
+}
+
+#[test]
+#[ignore = "downloads the models"]
+fn missing_candidate_pack_keeps_current_language() {
+    let root = models();
+    let only_pl = tempfile::tempdir().unwrap();
+    // Copy only shared files and `pl-cs-sk` so switching to `en` fails to load its pack.
+    for dir in ["shared", "pl-cs-sk"] {
+        let dst = only_pl.path().join(dir);
+        std::fs::create_dir_all(&dst).unwrap();
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), dst.join(entry.file_name())).unwrap();
+        }
+    }
+    let (polish, english) = (wav("pl.wav"), wav("en.wav"));
+    let mut audio = polish.clone();
+    audio.resize(audio.len() + 16_000, 0.0);
+    audio.extend(&english);
+    audio.resize(audio.len() + 16_000, 0.0);
+    audio.extend(&polish);
+    let recognizer = Arc::new(Mutex::new(Recognizer::new(only_pl.path().to_owned(), 0)));
+    let (result, _parts, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
+    println!("missing_pack langs={langs:?} text={:?}", result.text);
+    assert_eq!(result.language, "pl");
+    assert_eq!(langs, vec!["pl"]);
+    assert!(result.text.contains("biura podróży"), "{}", result.text);
+}
+
+#[test]
+#[ignore = "downloads the models"]
+fn save_memory_disables_live_switching() {
+    let root = models();
+    let (polish, english) = (wav("pl.wav"), wav("en.wav"));
+    let mut audio = polish.clone();
+    audio.resize(audio.len() + 16_000, 0.0);
+    audio.extend(&english);
+    audio.resize(audio.len() + 16_000, 0.0);
+    audio.extend(&polish);
+    let mut recognizer = Recognizer::new(root, 0);
+    recognizer.save_memory();
+    let recognizer = Arc::new(Mutex::new(recognizer));
+    let (result, _parts, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
+    println!("save_memory langs={langs:?} text={:?}", result.text);
+    assert_eq!(langs, vec!["pl"]);
+    assert!(result.text.contains("biura podróży"), "{}", result.text);
+}
+
+#[test]
+#[ignore = "downloads the models"]
+fn switches_between_english_and_arabic() {
+    let root = models();
+    store::download(&root, "ar", |_, _| true).unwrap();
+    let (english, arabic) = (wav("en.wav"), wav("ar.wav"));
+    let recognizer = Arc::new(Mutex::new(Recognizer::new(root, 0)));
+
+    let mut audio = english.clone();
+    audio.resize(audio.len() + 16_000, 0.0);
+    audio.extend(&arabic);
+    audio.resize(audio.len() + 16_000, 0.0);
+    audio.extend(&english);
+    let (result, parts, langs) = stream_with_parts(&recognizer, &audio, &["en", "ar"]);
+    println!("en->ar->en langs={langs:?} text={:?}", result.text);
+    assert_eq!(langs, vec!["en", "ar", "en"]);
+    assert!(!result.text.contains("\n\n"), "{}", result.text);
+    assert!(parts.iter().all(|p| p.continues), "{parts:?}");
+    assert!(result.text.contains("satellite"), "{}", result.text);
+    assert!(result.text.contains("القطار"), "{}", result.text);
 }

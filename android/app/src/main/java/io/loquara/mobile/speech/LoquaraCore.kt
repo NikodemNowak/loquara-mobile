@@ -50,7 +50,12 @@ class LoquaraCore(root: File) : SpeechCore {
                 waiting = update.getDouble("waiting").toFloat(),
                 parts = List(parts.length()) {
                     val part = parts.getJSONObject(it)
-                    Part(part.getString("text"), part.getString("language"), part.getLong("end"))
+                    Part(
+                        part.getString("text"),
+                        part.getString("language"),
+                        part.getLong("end"),
+                        part.optBoolean("continues", false)
+                    )
                 }
             )
         }

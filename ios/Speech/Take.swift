@@ -218,7 +218,7 @@ final class Take: @unchecked Sendable {
     private func show(_ update: StreamUpdate) {
         for part in update.parts {
             let end = (before.last?.end ?? 0) + part.end
-            recording.add(TextPart(text: part.text, language: part.language, end: end))
+            recording.add(TextPart(text: part.text, language: part.language, end: end, continues: part.continues))
             failures = 0
         }
         if !update.phrases.isEmpty || update.tentative != tentative {
@@ -247,7 +247,14 @@ final class Take: @unchecked Sendable {
         var transcript = try stream.finish()
         guard let last = before.last else { return transcript }
         let rest = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        transcript.text = (before.map(\.text) + [rest]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        var joined = ""
+        var continues = false
+        for part in before + [TextPart(text: rest, language: transcript.language, end: 0)] where !part.text.isEmpty {
+            if !joined.isEmpty { joined += continues ? " " : "\n\n" }
+            joined += part.text
+            continues = part.continues
+        }
+        transcript.text = joined
         if rest.isEmpty { transcript.language = last.language }
         return transcript
     }
