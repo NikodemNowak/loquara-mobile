@@ -269,7 +269,11 @@ class DictationService : Service() {
         working.release()
         val offer = dictation.state.value.offer?.takeIf { it.surface == OfferSurface.Notification }
         if (offer != null) OfferNotification.show(this, offer)
-        val behaviour = if (offer != null) ServiceCompat.STOP_FOREGROUND_DETACH else ServiceCompat.STOP_FOREGROUND_REMOVE
+        val behaviour = if (offer != null) {
+            ServiceCompat.STOP_FOREGROUND_DETACH
+        } else {
+            ServiceCompat.STOP_FOREGROUND_REMOVE
+        }
         ServiceCompat.stopForeground(this, behaviour)
         // A start that is already on its way keeps the service.
         stopSelf(lastStart)

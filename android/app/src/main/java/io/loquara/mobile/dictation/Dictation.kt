@@ -405,11 +405,10 @@ class Dictation(
         return true
     }
 
-    private fun isStale(check: ForeignCheck) =
-        check.number != dictationNumber.get() ||
-            current.value.phase != Phase.Idle ||
-            deletions != check.deletionsBefore ||
-            !settings.settings.value.onboarded
+    private fun isStale(check: ForeignCheck) = check.number != dictationNumber.get() ||
+        current.value.phase != Phase.Idle ||
+        deletions != check.deletionsBefore ||
+        !settings.settings.value.onboarded
 
     private fun canOffer(code: String): Boolean {
         if (code.isEmpty()) return false

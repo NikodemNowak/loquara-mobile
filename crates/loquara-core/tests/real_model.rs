@@ -30,7 +30,7 @@ fn models() -> PathBuf {
     static DOWNLOAD: Mutex<()> = Mutex::new(());
     let _one_at_a_time = DOWNLOAD.lock();
     let root = PathBuf::from(std::env::var("LOQUARA_MODELS").expect("LOQUARA_MODELS"));
-    for pack in ["pl-cs-sk", "en-es-it-pt"] {
+    for pack in ["pl-cs-sk", "en-es-it-pt", "ar"] {
         store::download(&root, pack, |_, _| true).unwrap();
     }
     root
@@ -383,7 +383,6 @@ fn save_memory_disables_live_switching() {
 #[ignore = "downloads the models"]
 fn switches_between_english_and_arabic() {
     let root = models();
-    store::download(&root, "ar", |_, _| true).unwrap();
     let (english, arabic) = (wav("en.wav"), wav("ar.wav"));
     let recognizer = Arc::new(Mutex::new(Recognizer::new(root, 0)));
 
@@ -405,7 +404,6 @@ fn switches_between_english_and_arabic() {
 #[ignore = "downloads the models"]
 fn switches_from_arabic_to_english() {
     let root = models();
-    store::download(&root, "ar", |_, _| true).unwrap();
     let (arabic, english) = (wav("ar.wav"), wav("en.wav"));
     let recognizer = Arc::new(Mutex::new(Recognizer::new(root, 0)));
 
