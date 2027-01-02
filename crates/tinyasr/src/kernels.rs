@@ -553,7 +553,8 @@ pub fn ln(x: f32) -> f32 {
 mod four {
     use core::arch::aarch64::*;
 
-    pub type V4 = [float32x4_t; 4];
+    /// Vectors in lockstep, to fill the time a fused multiply-add waits for the one before.
+    pub type V<const W: usize> = [float32x4_t; W];
 
     /// For the tables of `horner`.
     pub const fn constant(v: f32) -> float32x4_t {
@@ -568,8 +569,8 @@ mod four {
     }
 
     #[inline(always)]
-    pub fn each(f: impl Fn(usize) -> float32x4_t) -> V4 {
-        [f(0), f(1), f(2), f(3)]
+    pub fn each<const W: usize>(f: impl Fn(usize) -> float32x4_t) -> V<W> {
+        core::array::from_fn(f)
     }
 
     /// A constant for a fused multiply-add, which overwrites it: read from memory every time, as a load takes none of the
@@ -584,8 +585,8 @@ mod four {
 
     /// (top x + c[0]) x + c[1] .., fused.
     #[inline(always)]
-    pub fn horner<const N: usize>(x: V4, top: f32, c: &[float32x4_t; N]) -> V4 {
-        let mut p = [splat(top); 4];
+    pub fn horner<const N: usize, const W: usize>(x: V<W>, top: f32, c: &[float32x4_t; N]) -> V<W> {
+        let mut p = [splat(top); W];
         for c in c {
             // SAFETY: NEON is mandatory on aarch64.
             p = each(|l| unsafe { vfmaq_f32(again(c), p[l], x[l]) });
@@ -596,50 +597,59 @@ mod four {
     /// 2^t for t in -126..=126: a polynomial of the fraction, and the integer part added to its exponent (the polynomial is
     /// in 1..2, so this is the product with 2^i, exactly).
     #[inline(always)]
-    pub fn exp2(t: V4) -> V4 {
+    pub fn exp2<const W: usize>(t: V<W>) -> V<W> {
         static C: [float32x4_t; 5] = [constant(0.009_618_129), constant(0.055_504_11), constant(0.240_226_5), constant(0.693_147_2), constant(1.0)];
         // SAFETY: NEON is mandatory on aarch64.
         unsafe {
-            let i = each(|l| vrndmq_f32(t[l]));
+            let i: V<W> = each(|l| vrndmq_f32(t[l]));
             let p = horner(each(|l| vsubq_f32(t[l], i[l])), 0.001_333_355, &C);
             each(|l| vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(p[l]), vcvtq_n_s32_f32::<23>(i[l]))))
         }
     }
 
-    /// `f` of every 16 values of x, in place; how many values that was.
+    /// `f` of 24 values of x after another, in place, up to the last multiple of 16; how many values that was. Six vectors
+    /// are as many as the registers hold with the values of `f`.
     #[inline(always)]
-    pub fn map(x: &mut [f32], f: impl Fn(V4) -> V4) -> usize {
-        let (chunks, _) = x.as_chunks_mut::<16>();
-        for c in &mut *chunks {
+    pub fn map(x: &mut [f32], f: impl Fn(V<6>) -> V<6>) -> usize {
+        let go = |c: &mut [f32; 24]| {
             let p = c.as_mut_ptr();
-            // SAFETY: the 16 floats of the chunk; NEON is mandatory on aarch64.
+            // SAFETY: the 24 floats of c; NEON is mandatory on aarch64.
             unsafe {
                 let y = f(each(|l| vld1q_f32(p.add(4 * l))));
-                for l in 0..4 {
-                    vst1q_f32(p.add(4 * l), y[l]);
+                for (l, y) in y.into_iter().enumerate() {
+                    vst1q_f32(p.add(4 * l), y);
                 }
             }
+        };
+        let n = x.len() / 16 * 16;
+        let (chunks, rest) = x[..n].as_chunks_mut();
+        chunks.iter_mut().for_each(go);
+        if !rest.is_empty() {
+            let mut c = [0.0; 24];
+            c[..rest.len()].copy_from_slice(rest);
+            go(&mut c);
+            rest.copy_from_slice(&c[..rest.len()]);
         }
-        chunks.len() * 16
+        n
     }
 }
 
 /// Shared NEON core for `swoosh` (`a=1, b=1`) and `swash` (`a=0.25, b=4, shift=1, c=0.07831542`),
-/// processing 16 values (4 vectors in lockstep) at a time; trailing `< 16` values use scalar fallback.
+/// trailing `< 16` values use scalar fallback.
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code, clippy::approx_constant)]
 fn swoosh_affine4(x: &mut [f32], a: f32, b: f32, shift: f32, c: f32) {
     use core::arch::aarch64::*;
-    use four::{again, constant, each, splat};
+    use four::{V, again, constant, each, splat};
     static C: [float32x4_t; 7] = [constant(0.036_084_52), constant(-0.095_322_49), constant(0.167_647_85), constant(-0.240_730_76), constant(0.331_798_26), constant(-0.499_874_06), constant(0.999_996_4)];
     let (v_a, v_b, v_nshift, v_nc) = (splat(a), splat(b), splat(-shift), splat(-c));
     let (v_008, v_zero, v_nlog2e, v_n126) = (splat(0.08), splat(0.0), splat(-core::f32::consts::LOG2_E), splat(-126.0));
     // SAFETY: NEON is mandatory on aarch64.
     let n16 = four::map(x, |v| unsafe {
-        let y = each(|l| vfmaq_f32(again(&v_nshift), v[l], v_b));
+        let y: V<6> = each(|l| vfmaq_f32(again(&v_nshift), v[l], v_b));
         let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vabsq_f32(y[l]), v_nlog2e), v_n126)));
         let q = four::horner(e, -0.006_452_612_6, &C);
-        let sp = each(|l| vfmaq_f32(vmaxq_f32(y[l], v_zero), e[l], q[l]));
+        let sp: V<6> = each(|l| vfmaq_f32(vmaxq_f32(y[l], v_zero), e[l], q[l]));
         each(|l| vfmsq_f32(vfmaq_f32(again(&v_nc), v_a, sp[l]), v_008, v[l]))
     });
     for v in &mut x[n16..] {
@@ -698,7 +708,7 @@ pub fn sigmoid_inplace(x: &mut [f32]) {
     }
 }
 
-/// `silu` (zapformer.rs) on NEON, 16 values (4 vectors in lockstep) at a time: v / (1 + exp(-v)).
+/// `silu` (zapformer.rs) on NEON: v / (1 + exp(-v)).
 #[cfg(target_arch = "aarch64")]
 pub fn silu4(x: &mut [f32]) {
     assert!(x.len() % 4 == 0);
@@ -719,6 +729,49 @@ fn logistic_neon(x: &mut [f32], mul_x: bool) {
     });
     for v in &mut x[n16..] {
         *v = if mul_x { *v * sigmoid(*v) } else { sigmoid(*v) };
+    }
+}
+
+/// `taps` (model.rs) for the 64 channels from c0 on, held in registers: out = init + the sum of w * x, multiplied, then
+/// added (not fused), as the portable loop, which a compiler turns into half as many copies between registers again.
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+#[inline(always)]
+pub fn taps64<'a>(out: &mut [f32], init: &[f32], c0: usize, taps: impl Iterator<Item = (&'a [f32], &'a [f32])>) {
+    use core::arch::aarch64::*;
+    // 16 channels from byte $a (and $b = $a + 32) on
+    macro_rules! four {
+        ($a:literal $b:literal $v0:literal $v1:literal $v2:literal $v3:literal) => {
+            concat!(
+                "ldp q16, q17, [{w}, #", $a, "]\nldp q18, q19, [{w}, #", $b, "]\nldp q20, q21, [{x}, #", $a, "]\nldp q22, q23, [{x}, #", $b, "]\n",
+                "fmul v16.4s, v16.4s, v20.4s\nfmul v17.4s, v17.4s, v21.4s\nfmul v18.4s, v18.4s, v22.4s\nfmul v19.4s, v19.4s, v23.4s\n",
+                "fadd v", $v0, ".4s, v", $v0, ".4s, v16.4s\nfadd v", $v1, ".4s, v", $v1, ".4s, v17.4s\n",
+                "fadd v", $v2, ".4s, v", $v2, ".4s, v18.4s\nfadd v", $v3, ".4s, v", $v3, ".4s, v19.4s"
+            )
+        };
+    }
+    let (out, init) = (&mut out[c0..c0 + 64], &init[c0..c0 + 64]);
+    // SAFETY: NEON is mandatory on aarch64; 64 floats each of init, w, x and out.
+    unsafe {
+        let mut v: [float32x4_t; 16] = core::array::from_fn(|i| vld1q_f32(init.as_ptr().add(4 * i)));
+        for (w, x) in taps {
+            let (w, x) = (&w[c0..c0 + 64], &x[c0..c0 + 64]);
+            core::arch::asm!(
+                four!("0" "32" "0" "1" "2" "3"),
+                four!("64" "96" "4" "5" "6" "7"),
+                four!("128" "160" "8" "9" "10" "11"),
+                four!("192" "224" "12" "13" "14" "15"),
+                w = in(reg) w.as_ptr(), x = in(reg) x.as_ptr(),
+                inout("v0") v[0], inout("v1") v[1], inout("v2") v[2], inout("v3") v[3], inout("v4") v[4], inout("v5") v[5],
+                inout("v6") v[6], inout("v7") v[7], inout("v8") v[8], inout("v9") v[9], inout("v10") v[10], inout("v11") v[11],
+                inout("v12") v[12], inout("v13") v[13], inout("v14") v[14], inout("v15") v[15],
+                out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
+                options(pure, readonly, nostack, preserves_flags)
+            );
+        }
+        for (i, v) in v.into_iter().enumerate() {
+            vst1q_f32(out.as_mut_ptr().add(4 * i), v);
+        }
     }
 }
 
@@ -825,7 +878,7 @@ pub fn softmax_inplace(x: &mut [f32]) {
         let mut s = [vdupq_n_f32(0.0); 4];
         p = ptr;
         while p < end16 {
-            let t = four::each(|l| vmaxq_f32(vmulq_f32(vsubq_f32(vld1q_f32(p.add(4 * l)), v_max), v_log2e), v_n126));
+            let t: four::V<4> = four::each(|l| vmaxq_f32(vmulq_f32(vsubq_f32(vld1q_f32(p.add(4 * l)), v_max), v_log2e), v_n126));
             let e = four::exp2(t);
             for l in 0..4 {
                 vst1q_f32(p.add(4 * l), e[l]);
@@ -881,26 +934,26 @@ pub fn softmax_inplace(x: &mut [f32]) {
     });
 }
 
-/// Exact GELU in place, vectorized on aarch64 (4 vectors in lockstep): 0.5 x (1 + erf(x / sqrt 2)).
+/// Exact GELU in place, vectorized on aarch64: 0.5 x (1 + erf(x / sqrt 2)).
 pub fn gelu_inplace(x: &mut [f32]) {
     #[cfg(target_arch = "aarch64")]
     #[allow(unsafe_code, clippy::approx_constant)]
     // SAFETY: NEON is mandatory on aarch64; all accesses are within x's bounds.
     unsafe {
         use core::arch::aarch64::*;
-        use four::{again, constant, each, splat};
+        use four::{V, again, constant, each, splat};
         static C: [float32x4_t; 4] = [constant(-1.453_152), constant(1.421_413_7), constant(-0.284_496_74), constant(0.254_829_6)];
         let (v_inv_sqrt2, v_p, v_one, v_half) = (splat(core::f32::consts::FRAC_1_SQRT_2), splat(0.327_591_1), splat(1.0), splat(0.5));
         let (v_nlog2e, v_n126, v_sign) = (splat(-core::f32::consts::LOG2_E), splat(-126.0), vdupq_n_u32(0x8000_0000));
         let n16 = four::map(x, |x| {
-            let z = each(|l| vmulq_f32(x[l], v_inv_sqrt2));
-            let t = each(|l| vdivq_f32(v_one, vfmaq_f32(again(&v_one), v_p, vabsq_f32(z[l]))));
+            let z: V<6> = each(|l| vmulq_f32(x[l], v_inv_sqrt2));
+            let t: V<6> = each(|l| vdivq_f32(v_one, vfmaq_f32(again(&v_one), v_p, vabsq_f32(z[l]))));
             // exp(-z^2)
             let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vmulq_f32(z[l], z[l]), v_nlog2e), v_n126)));
             let q = four::horner(t, 1.061_405_4, &C);
-            let erf = each(|l| vfmsq_f32(again(&v_one), vmulq_f32(t[l], q[l]), e[l]));
+            let erf: V<6> = each(|l| vfmsq_f32(again(&v_one), vmulq_f32(t[l], q[l]), e[l]));
             // copysign(erf, z) via sign bit of z
-            let s = each(|l| vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf[l]), vandq_u32(vreinterpretq_u32_f32(z[l]), v_sign))));
+            let s: V<6> = each(|l| vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf[l]), vandq_u32(vreinterpretq_u32_f32(z[l]), v_sign))));
             each(|l| vmulq_f32(vmulq_f32(v_half, x[l]), vaddq_f32(v_one, s[l])))
         });
         for v in &mut x[n16..] {
@@ -2261,7 +2314,7 @@ pub fn pack_rows(a: &[f32], m: usize, k: usize, g: usize) -> (Vec<i8>, Vec<f32>)
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 #[allow(unsafe_code)]
-fn codes(x: four::V4, inv: four::V4) -> core::arch::aarch64::int8x16_t {
+fn codes(x: four::V<4>, inv: four::V<4>) -> core::arch::aarch64::int8x16_t {
     use core::arch::aarch64::*;
     // SAFETY: NEON is mandatory on aarch64.
     unsafe {
@@ -2542,7 +2595,7 @@ mod neon {
 
     /// The most rows of an `sdot` tile, and row pairs of an `smmla` tile.
     pub const ROWS4: usize = 8;
-    pub const PAIRS: usize = 3;
+    pub const PAIRS: usize = 4;
 
     /// The most rows to take two panels at a time for with `sdot`: Apple's four multiplies a cycle want 12 sums or more.
     pub const TWO: usize = if cfg!(target_vendor = "apple") { 4 } else { 2 };
@@ -2664,16 +2717,23 @@ mod neon {
                 return mmla::<1, 2, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows);
             }
             let whole = whole(INT4, g);
-            tiles(rows.div_ceil(2), if whole { PAIRS } else { 2 }, |p, n| {
+            let pairs = rows.div_ceil(2);
+            let mut p = 0;
+            while p < pairs {
+                let left = pairs - p;
+                // the last two tiles evened out, but 4 pairs in one
+                let n = if !whole { left.min(2) } else if left == PAIRS { left } else if left == 5 { 3 } else { left.min(3) };
                 let (a, sa, out, rows) = (a.add(p * 2 * k), sa.add(p * ng * 4), out.add(2 * p * stride), rows - 2 * p);
                 let v = w as *const i8;
                 match n {
+                    4 => put_pairs(&tile_for!(INT4, g, smmla4_int4 smmla4_int8 smmla4_big)(a, sa, v, sw, k, ng, g), bias, out, stride, rows),
                     3 => tile_for!(INT4, g, smmla3_int4 smmla3_int8 smmla3_big)(a, sa, v, sw, k, ng, g, bias, out, stride, rows),
                     2 if whole => tile_for!(INT4, g, smmla2_int4 smmla2_int8 smmla2_big)(a, sa, v, sw, k, ng, g, bias, out, stride, rows),
                     2 => mmla::<2, 1, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
                     _ => mmla::<1, 1, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
                 }
-            });
+                p += n;
+            }
         }
     }
 
@@ -2884,6 +2944,72 @@ mod neon {
         (0 a0 s0 "a0" "s0" "24" "28" "0" "1" "2" "3" "12" "13" "14" "15" o0 u0 "o0" "u0")
         (1 a1 s1 "a1" "s1" "25" "29" "4" "5" "6" "7" "16" "17" "18" "19" o1 u1 "o1" "u1")
         (2 a2 s2 "a2" "s2" "26" "30" "8" "9" "10" "11" "20" "21" "22" "23" o2 u2 "o2" "u2"));
+
+    /// The end of a group in `smmla_tall` for two outputs, the float sums of which are at $j in each pair's.
+    macro_rules! smmla_tall_end {
+        ($size:ident $j:literal $(($x:literal $i:literal $at:literal))*) => {
+            concat!(
+                "ld1r {{v27.2d}}, [{sw}], #8\n",
+                $(
+                    "ldr q20, [{f}, #", $at, "+", $j, "]\nfmul v21.4s, v", $x, ".4s, v27.4s\n", float!($size, $i, "31"),
+                    "fmla v20.4s, v", $i, ".4s, v21.4s\nstr q20, [{f}, #", $at, "+", $j, "]\n",
+                )*
+            )
+        };
+    }
+
+    /// i8mm: 4 row pairs x one panel, groups of `whole`, in one pass over its weights, which two tiles of 2 pairs would read
+    /// (and unpack) twice. Registers: int sums 0..=15, row pairs (at the end of a group their scales) 16..=19, the rest as in
+    /// `smmla_tile`; the float sums are in memory, as in `sdot_tile`.
+    macro_rules! smmla_tall {
+        ($name:ident $weights:ident $size:ident $(($r:literal $a:ident $s:ident $an:literal $sn:literal $x:literal $i0:literal $i1:literal $i2:literal $i3:literal $at:literal))*) => {
+            #[target_feature(enable = "i8mm")]
+            unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 4]; 4] {
+                let mut f = [[zero(); 4]; 4];
+                // SAFETY: reads the caller's (`panel_mm`) 4 row pairs, their scales, a panel and its scales, ng > 0 groups of
+                // g > 0; writes f.
+                unsafe {
+                    core::arch::asm!(
+                        "2:",
+                        $(concat!("ldp q", $i0, ", q", $i1, ", [{start}]\nldp q", $i2, ", q", $i3, ", [{start}]"),)*
+                        "mov {n}, {turns}",
+                        "cbnz {odd}, 4f",
+                        "3:",
+                        smmla_step!($weights, $(($an $x $i0 $i1 $i2 $i3))*),
+                        "4:",
+                        smmla_step!($weights, $(($an $x $i0 $i1 $i2 $i3))*),
+                        "subs {n}, {n}, #1",
+                        "b.ne 3b",
+                        $(concat!("ldr q", $x, ", [{", $sn, "}], #16"),)*
+                        smmla_tall_end!($size "0" $(($x $i0 $at))*),
+                        smmla_tall_end!($size "16" $(($x $i1 $at))*),
+                        smmla_tall_end!($size "32" $(($x $i2 $at))*),
+                        smmla_tall_end!($size "48" $(($x $i3 $at))*),
+                        "subs {c}, {c}, #1",
+                        "b.ne 2b",
+                        $($a = inout(reg) a.add($r * 2 * k) => _, $s = inout(reg) sa.add($r * 4 * ng) => _,)*
+                        w = inout(reg) w => _, sw = inout(reg) sw => _, c = inout(reg) ng => _, n = out(reg) _,
+                        turns = in(reg) g.div_ceil(64), odd = in(reg) g / 32 % 2, start = in(reg) starts(g).as_ptr(), f = in(reg) f.as_mut_ptr(),
+                        in("v31") vld1q_f32(starts(g).as_ptr()),
+                        out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
+                        out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+                        out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _,
+                        out("v27") _, out("v28") _, out("v29") _, out("v30") _,
+                        options(nostack)
+                    );
+                }
+                f
+            }
+        };
+        ($($name:ident $weights:ident $size:ident),*) => {
+            $(smmla_tall!($name $weights $size
+                (0 a0 s0 "a0" "s0" "16" "0" "1" "2" "3" "0")
+                (1 a1 s1 "a1" "s1" "17" "4" "5" "6" "7" "64")
+                (2 a2 s2 "a2" "s2" "18" "8" "9" "10" "11" "128")
+                (3 a3 s3 "a3" "s3" "19" "12" "13" "14" "15" "192"));)*
+        };
+    }
+    smmla_tall!(smmla4_int4 int4 small, smmla4_int8 int8 small, smmla4_big int8 big);
 
     /// dotprod, `sdot` layout: `rows` rows x one panel (`two`, for at most 4 rows: two); row r's sums + bias at
     /// out + r * stride.
@@ -5321,6 +5447,17 @@ mod tests {
     #[test]
     #[allow(clippy::approx_constant)]
     fn arm_functions_same_bits() {
+        // the taps of a convolution: a product and a sum a tap, each rounded
+        let value = |i: usize| ((i * 7919) % 2003) as f32 / 177.0 - 5.0;
+        let data: Vec<f32> = (0..64 * 16).map(value).collect();
+        for taps in [0, 1, 2, 7] {
+            let tap = |t: usize, l: usize| (data[t * 64 + l], data[(t + 8) * 64 + l]);
+            let init: Vec<f32> = (0..64).map(|l| value(l + 5)).collect();
+            let want: Vec<u32> = (0..64).map(|l| (0..taps).fold(init[l], |a, t| a + tap(t, l).0 * tap(t, l).1).to_bits()).collect();
+            let mut out = vec![0f32; 64];
+            taps64(&mut out, &init, 0, (0..taps).map(|t| (&data[t * 64..], &data[(t + 8) * 64..])));
+            assert_eq!(out.iter().map(|v| v.to_bits()).collect::<Vec<u32>>(), want, "{taps} taps");
+        }
         let horner = |x: f32, top: f32, c: &[f32]| c.iter().fold(top, |p, &c| p.mul_add(x, c));
         let exp2 = |t: f32| horner(t - t.floor(), 0.001_333_355, &[0.009_618_129, 0.055_504_11, 0.240_226_5, 0.693_147_2, 1.0]) * 2f32.powi(t.floor() as i32);
         let l = core::f32::consts::LOG2_E;

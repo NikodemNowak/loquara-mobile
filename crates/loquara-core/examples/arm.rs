@@ -57,7 +57,9 @@ fn main() {
         #[cfg(prof)]
         ["products", rounds] => {
             let c = clock();
-            for (what, v) in tinyasr::prof::products(rounds.parse().unwrap()) {
+            let all = tinyasr::prof::products(rounds.parse().unwrap());
+            let c = c.max(clock());
+            for (what, v) in all {
                 println!("{what:40} {v:8.3} /ns {:7.3} /cycle", v / c);
             }
         }

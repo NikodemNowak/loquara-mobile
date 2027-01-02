@@ -765,6 +765,9 @@ fn taps<'a>(out: &mut [f32], init: &[f32], taps: impl Iterator<Item = (&'a [f32]
         let d = out.len();
         let mut c0 = 0;
         while c0 + 64 <= d {
+            #[cfg(target_arch = "aarch64")]
+            crate::kernels::taps64(out, init, c0, taps.clone());
+            #[cfg(not(target_arch = "aarch64"))]
             block::<64>(out, init, c0, taps.clone());
             c0 += 64;
         }
