@@ -65,7 +65,12 @@ struct HomeView: View {
         .onChange(of: state) { follow() }
         .onChange(of: scenePhase) {
             // The next visit starts with the plain list.
-            if scenePhase == .background, !isBusy { clear() }
+            if scenePhase == .background, !isBusy {
+                if app.dictation.state.foreignOffer?.surface == .app {
+                    app.dictation.dismissOfferIfLeaving()
+                }
+                clear()
+            }
         }
     }
 
@@ -161,10 +166,13 @@ struct HomeView: View {
             let words = (state.phrases + [state.tentative]).filter { !$0.isEmpty }
             if !words.isEmpty { spoken = words }
         } else if let note = state.lastNote {
-            guard note.id != freshNote else { return }
-            freshNote = note.id
-            // The words are usually there already. Without them, the whole text arrives at once.
-            if TextPieces.join(spoken) != note.text { spoken = [note.text] }
+            if note.id != freshNote {
+                freshNote = note.id
+                // The words are usually there already. Without them, the whole text arrives at once.
+                if TextPieces.join(spoken) != note.text { spoken = [note.text] }
+            } else if TextPieces.join(spoken) != note.text {
+                spoken = [note.text]
+            }
         } else if !spoken.isEmpty {
             withAnimation(.easeOut(duration: 0.25)) { clear() }
         }

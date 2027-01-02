@@ -85,6 +85,23 @@ final class RustSpeechCore: SpeechCore, @unchecked Sendable {
         }
     }
 
+    func foreignLanguage(_ samples: [Float], languages: [String]) throws -> String? {
+        let code = Self.take(
+            try Self.attempt {
+                loquara_foreign_language(
+                    recognizer,
+                    samples,
+                    samples.count,
+                    languages.joined(separator: "\n"),
+                    $0,
+                    $1
+                )
+            }
+        )
+        guard let code, !code.isEmpty else { return nil }
+        return code
+    }
+
     func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream {
         try RustStream(recognizer: recognizer, languages: languages, vocabulary: vocabulary)
     }

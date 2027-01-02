@@ -64,6 +64,26 @@ final class DiscardLook: XCTestCase {
             dictation.forgetDiscarded()
             try await Task.sleep(for: .seconds(1))
             snap(window, "\(name)-keyboard-6-after")
+            let langCode = ProcessInfo.processInfo.environment["LANG_CODE"] ?? "en"
+            let locale = Locale(identifier: langCode)
+            for (suffix, code, mb) in [("foreign-ask", "de", 35), ("foreign-long", "pt-BR", 35)] {
+                let spoken = Language(code: code, tag: code, pack: code).sentenceName(in: locale)
+                shared.foreignOffer = ForeignOffer(
+                    recordingID: UUID(),
+                    noteID: nil,
+                    createdAt: .now,
+                    duration: 6,
+                    code: code,
+                    languageName: spoken,
+                    downloadMB: mb,
+                    step: .asking,
+                    surface: .keyboard,
+                    expiresAt: .distantFuture
+                )
+                model.refresh()
+                try await Task.sleep(for: .milliseconds(500))
+                snap(window, "\(langCode)-\(name)-keyboard-\(suffix)")
+            }
             window.isHidden = true
         }
     }

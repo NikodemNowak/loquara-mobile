@@ -8,7 +8,7 @@ import WidgetKit
 struct DictationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DictationActivity.self) { context in
-            LockScreenView(state: context.state)
+            LockScreenView(state: context.state, isStale: context.isStale)
                 .activityBackgroundTint(Theme.background)
                 .activitySystemActionForegroundColor(Theme.text)
                 .widgetURL(AppURL.open)
@@ -17,18 +17,24 @@ struct DictationLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading, priority: 1) {
-                    Headline(state: context.state, isNarrow: true).frame(height: 28).padding(.leading, 18)
+                    Headline(state: context.state, isStale: context.isStale, isNarrow: true)
+                        .frame(height: 28)
+                        .padding(.leading, 18)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Clock(state: context.state).font(Theme.headlineFont).frame(height: 28).padding(.trailing, 18)
+                    TrailingInfo(state: context.state, isStale: context.isStale)
+                        .font(Theme.headlineFont)
+                        .frame(height: 28)
+                        .padding(.trailing, 18)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Details(state: context.state, buttonHeight: 42, margin: 14).padding(.top, 6)
+                    Details(state: context.state, isStale: context.isStale, buttonHeight: 42, margin: 14)
+                        .padding(.top, 6)
                 }
             } compactLeading: {
                 Spark(state: context.state).padding(.leading, 4)
             } compactTrailing: {
-                CompactStage(state: context.state).padding(.trailing, 4)
+                CompactStage(state: context.state, isStale: context.isStale).padding(.trailing, 4)
             } minimal: {
                 Spark(state: context.state)
             }
@@ -39,22 +45,31 @@ struct DictationLiveActivity: Widget {
     }
 }
 
+private extension DictationActivity.ContentState {
+    /// Never show a frozen progress bar once the system marks the update stale.
+    func effectiveStage(isStale: Bool) -> DictationActivity.Stage {
+        if stage == .foreignDownloading, isStale { return .foreignResume }
+        return stage
+    }
+}
+
 private struct LockScreenView: View {
     let state: DictationActivity.ContentState
+    let isStale: Bool
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             HStack {
-                Headline(state: state)
+                Headline(state: state, isStale: isStale)
                 Spacer(minLength: 8)
-                Clock(state: state).font(Theme.headlineFont)
+                TrailingInfo(state: state, isStale: isStale).font(Theme.headlineFont)
             }
             .frame(minHeight: 26)
             .padding(.horizontal, 20)
-            Details(state: state, buttonHeight: 44, margin: 14)
+            Details(state: state, isStale: isStale, buttonHeight: 40, margin: 14)
         }
         .foregroundStyle(Theme.text)
-        .padding(.vertical, 16)
+        .padding(.vertical, 14)
         // The card may be no taller than 160 points.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
@@ -63,6 +78,7 @@ private struct LockScreenView: View {
 /// What is going on, in one or two words.
 private struct Headline: View {
     let state: DictationActivity.ContentState
+    var isStale = false
     /// The island has room for one word, and its light already shows that Loquara hears you.
     var isNarrow = false
 
@@ -75,12 +91,33 @@ private struct Headline: View {
 
     private var title: String {
         if state.standsByUntil != nil { return state.title }
-        return switch state.stage {
+        return switch state.effectiveStage(isStale: isStale) {
         case .recording where state.isPaused: localized("record_paused")
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
         case .done: localized(state.isCopied ? "record_copied" : "record_finish")
-        case .failed, .discarded: "Loquara"
+        case .foreignDone: localized(state.isCopied ? "notes_copied" : "foreign_done")
+        case .failed, .discarded, .foreignAsk, .foreignDownloading, .foreignResume, .foreignReading, .foreignFailed:
+            "Loquara"
+        }
+    }
+}
+
+private struct TrailingInfo: View {
+    let state: DictationActivity.ContentState
+    let isStale: Bool
+
+    var body: some View {
+        switch state.effectiveStage(isStale: isStale) {
+        case .recording where !state.isPaused:
+            Clock(state: state)
+        case .foreignDownloading:
+            Text("\(Int((state.progress * 100).rounded()))%")
+                .monospacedDigit()
+                .font(Theme.labelFont)
+                .foregroundStyle(Theme.secondaryText)
+        default:
+            EmptyView()
         }
     }
 }
@@ -88,12 +125,13 @@ private struct Headline: View {
 /// The light and the buttons, then the words or what went wrong.
 private struct Details: View {
     let state: DictationActivity.ContentState
+    let isStale: Bool
     let buttonHeight: CGFloat
     let margin: CGFloat
 
     var body: some View {
-        VStack(spacing: 14) {
-            switch state.stage {
+        VStack(spacing: 12) {
+            switch state.effectiveStage(isStale: isStale) {
             case .recording:
                 VoiceLight(isHeard: state.isHeard && !state.isPaused).padding(.horizontal, 20)
                 HStack(spacing: 10) {
@@ -105,6 +143,79 @@ private struct Details: View {
                 .padding(.horizontal, margin)
             case .transcribing:
                 VoiceLight(isHeard: false).padding(.horizontal, 20)
+            case .foreignAsk:
+                Text(state.text)
+                    .font(Theme.bodyFont)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                HStack(spacing: 10) {
+                    Button(localized("foreign_not_now"), intent: DeclineForeignLanguageIntent())
+                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
+                    Button(state.addLabel, intent: AddForeignLanguageIntent())
+                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                }
+                .padding(.horizontal, margin)
+            case .foreignDownloading:
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(state.text)
+                            .font(Theme.bodyFont)
+                            .lineLimit(1)
+                        Capsule()
+                            .fill(Theme.fill)
+                            .frame(height: 3)
+                            .overlay(alignment: .leading) {
+                                Capsule()
+                                    .fill(Theme.text)
+                                    .scaleEffect(x: max(0.02, min(1, state.progress)), anchor: .leading)
+                            }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(localized("common_cancel"), intent: DeclineForeignLanguageIntent())
+                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
+                        .frame(width: 96)
+                }
+                .padding(.horizontal, 20)
+            case .foreignResume:
+                Text(localized("foreign_resume"))
+                    .font(Theme.bodyFont)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+            case .foreignReading:
+                Text(state.text)
+                    .font(Theme.bodyFont)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                VoiceLight(isHeard: false).padding(.horizontal, 20)
+            case .foreignDone:
+                HStack(spacing: 12) {
+                    Text(state.text)
+                        .font(Theme.bodyFont)
+                        .lineLimit(3)
+                        .privacySensitive()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(localized(state.isCopied ? "notes_copied" : "common_copy"), intent: CopyForeignTextIntent())
+                        .buttonStyle(ActionStyle(isMain: !state.isCopied, height: buttonHeight))
+                        .frame(width: 112)
+                }
+                .padding(.horizontal, 20)
+            case .foreignFailed:
+                Text(state.text)
+                    .font(Theme.captionFont)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                HStack(spacing: 10) {
+                    Button(localized("common_close"), intent: DeclineForeignLanguageIntent())
+                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
+                    Button(localized("common_try_again"), intent: AddForeignLanguageIntent())
+                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                }
+                .padding(.horizontal, margin)
             case .done, .failed, .discarded:
                 HStack(spacing: 12) {
                     Text(state.text)
@@ -136,7 +247,10 @@ private struct ActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.labelFont)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .foregroundStyle(isMain ? Theme.background : Theme.text)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: height)
             .background(isMain ? Theme.text : Theme.fill, in: .capsule)
     }
@@ -176,15 +290,19 @@ private struct Spark: View {
 
 private struct CompactStage: View {
     let state: DictationActivity.ContentState
+    var isStale = false
 
     var body: some View {
-        switch state.stage {
+        switch state.effectiveStage(isStale: isStale) {
         case .recording where state.isPaused: Image(systemName: "pause.fill")
         case .recording: Clock(state: state, width: 44).font(.system(size: 14, weight: .semibold))
-        case .transcribing: Image(systemName: "ellipsis")
-        case .done: Image(systemName: "checkmark").accessibilityLabel(localized("record_finish"))
-        case .failed: Image(systemName: "exclamationmark")
+        case .transcribing, .foreignReading: Image(systemName: "ellipsis")
+        case .done, .foreignDone: Image(systemName: "checkmark").accessibilityLabel(localized("record_finish"))
+        case .failed, .foreignFailed: Image(systemName: "exclamationmark")
         case .discarded: Image(systemName: "xmark")
+        case .foreignAsk: Image(systemName: "plus.circle")
+        case .foreignDownloading: Image(systemName: "arrow.down.circle")
+        case .foreignResume: Image(systemName: "exclamationmark.circle")
         }
     }
 }

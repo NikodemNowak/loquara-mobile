@@ -7,6 +7,8 @@ struct DictationActivity: ActivityAttributes {
         case recording, transcribing, done, failed
         /// Can still be brought back.
         case discarded
+        /// Foreign language offer lifecycle when dictated from outside the app.
+        case foreignAsk, foreignDownloading, foreignResume, foreignReading, foreignDone, foreignFailed
     }
 
     struct ContentState: Codable, Hashable {
@@ -23,6 +25,10 @@ struct DictationActivity: ActivityAttributes {
         var isCopied = false
         /// The microphone stays open until then. `EndStandbyIntent` closes it earlier.
         var standsByUntil: Date?
+        /// Download fraction in 0...1 during `foreignDownloading`.
+        var progress: Double = 0
+        /// Label of the primary offer button ("Add, 35 MB" or "Add").
+        var addLabel = ""
     }
 
     /// When the first recording began.
@@ -35,6 +41,8 @@ extension DictationActivity.ContentState {
         return switch stage {
         case .recording: localized(isPaused ? "record_waiting" : "record_listening")
         case .transcribing: localized("record_transcribing")
+        case .foreignAsk, .foreignDownloading, .foreignResume, .foreignReading, .foreignFailed: text
+        case .foreignDone: localized(isCopied ? "notes_copied" : "foreign_done")
         case .done, .failed, .discarded: text
         }
     }

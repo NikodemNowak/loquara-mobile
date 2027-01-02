@@ -37,6 +37,7 @@ final class AppModel {
         LegacyImport(container: AppGroup.container, defaults: state.defaults).run(notes: notes, settings: settings)
 
         let core = RustSpeechCore(root: Self.packsFolder())
+        let settings = self.settings
         packs = LanguagePacks(core: core, settings: settings)
         dictation = Dictation(
             core: core,
@@ -46,7 +47,9 @@ final class AppModel {
             shared: state,
             signal: .group,
             recordings: .app,
-            copy: { UIPasteboard.general.copyByItself($0) }
+            copy: { UIPasteboard.general.copyByItself($0) },
+            copyUser: { UIPasteboard.general.string = $0 },
+            isOnboarded: { settings.value.onboarded }
         )
         recording = DictationController(
             dictation: dictation,

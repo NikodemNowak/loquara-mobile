@@ -7,10 +7,18 @@ final class LiveActivity {
     private static let secondsToRead: TimeInterval = 3
     private static let secondsToNotice: TimeInterval = 60 * 60
     private static let previewLength = 80
+    private static let foreignPreviewLength = 120
+    /// If iOS kills or suspends the app mid-download, switch from the progress bar to the resume prompt.
+    private static let downloadStaleSeconds: TimeInterval = 25
 
     private var current: Activity<DictationActivity>?
     private var startedAt = Date.now
     private var voice = VoiceWatch()
+    private var lastOfferPercent = -1
+    private var lastOfferStage: DictationActivity.Stage?
+    private var lastOfferUpdateAt = Date.distantPast
+
+    var hasCurrent: Bool { current != nil }
 
     init() {
         // If iOS killed the app while it was recording, its activity would stay there.
@@ -84,9 +92,89 @@ final class LiveActivity {
         }
     }
 
+    /// Shows the outcome briefly without ending the activity, while checking for a foreign language.
+    func showOutcomePendingOffer(_ state: DictationState) async {
+        await current?.update(outcome(state))
+    }
+
+    /// Shows the foreign-language question, download progress, resume prompt, or corrected text.
+    func showForeignOffer(_ offer: ForeignOffer) async {
+        guard let current else { return }
+        let now = Date.now
+        let mapped = offerContent(offer, now: now)
+        let stageChanged = mapped.state.stage != lastOfferStage
+        if mapped.state.stage == .foreignDownloading, !stageChanged {
+            let delta = abs(offer.percent - lastOfferPercent)
+            if delta < 5, now.timeIntervalSince(lastOfferUpdateAt) < 1, offer.percent < 100 { return }
+        }
+        lastOfferStage = mapped.state.stage
+        lastOfferPercent = offer.percent
+        lastOfferUpdateAt = now
+        let alert =
+            stageChanged && mapped.state.stage == .foreignAsk
+            ? AlertConfiguration(
+                title: LocalizedStringResource(stringLiteral: offer.questionTitle),
+                body: "Loquara",
+                sound: .named("silence.wav")
+            )
+            : nil
+        await current.update(mapped, alertConfiguration: alert)
+    }
+
+    private func offerContent(
+        _ offer: ForeignOffer,
+        now: Date
+    ) -> ActivityContent<DictationActivity.ContentState> {
+        let stage: DictationActivity.Stage
+        var text = ""
+        var progress = 0.0
+        var addLabel = ""
+        var isCopied = false
+        var staleDate: Date?
+        switch offer.step {
+        case .asking:
+            stage = .foreignAsk
+            text = offer.questionTitle
+            addLabel = offer.addTitle
+            staleDate = offer.expiresAt
+        case .downloading where offer.needsResume:
+            stage = .foreignResume
+            text = localized("foreign_resume")
+        case .downloading:
+            stage = .foreignDownloading
+            text = offer.downloadingTitle
+            progress = Double(offer.percent) / 100
+            staleDate = now + Self.downloadStaleSeconds
+        case .reading:
+            stage = .foreignReading
+            text = localized("foreign_reading")
+            staleDate = now + 45
+        case .done:
+            stage = .foreignDone
+            text = String(offer.text.prefix(Self.foreignPreviewLength))
+            isCopied = offer.isCopied
+            staleDate = offer.expiresAt
+        case .failed:
+            stage = .foreignFailed
+            text = offer.failure ?? localized("error_download")
+            addLabel = localized("common_try_again")
+        }
+        let state = DictationActivity.ContentState(
+            stage: stage,
+            text: text,
+            startedAt: startedAt,
+            isCopied: isCopied,
+            progress: progress,
+            addLabel: addLabel
+        )
+        return ActivityContent(state: state, staleDate: staleDate)
+    }
+
     func discard() {
         guard let ended = current else { return }
         current = nil
+        lastOfferStage = nil
+        lastOfferPercent = -1
         Task { await ended.end(nil, dismissalPolicy: .immediate) }
     }
 
@@ -94,6 +182,8 @@ final class LiveActivity {
     func finish(_ state: DictationState) async {
         guard let ended = current else { return }
         current = nil
+        lastOfferStage = nil
+        lastOfferPercent = -1
         let seconds = state.ending == nil ? Self.secondsToRead : Self.secondsToNotice
         await ended.end(outcome(state), dismissalPolicy: .after(.now + seconds))
     }

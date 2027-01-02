@@ -58,4 +58,53 @@ final class RecognitionTests: XCTestCase {
         core.unload()
         XCTAssertThrowsError(try core.transcribe(try samples("pl"), languages: ["ja"], vocabulary: []))
     }
+
+    func testForeignLanguageAndSwitching() throws {
+        guard let folder = ProcessInfo.processInfo.environment["LOQUARA_MODELS"] else {
+            throw XCTSkip("LOQUARA_MODELS is not set")
+        }
+        let core = RustSpeechCore(root: URL(filePath: folder))
+        for pack in core.catalogue.missingPacks(for: ["pl", "en"], installed: core.installedPacks()) {
+            try core.download(pack) { _, _ in true }
+        }
+
+        // Foreign language detection on real German audio with only PL/EN chosen.
+        let german = try samples("de")
+        XCTAssertEqual(try core.foreignLanguage(german, languages: ["pl", "en"]), "de")
+        XCTAssertNil(try core.foreignLanguage(german, languages: ["pl", "de"]))
+        XCTAssertNil(try core.foreignLanguage(try samples("pl"), languages: ["pl", "en"]))
+
+        // Live language switching PL -> EN -> PL with `continues` parts joined by one space.
+        let polish = try samples("pl")
+        let english = try samples("en")
+        let pause = [Float](repeating: 0, count: Recording.sampleRate)
+        let audio = polish + pause + english + pause + polish
+        let stream = try core.openStream(languages: ["pl", "en"], vocabulary: [])
+        let piece = Recording.sampleRate / 10
+        var parts: [TextPart] = []
+        for start in stride(from: 0, to: audio.count, by: piece) {
+            let end = min(start + piece, audio.count)
+            var update = try stream.push(Array(audio[start..<end]))
+            parts.append(contentsOf: update.parts)
+            while update.waiting > 2 {
+                Thread.sleep(forTimeInterval: 0.01)
+                update = try stream.push([])
+                parts.append(contentsOf: update.parts)
+            }
+        }
+        for _ in 0..<20 {
+            let update = try stream.push([])
+            parts.append(contentsOf: update.parts)
+            if update.waiting == 0 { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let result = try stream.finish()
+        print("Switched: parts=\(parts.map { ($0.language, $0.continues) }) result=\(result)")
+        XCTAssertFalse(result.text.contains("\n\n"), result.text)
+        XCTAssertTrue(result.text.contains("biura podróży"), result.text)
+        XCTAssertTrue(result.text.contains("satellite"), result.text)
+        XCTAssertEqual(result.language, "pl")
+        XCTAssertTrue(parts.allSatisfy(\.continues))
+        core.unload()
+    }
 }

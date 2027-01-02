@@ -15,6 +15,18 @@ struct Language: Codable, Hashable, Identifiable {
         return name.prefix(1).uppercased(with: locale) + name.dropFirst()
     }
 
+    /// As written inside a sentence, lowercase in Polish.
+    func sentenceName(in locale: Locale = Language.appLocale) -> String {
+        let name = displayName(in: locale)
+        guard locale.language.languageCode?.identifier == "pl" else { return name }
+        return name.lowercased(with: locale)
+    }
+
+    /// The locale matching the app's active localization.
+    static var appLocale: Locale {
+        Locale(identifier: Bundle.main.preferredLocalizations.first ?? Locale.current.identifier)
+    }
+
     /// The language's name in itself, e.g. "Deutsch".
     var nativeName: String { displayName(in: Locale(identifier: tag)) }
 

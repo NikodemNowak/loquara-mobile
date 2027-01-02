@@ -173,3 +173,11 @@
 "record_rescuing" = "Finishing a recording that was cut off…";
 "record_rescued" = "A recording was cut off. Everything until then is now a note.";
 "record_copied" = "Copied";
+"foreign_question" = "That sounded like %1$@";
+"foreign_add" = "Add";
+"foreign_add_size" = "Add, %1$@ MB";
+"foreign_not_now" = "Not now";
+"foreign_downloading" = "Downloading %1$@";
+"foreign_reading" = "Reading it again…";
+"foreign_done" = "Here is what you said";
+"foreign_resume" = "Open Loquara to finish";

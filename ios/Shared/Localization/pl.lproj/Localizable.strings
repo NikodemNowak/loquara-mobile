@@ -173,3 +173,11 @@
 "record_rescuing" = "Dokańczam nagranie, które się urwało…";
 "record_rescued" = "Nagranie się urwało. Wszystko do tej chwili jest teraz w notatce.";
 "record_copied" = "Skopiowano";
+"foreign_question" = "To brzmiało jak %1$@";
+"foreign_add" = "Dodaj";
+"foreign_add_size" = "Dodaj, %1$@ MB";
+"foreign_not_now" = "Nie teraz";
+"foreign_downloading" = "Pobieranie: %1$@";
+"foreign_reading" = "Odczytuję jeszcze raz…";
+"foreign_done" = "Oto, co powiedziałeś";
+"foreign_resume" = "Otwórz Loquara, aby dokończyć";

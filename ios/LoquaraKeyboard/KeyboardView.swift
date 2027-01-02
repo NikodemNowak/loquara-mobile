@@ -20,7 +20,10 @@ struct KeyboardView: View {
                     controller: controller,
                     languages: tags,
                     hasGlobe: model.needsGlobe,
-                    onType: { isExplaining = false }
+                    onType: {
+                        isExplaining = false
+                        model.dismissForeignOffer()
+                    }
                 )
                 .frame(height: max(0, area.size.height - metrics.strip - metrics.bottom))
             }
@@ -113,6 +116,7 @@ private struct KeyboardStrip: View {
         .animation(.easeOut(duration: 0.18), value: isChoosingStyle)
         .animation(.easeOut(duration: 0.18), value: result)
         .animation(.easeOut(duration: 0.18), value: status.restorableUntil)
+        .animation(.easeOut(duration: 0.18), value: model.foreignOffer)
         .onChange(of: status.phase) { old, new in
             isErrorSeen = false
             isChoosingStyle = false
@@ -143,6 +147,8 @@ private struct KeyboardStrip: View {
         } else if status.restorableUntil != nil {
             // Once the cross and the voice are out of the way.
             discarded.transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.15)))
+        } else if let offer = model.foreignOffer, offer.step == .asking {
+            foreignOfferRow(offer).transition(.opacity)
         } else if let error = status.error, !isErrorSeen {
             message(error.message)
         } else if let result {
@@ -171,6 +177,33 @@ private struct KeyboardStrip: View {
         HStack(spacing: 8) {
             message(localized("record_discarded"))
             chip(localized("record_restore")) { controller?.restore() }
+        }
+    }
+
+    /// One line and two buttons inside the existing strip height.
+    private func foreignOfferRow(_ offer: ForeignOffer) -> some View {
+        HStack(spacing: 6) {
+            Text(offer.questionTitle)
+                .font(Theme.captionFont)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onAppear { AccessibilityNotification.Announcement(offer.questionTitle).post() }
+            Button {
+                model.dismissForeignOffer()
+            } label: {
+                Text(localized("foreign_not_now"))
+                    .font(Theme.captionFont)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 34)
+            }
+            .buttonStyle(PressedStyle())
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
+            chip(offer.addTitle, isOn: true) { controller?.acceptForeignOffer() }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
         }
     }
 
@@ -239,6 +272,7 @@ private struct KeyboardStrip: View {
     }
 
     private func toggle() {
+        model.dismissForeignOffer()
         if model.hasFullAccess {
             controller?.toggleDictation()
         } else {

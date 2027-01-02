@@ -76,6 +76,37 @@
                 state = DictationState(restorableUntil: .distantFuture)
                 return
             }
+            if name.hasPrefix("foreign") {
+                let german = Language(code: "de", tag: "de", pack: "de").sentenceName()
+                let base = ForeignOffer(
+                    recordingID: UUID(),
+                    noteID: nil,
+                    createdAt: .now,
+                    duration: 6,
+                    code: "de",
+                    languageName: german,
+                    downloadMB: 35,
+                    surface: .app
+                )
+                var offer = base
+                switch name {
+                case "foreignDownloading":
+                    offer.step = .downloading
+                    offer.percent = 42
+                case "foreignReading":
+                    offer.step = .reading
+                case "foreignFailed":
+                    offer.step = .failed
+                    offer.failure = localized("error_network")
+                case "foreignDone":
+                    offer.step = .done
+                    offer.text = "Guten Tag, wie geht es dir?"
+                default:
+                    offer.step = .asking
+                }
+                state = DictationState(foreignOffer: offer)
+                return
+            }
             if name == "hours" || name == "rescued" { return await showHours(isOver: name == "rescued") }
             isReturning = name == "return"
             var arrivals = Array(zip(isReturning ? [12, 14, 16] : [2.0, 3.8, 5.6], Self.phrases))
@@ -124,12 +155,29 @@
 
         private func showActivity(_ name: String) async {
             for old in Activity<DictationActivity>.activities { await old.end(nil, dismissalPolicy: .immediate) }
+            let german = Language(code: "de", tag: "de", pack: "de").sentenceName()
             let content: DictationActivity.ContentState =
                 switch name {
                 case "activityPaused": .init(stage: .recording, isPaused: true)
                 case "activityTranscribing": .init(stage: .transcribing)
                 case "activityDone": .init(stage: .done, text: Self.notes[0], isCopied: true)
                 case "activityDiscarded": .init(stage: .discarded, text: localized("record_discarded"))
+                case "activityForeignAsk":
+                    .init(
+                        stage: .foreignAsk,
+                        text: localized("foreign_question", german),
+                        addLabel: localized("foreign_add_size", "35")
+                    )
+                case "activityForeignDownloading":
+                    .init(
+                        stage: .foreignDownloading,
+                        text: localized("foreign_downloading", german),
+                        progress: 0.42
+                    )
+                case "activityForeignResume":
+                    .init(stage: .foreignResume, text: localized("foreign_resume"))
+                case "activityForeignDone":
+                    .init(stage: .foreignDone, text: "Guten Tag, wie geht es dir?")
                 default: .init(stage: .recording)
                 }
             _ = try? Activity.request(

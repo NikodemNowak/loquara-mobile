@@ -46,6 +46,8 @@ final class DictationController {
     private var standby: Task<Void, Never>?
     /// Until a discarded dictation is gone for good.
     private var regret: Task<Void, Never>?
+    /// Keeps the app awake during a background foreign-language check, question, or download.
+    private var offerBackgroundTask: BackgroundTask?
     private var observers: [NSObjectProtocol] = []
     private let startFeedback = UIImpactFeedbackGenerator(style: .medium)
 
@@ -77,6 +79,16 @@ final class DictationController {
         microphone.beforeResuming = { [weak self] in self?.obeyKeyboard() }
         dictation.onSound = { [weak self] in self?.onSound($0) }
         dictation.onFull = { [weak self] in self?.finish($0) }
+        dictation.offerSurface = { [weak self] in
+            guard let self else { return .app }
+            if !self.isActive(), !self.startedFromKeyboard, self.activity?.hasCurrent == true {
+                return .liveActivity
+            }
+            return .app
+        }
+        dictation.onOfferChanged = { [weak self] offer in self?.onOfferChanged(offer) }
+        dictation.onOfferEnded = { [weak self] offer in self?.onOfferEnded(offer) }
+        dictation.onForeignCheckNone = { [weak self] in self?.onForeignCheckNone() }
         observeRequests()
     }
 
@@ -99,6 +111,7 @@ final class DictationController {
         if inFrontSince == nil { inFrontSince = .now }
         shared.isMicrophoneAllowed = microphone.isPermitted
         resume()
+        dictation.resumeOfferIfNeeded()
         startFeedback.prepare()
         if takeRequest() == nil { microphone.prepare() }
     }
@@ -117,6 +130,12 @@ final class DictationController {
     /// else may go on with the dictation before that.
     @discardableResult
     func obeyKeyboard() -> Task<Void, Never>? {
+        if let answer = shared.foreignAnswer {
+            shared.foreignAnswer = nil
+            if answer.choice == .decline, shared.foreignOffer?.recordingID == answer.recordingID {
+                dictation.declineOffer()
+            }
+        }
         if dictation.state.restorableUntil != nil {
             if shared.orders.finishTarget(id) != nil { return restore() }
             // The next dictation runs in the keyboard.
@@ -153,6 +172,17 @@ final class DictationController {
         case AppURL.finish.path():
             // The keyboard opens the app only to wake it.
             return obeyKeyboard()
+        case AppURL.foreignAdd.path():
+            if let answer = shared.foreignAnswer,
+                answer.choice == .accept,
+                let offer = shared.foreignOffer,
+                offer.recordingID == answer.recordingID
+            {
+                shared.foreignAnswer = nil
+                shared.foreignOffer = nil
+                dictation.adoptOfferFromKeyboard(offer, folders: [.app, .keyboard])
+            }
+            return nil
         case AppURL.start.path():
             // Without the keyboard's mark the URL only opens the app.
             let marked = shared.keyboardRequest.take()
@@ -302,6 +332,13 @@ final class DictationController {
             // It may have ended meanwhile.
             if standsBy, let standsByUntil {
                 await activity?.showStandby(until: standsByUntil, after: dictation.state)
+            } else if dictation.isCheckingForeign, !isActive(), !startedFromKeyboard, activity?.hasCurrent == true {
+                await activity?.showOutcomePendingOffer(dictation.state)
+                beginOfferBackgroundTask("foreignCheck") { [weak self] in
+                    guard let self, self.dictation.isCheckingForeign else { return }
+                    self.dictation.endOffer()
+                    Task { await self.activity?.finish(self.dictation.state) }
+                }
             } else {
                 await activity?.finish(dictation.state)
                 if !isActive() { await dictation.unloadIfIdle() }
@@ -309,6 +346,73 @@ final class DictationController {
             offerAgain()
             await dictation.copyIfWaiting()
             time.end()
+        }
+    }
+
+    // MARK: - Foreign language offer
+
+    func acceptOfferFromIntent() {
+        beginOfferBackgroundTask("foreignDownload") { [weak self] in
+            self?.dictation.pauseOfferForSuspension()
+        }
+        dictation.acceptOffer()
+    }
+
+    func declineOffer() {
+        dictation.declineOffer()
+    }
+
+    func copyOffer() {
+        dictation.copyOffer()
+    }
+
+    private func beginOfferBackgroundTask(_ name: String, onExpire: @escaping @MainActor () -> Void) {
+        offerBackgroundTask?.end()
+        offerBackgroundTask = BackgroundTask(name, onExpire: onExpire)
+    }
+
+    private func endOfferBackgroundTask() {
+        offerBackgroundTask?.end()
+        offerBackgroundTask = nil
+    }
+
+    private func onOfferChanged(_ offer: ForeignOffer) {
+        guard offer.surface == .liveActivity else { return }
+        let shouldEndTask: Bool
+        switch offer.step {
+        case .asking:
+            shouldEndTask = false
+            beginOfferBackgroundTask("foreignAsk") { [weak self] in self?.dictation.endOffer() }
+        case .downloading where !offer.needsResume:
+            shouldEndTask = false
+            if offerBackgroundTask == nil {
+                beginOfferBackgroundTask("foreignDownload") { [weak self] in
+                    self?.dictation.pauseOfferForSuspension()
+                }
+            }
+        case .downloading, .done, .failed:
+            shouldEndTask = true
+        case .reading:
+            shouldEndTask = false
+        }
+        Task {
+            await activity?.showForeignOffer(offer)
+            if shouldEndTask { endOfferBackgroundTask() }
+        }
+    }
+
+    private func onOfferEnded(_ offer: ForeignOffer) {
+        endOfferBackgroundTask()
+        if offer.surface == .liveActivity { activity?.discard() }
+        if !isActive() { Task { await dictation.unloadIfIdle() } }
+    }
+
+    private func onForeignCheckNone() {
+        guard !isActive(), !startedFromKeyboard, activity?.hasCurrent == true else { return }
+        endOfferBackgroundTask()
+        Task {
+            await activity?.finish(dictation.state)
+            await dictation.unloadIfIdle()
         }
     }
 

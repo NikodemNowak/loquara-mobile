@@ -23,11 +23,17 @@ final class Recording: @unchecked Sendable {
     private var finished: [TextPart]
     /// Where nothing was recognized.
     private var foreign: Foreign?
+    /// Kept only while a foreign-language offer is open; deleted on the next start if killed.
+    private var offered = false
 
     /// The languages in which nothing was recognized.
     private struct Foreign: Codable {
         var foreignTo: Set<String>
         var since: Date
+    }
+
+    private struct Offered: Codable {
+        var isOffered: Bool
     }
 
     fileprivate init(file: URL, name: RecordingFolder.Name) {
@@ -36,6 +42,8 @@ final class Recording: @unchecked Sendable {
         startedAt = name.startedAt
         finished = Self.readJournal(of: file)
         foreign = Self.readJournal(of: file).last
+        let markers: [Offered] = Self.readJournal(of: file)
+        offered = markers.contains { $0.isOffered }
         descriptor = open(file.path(percentEncoded: false), O_RDWR)
         if descriptor >= 0 { written = Int(lseek(descriptor, 0, SEEK_END)) / MemoryLayout<Int16>.size }
     }
@@ -116,6 +124,7 @@ final class Recording: @unchecked Sendable {
             fcopyfile(descriptor, copy, nil, copyfile_flags_t(COPYFILE_DATA))
             if !finished.isEmpty { writeJournal(finished) }
             if let foreign { writeJournal([foreign]) }
+            if offered { writeJournal([Offered(isOffered: true)]) }
         }
     }
 
@@ -136,6 +145,17 @@ final class Recording: @unchecked Sendable {
         guard let data = try? Data(contentsOf: RecordingFolder.journal(of: file)) else { return [] }
         return data.split(separator: newline).compactMap { try? JSONDecoder().decode(Entry.self, from: $0) }
     }
+
+    /// Marks this recording as held only for a foreign-language offer, so a restart deletes it.
+    func markOffered() {
+        lock.withLock {
+            guard !offered else { return }
+            offered = true
+            if !isDeleted { writeJournal([Offered(isOffered: true)]) }
+        }
+    }
+
+    var isOffered: Bool { lock.withLock { offered } }
 
     /// Nothing was recognized. Another language may help.
     func setForeign(to languages: [String], now: Date = .now) {
@@ -224,6 +244,8 @@ struct RecordingFolder {
     /// The keyboard may still be writing to a younger file.
     static let quietTime: TimeInterval = 10
     private static let shortest = Recording.sampleRate / 2
+    /// At most the first minute is passed to `loquara_foreign_language`.
+    static let maxForeignSamples = 60 * Recording.sampleRate
 
     let url: URL
 
@@ -266,17 +288,28 @@ struct RecordingFolder {
     /// Oldest first. Deletes those with nothing to recognize or an unknown name, so that no sound stays
     /// behind unseen.
     func leftovers(now: Date = .now, except active: UUID? = nil) -> [Recording] {
+        leftovers(now: now, excluding: active.map { [$0] } ?? [])
+    }
+
+    func leftovers(now: Date = .now, excluding active: Set<UUID>) -> [Recording] {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey]
         let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))
         let recordings = (files ?? []).compactMap { file -> Recording? in
             let changedAt = try? file.resourceValues(forKeys: keys).contentModificationDate
             guard file.pathExtension == "pcm" else { return nil }
-            guard now.timeIntervalSince(changedAt ?? .distantPast) >= Self.quietTime else { return nil }
             guard let name = Name(file) else {
+                guard now.timeIntervalSince(changedAt ?? .distantPast) >= Self.quietTime else { return nil }
                 try? FileManager.default.removeItem(at: file)
                 return nil
             }
-            guard name.id != active else { return nil }
+            guard !active.contains(name.id) else { return nil }
+            // Delete offered recordings right away on the next launch, even before `quietTime`.
+            if Self.isMarkedOffered(file) {
+                try? FileManager.default.removeItem(at: file)
+                try? FileManager.default.removeItem(at: Self.journal(of: file))
+                return nil
+            }
+            guard now.timeIntervalSince(changedAt ?? .distantPast) >= Self.quietTime else { return nil }
             let recording = Recording(file: file, name: name)
             guard recording.count >= Self.shortest, !recording.isForgotten(now: now) else {
                 recording.delete()
@@ -286,6 +319,11 @@ struct RecordingFolder {
         }
         deleteJournals(besides: files ?? [])
         return recordings.sorted { $0.startedAt < $1.startedAt }
+    }
+
+    private static func isMarkedOffered(_ file: URL) -> Bool {
+        guard let data = try? Data(contentsOf: journal(of: file)) else { return false }
+        return data.contains(Data("\"isOffered\":true".utf8))
     }
 
     /// Text without sound is left when the app ends while it deletes a recording.
@@ -300,6 +338,16 @@ struct RecordingFolder {
     var ids: [UUID] {
         let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
         return (files ?? []).compactMap { Name($0)?.id }
+    }
+
+    /// Opens a specific recording by ID, e.g. one handed off from the keyboard.
+    func find(id: UUID) -> Recording? {
+        let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+        for file in files ?? [] {
+            guard let name = Name(file), name.id == id else { continue }
+            return Recording(file: file, name: name)
+        }
+        return nil
     }
 
     /// `<milliseconds since 1970>_<id>_<attempts>.pcm`

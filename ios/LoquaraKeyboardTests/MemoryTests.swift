@@ -26,6 +26,22 @@ final class MemoryTests: XCTestCase {
             )
             XCTAssertLessThan(highest - before, RecognitionGuard.neededMemory)
         }
+
+        // Measure `foreignLanguage` on 60 seconds of audio after unloading the ASR model.
+        let minute = try loadWav("de", seconds: 60)
+        let beforeForeign = MemoryUse.footprint
+        let peakForeign = PeakMemory()
+        let detected = try core.foreignLanguage(minute, languages: ["pl", "en"])
+        let highestForeign = peakForeign.stop()
+        let afterForeign = MemoryUse.footprint
+        core.unload()
+        print(
+            "Memory for foreignLanguage (60s, de): detected \(detected ?? "nil"),",
+            "peak \(megabytes(highestForeign - beforeForeign)),",
+            "after \(megabytes(afterForeign - beforeForeign)),",
+            "unloaded \(megabytes(MemoryUse.footprint - beforeForeign))"
+        )
+        XCTAssertEqual(detected, "de")
     }
 
     private func megabytes(_ bytes: Int) -> String {
@@ -33,12 +49,16 @@ final class MemoryTests: XCTestCase {
     }
 
     private func halfAMinute() throws -> [Float] {
-        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "pl", withExtension: "wav"))
+        try loadWav("pl", seconds: 30)
+    }
+
+    private func loadWav(_ name: String, seconds: Int) throws -> [Float] {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "wav"))
         let headerSize = 44
         let clip = Data(try Data(contentsOf: file).dropFirst(headerSize)).withUnsafeBytes { bytes in
             bytes.bindMemory(to: Int16.self).map { Float($0) / 32_768 }
         }
-        return (0..<30 * Recording.sampleRate).map { clip[$0 % clip.count] }
+        return (0..<seconds * Recording.sampleRate).map { clip[$0 % clip.count] }
     }
 }
 

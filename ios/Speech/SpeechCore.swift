@@ -84,11 +84,16 @@ protocol SpeechCore: Sendable {
     /// With several `languages` the spoken one is detected.
     func transcribe(_ samples: [Float], languages: [String], vocabulary: [String]) throws -> Transcript
 
+    /// Code of a spoken language that is not in `languages`, or nil when unsure.
+    func foreignLanguage(_ samples: [Float], languages: [String]) throws -> String?
+
     /// The same while somebody speaks. Loads the model.
     func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream
 }
 
 extension SpeechCore {
+    func foreignLanguage(_ samples: [Float], languages: [String]) throws -> String? { nil }
+
     func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream {
         SegmentStream(core: self, languages: languages, vocabulary: vocabulary)
     }

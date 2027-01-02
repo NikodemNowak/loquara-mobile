@@ -103,20 +103,23 @@ jobs:
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
       - name: App and island
-        timeout-minutes: 6
+        timeout-minutes: 8
         continue-on-error: true
         run: |
           shot() { xcrun simctl io $IPHONE screenshot /tmp/pictures/$1.png; }
-          start() { xcrun simctl launch --terminate-running-process $IPHONE io.loquara.mobile -demo $1 -AppleLanguages "(pl)" -AppleLocale pl_PL; }
-          for LOOK in light dark; do
-            xcrun simctl ui $IPHONE appearance $LOOK
-            start discarded; sleep 3; shot $LOOK-app-1-speaking; sleep 4; shot $LOOK-app-2-discarded
+          start() {
+            local DEMO=$1 LANG=$2 LOCALE=$3
+            xcrun simctl launch --terminate-running-process $IPHONE io.loquara.mobile -demo "$DEMO" -AppleLanguages "($LANG)" -AppleLocale "$LOCALE"
+          }
+          for LANG in en pl; do
+            LOCALE=$([ "$LANG" = "pl" ] && echo "pl_PL" || echo "en_US")
+            for LOOK in dark light; do
+              xcrun simctl ui $IPHONE appearance $LOOK
+              for DEMO in foreignAsk foreignDownloading foreignReading foreignFailed foreignDone; do
+                start "$DEMO" "$LANG" "$LOCALE"; sleep 3.5; shot "$LANG-$LOOK-app-$DEMO"
+              done
+            done
           done
-          start activityDiscarded; sleep 4
-          xcrun simctl launch $IPHONE com.apple.Preferences; sleep 4; shot island-discarded
-          start activityOpen; sleep 3
-          xcrun simctl launch $IPHONE com.apple.Preferences
-          for N in 1 2 3 4 5 6 7 8 9; do sleep 0.7; shot open-$N; done
       - name: Keyboard
         timeout-minutes: 8
         continue-on-error: true
@@ -124,18 +127,24 @@ jobs:
         env:
           TEST_RUNNER_PICTURES: /tmp/pictures
         run: |
-          xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
-            -derivedDataPath build -only-testing:LoquaraKeyboardTests/DiscardLook
+          for LANG in en pl; do
+            REGION=$([ "$LANG" = "pl" ] && echo "PL" || echo "US")
+            TEST_RUNNER_LANG_CODE="$LANG" xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+              -derivedDataPath build -only-testing:LoquaraKeyboardTests/DiscardLook \
+              -testLanguage "$LANG" -testRegion "$REGION"
+          done
       - name: Activity
-        timeout-minutes: 12
+        timeout-minutes: 14
         continue-on-error: true
         working-directory: ios
         env:
           TEST_RUNNER_PICTURES: /tmp/pictures
           TEST_RUNNER_LOOK: dark
         run: |
-          xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
-            -derivedDataPath build -only-testing:LookTests/LookTests/testActivity
+          for LANG in en pl; do
+            TEST_RUNNER_LANG_CODE="$LANG" xcodebuild test-without-building -project Loquara.xcodeproj -scheme Look -destination "id=$IPHONE" \
+              -derivedDataPath build -only-testing:LookTests/LookTests/testForeignActivities
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

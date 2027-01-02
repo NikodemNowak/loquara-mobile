@@ -186,5 +186,13 @@
   "record_little_room": "The phone is almost full: room for about {minutes} min. An hour takes 115 MB.",
   "record_rescuing": "Finishing a recording that was cut off…",
   "record_rescued": "A recording was cut off. Everything until then is now a note.",
-  "record_copied": "Copied"
+  "record_copied": "Copied",
+  "foreign_question": "That sounded like {language}",
+  "foreign_add": "Add",
+  "foreign_add_size": "Add, {size} MB",
+  "foreign_not_now": "Not now",
+  "foreign_downloading": "Downloading {language}",
+  "foreign_reading": "Reading it again…",
+  "foreign_done": "Here is what you said",
+  "foreign_resume": "Open Loquara to finish"
 }

@@ -59,6 +59,24 @@ struct SharedState {
         nonmutating set { defaults.set(newValue, forKey: "isMicrophoneAllowed") }
     }
 
+    /// A foreign-language offer meant for the keyboard strip, never duplicated in the app.
+    var foreignOffer: ForeignOffer? {
+        get { read("foreignOffer") }
+        nonmutating set {
+            write(newValue, "foreignOffer")
+            DarwinNotification.stateChanged.post()
+        }
+    }
+
+    /// The user's answer to a foreign-language offer shown in the keyboard.
+    var foreignAnswer: ForeignAnswer? {
+        get { read("foreignAnswer") }
+        nonmutating set {
+            write(newValue, "foreignAnswer")
+            DarwinNotification.ordered.post()
+        }
+    }
+
     /// When the user last deleted all notes. The keyboard may have been transcribing at that moment.
     var notesDeletedAt: Date? {
         get { defaults.object(forKey: "notesDeletedAt") as? Date }
@@ -74,8 +92,8 @@ struct SharedState {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
     }
 
-    private func write(_ value: some Encodable, _ key: String) {
-        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    private func write(_ value: (some Encodable)?, _ key: String) {
+        defaults.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: key)
     }
 
     /// A request that counts once and only while it is fresh.
@@ -131,4 +149,5 @@ enum AppURL {
     static let open = URL(string: "loquara://open")!
     static let start = URL(string: "loquara://record/start")!
     static let finish = URL(string: "loquara://record/stop")!
+    static let foreignAdd = URL(string: "loquara://foreign/add")!
 }

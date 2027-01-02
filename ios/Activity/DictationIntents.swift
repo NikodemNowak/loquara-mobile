@@ -111,3 +111,45 @@ struct EndStandbyIntent: LiveActivityIntent {
         return .result()
     }
 }
+
+/// Accepts adding a spoken language offered on the Live Activity.
+struct AddForeignLanguageIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "foreign_add"
+    static let isDiscoverable = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOQUARA_APP
+            AppModel.shared.recording.acceptOfferFromIntent()
+        #endif
+        return .result()
+    }
+}
+
+/// Declines adding a spoken language or cancels its download.
+struct DeclineForeignLanguageIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "foreign_not_now"
+    static let isDiscoverable = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOQUARA_APP
+            AppModel.shared.recording.declineOffer()
+        #endif
+        return .result()
+    }
+}
+
+/// Copies the re-transcribed text from the Live Activity.
+struct CopyForeignTextIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "common_copy"
+    static let isDiscoverable = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOQUARA_APP
+            AppModel.shared.recording.copyOffer()
+        #endif
+        return .result()
+    }
+}

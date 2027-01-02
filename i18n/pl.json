@@ -186,5 +186,13 @@
   "record_little_room": "Telefon jest prawie pełny: miejsca starczy na około {minutes} min. Godzina zajmuje 115 MB.",
   "record_rescuing": "Dokańczam nagranie, które się urwało…",
   "record_rescued": "Nagranie się urwało. Wszystko do tej chwili jest teraz w notatce.",
-  "record_copied": "Skopiowano"
+  "record_copied": "Skopiowano",
+  "foreign_question": "To brzmiało jak {language}",
+  "foreign_add": "Dodaj",
+  "foreign_add_size": "Dodaj, {size} MB",
+  "foreign_not_now": "Nie teraz",
+  "foreign_downloading": "Pobieranie: {language}",
+  "foreign_reading": "Odczytuję jeszcze raz…",
+  "foreign_done": "Oto, co powiedziałeś",
+  "foreign_resume": "Otwórz Loquara, aby dokończyć"
 }

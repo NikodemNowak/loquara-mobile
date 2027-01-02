@@ -14,10 +14,46 @@ final class LookTests: XCTestCase {
 
     private func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 
-    private func launch(_ demo: String) {
+    private func launch(_ demo: String, lang: String = "pl") {
         app.terminate()
-        app.launchArguments = ["-demo", demo, "-AppleLanguages", "(pl)", "-AppleLocale", "pl_PL"]
+        let locale = lang == "pl" ? "pl_PL" : "en_US"
+        app.launchArguments = ["-demo", demo, "-AppleLanguages", "(\(lang))", "-AppleLocale", locale]
         app.launch()
+    }
+
+    func testForeignActivities() {
+        let lang = ProcessInfo.processInfo.environment["LANG_CODE"] ?? "pl"
+        let states = [
+            "activityForeignAsk",
+            "activityForeignDownloading",
+            "activityForeignResume",
+            "activityForeignDone",
+        ]
+        for state in states {
+            launch(state, lang: lang)
+            wait(4)
+            XCUIDevice.shared.press(.home)
+            wait(3)
+            snap("\(lang)-\(state)-1-island")
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
+            wait(2.5)
+            snap("\(lang)-\(state)-2-expanded")
+            XCUIDevice.shared.press(.home)
+            wait(1)
+            XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+            wait(2.5)
+            XCUIDevice.shared.press(.home)
+            wait(2.5)
+            snap("\(lang)-\(state)-3-locked")
+            let allow = NSPredicate(format: "label IN {'Pozwalaj', 'Zawsze pozwalaj', 'Allow', 'Always Allow'}")
+            let button = springboard.buttons.matching(allow).firstMatch
+            if button.exists { button.tap() }
+            wait(1.5)
+            snap("\(lang)-\(state)-4-locked")
+            XCUIDevice.shared.press(.home)
+            springboard.swipeUp()
+            wait(1.5)
+        }
     }
 
     func testApp() {

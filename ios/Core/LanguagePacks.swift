@@ -25,6 +25,8 @@ final class LanguagePacks {
 
     /// Another language can be recognized.
     @ObservationIgnored var onInstalled: () -> Void = {}
+    /// Reports progress or outcome for a pack download.
+    @ObservationIgnored var onDownloadChanged: (String, Download?) -> Void = { _, _ in }
 
     private let core: SpeechCore
     private let settings: SettingsStore
@@ -73,12 +75,22 @@ final class LanguagePacks {
         return downloadMissing()
     }
 
+    /// Stops an in-flight download without removing the language from settings, so it can resume later.
+    func pauseDownload(of code: String) {
+        for pack in catalogue.packs where pack.languages.contains(code) {
+            cancellations.removeValue(forKey: pack.key)?.cancel()
+            downloads[pack.key] = nil
+            onDownloadChanged(pack.key, nil)
+        }
+    }
+
     @discardableResult
     func remove(_ code: String) -> Task<Void, Never> {
         settings.update { $0.withoutLanguage(code) }
         for pack in downloads.keys where !catalogue.isUsed(pack, by: settings.value.languages) {
             cancellations.removeValue(forKey: pack)?.cancel()
             downloads[pack] = nil
+            onDownloadChanged(pack, nil)
         }
         return Task { await removeUnused() }
     }
@@ -94,6 +106,7 @@ final class LanguagePacks {
                 let cancellation = Cancellation()
                 cancellations[pack] = cancellation
                 downloads[pack] = .waiting
+                onDownloadChanged(pack, .waiting)
                 queued.append((pack, cancellation))
             }
             for (pack, cancellation) in queued { await download(pack, cancellation) }
@@ -122,18 +135,23 @@ final class LanguagePacks {
         }
         if failure == nil { installed?.insert(pack) }
         if cancellation.isCancelled {
-            // It may have been too late to stop.
-            await removeUnused()
+            // Only remove files if the language was actually removed from settings.
+            if !catalogue.isUsed(pack, by: settings.value.languages) { await removeUnused() }
             return
         }
         cancellations[pack] = nil
-        downloads[pack] = failure.map { .failed($0) }
+        let state = failure.map { Download.failed($0) }
+        downloads[pack] = state
+        onDownloadChanged(pack, state)
         if failure == nil { onInstalled() }
     }
 
     /// Ignores what arrives after the download ended or was cancelled.
     private func report(_ download: Download, _ pack: String, _ cancellation: Cancellation) {
-        if cancellations[pack] === cancellation { downloads[pack] = download }
+        if cancellations[pack] === cancellation {
+            downloads[pack] = download
+            onDownloadChanged(pack, download)
+        }
     }
 
     private func removeUnused() async {

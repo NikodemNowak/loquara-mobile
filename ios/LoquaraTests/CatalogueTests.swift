@@ -34,8 +34,11 @@ final class CatalogueTests: XCTestCase {
 
     func testLanguagesHaveReadableNames() throws {
         let polish = try XCTUnwrap(catalogue.language("pl"))
+        let german = try XCTUnwrap(catalogue.language("de"))
         XCTAssertEqual(polish.displayName(in: Locale(identifier: "en")), "Polish")
         XCTAssertEqual(polish.nativeName, "Polski")
+        XCTAssertEqual(german.sentenceName(in: Locale(identifier: "en")), "German")
+        XCTAssertEqual(german.sentenceName(in: Locale(identifier: "pl")), "niemiecki")
         XCTAssertEqual(catalogue.language("zh-Hant")?.shortName, "ZH")
     }
 }

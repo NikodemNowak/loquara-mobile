@@ -7,12 +7,14 @@ let testCatalogue = try! Catalogue(
         {
             "languages": [
                 {"code": "cs", "tag": "cs", "pack": "pl-cs-sk"},
+                {"code": "de", "tag": "de", "pack": "de"},
                 {"code": "en", "tag": "en", "pack": "en"},
                 {"code": "pl", "tag": "pl", "pack": "pl-cs-sk"},
                 {"code": "zh-Hans", "tag": "zh-Hans", "pack": "zh"},
                 {"code": "zh-Hant", "tag": "zh-Hant", "pack": "zh"}
             ],
             "packs": [
+                {"key": "de", "languages": ["de"], "downloadBytes": 35000000},
                 {"key": "en", "languages": ["en"], "downloadBytes": 30},
                 {"key": "pl-cs-sk", "languages": ["pl", "cs", "sk"], "downloadBytes": 40},
                 {"key": "zh", "languages": ["zh-Hans", "zh-Hant"], "downloadBytes": 50}
@@ -30,11 +32,16 @@ final class FakeSpeechCore: SpeechCore, @unchecked Sendable {
     var duringDownload: () -> Void = {}
     /// Called on the recognizing thread.
     var duringRecognition: () -> Void = {}
+    /// Called on the recognizing thread during `foreignLanguage`.
+    var duringForeignCheck: () -> Void = {}
     var transcript: Transcript? = Transcript()
+    var foreignLanguageResult: String?
     private(set) var downloaded: [String] = []
     private(set) var heardLanguages: [String]?
     private(set) var heardVocabulary: [String]?
     private(set) var heardSamples = 0
+    private(set) var foreignCheckedSamples = 0
+    private(set) var foreignCheckedLanguages: [String]?
     private(set) var unloads = 0
     /// Replaces the stream that is made of `transcribe`.
     var stream: (() throws -> SpeechStream)?
@@ -63,6 +70,13 @@ final class FakeSpeechCore: SpeechCore, @unchecked Sendable {
         heardSamples = samples.count
         guard let transcript else { throw RecognitionFailure(reason: "broken model") }
         return transcript
+    }
+
+    func foreignLanguage(_ samples: [Float], languages: [String]) throws -> String? {
+        duringForeignCheck()
+        foreignCheckedSamples = samples.count
+        foreignCheckedLanguages = languages
+        return foreignLanguageResult
     }
 
     func openStream(languages: [String], vocabulary: [String]) throws -> SpeechStream {

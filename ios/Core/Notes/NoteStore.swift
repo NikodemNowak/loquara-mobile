@@ -57,6 +57,21 @@ final class NoteStore {
         save { try database.run("UPDATE notes SET text = ? WHERE id = ?", .text(text), .integer(id)) }
     }
 
+    /// Replaces both text and detected language after reading the same recording again.
+    func replace(_ text: String, language: String, of id: Int64) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        notes[index].text = text
+        notes[index].language = language
+        save {
+            try database.run(
+                "UPDATE notes SET text = ?, language = ? WHERE id = ?",
+                .text(text),
+                .text(language),
+                .integer(id)
+            )
+        }
+    }
+
     func delete(_ id: Int64) {
         notes.removeAll { $0.id == id }
         save { try database.run("DELETE FROM notes WHERE id = ?", .integer(id)) }

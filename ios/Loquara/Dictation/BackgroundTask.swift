@@ -5,9 +5,12 @@ import UIKit
 final class BackgroundTask {
     private var id = UIBackgroundTaskIdentifier.invalid
 
-    init(_ name: String) {
+    init(_ name: String, onExpire: (@MainActor () -> Void)? = nil) {
         id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            MainActor.assumeIsolated { self?.end() }
+            MainActor.assumeIsolated {
+                onExpire?()
+                self?.end()
+            }
         }
     }
 

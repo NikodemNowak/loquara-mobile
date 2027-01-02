@@ -27,6 +27,7 @@ final class KeyboardModel {
     /// Dictated text that does not belong to this field, so only the user can insert it.
     private(set) var hasPendingText = false
     private(set) var languages: [Language] = []
+    private(set) var foreignOffer: ForeignOffer?
     var hasFullAccess = false
     var needsGlobe = true
 
@@ -53,6 +54,23 @@ final class KeyboardModel {
         hasPendingText = shared.pending.isWaiting()
         languages = shared.languages
         settings.reload()
+    }
+
+    /// Clears a foreign-language question quietly when the user types or leaves it.
+    func dismissForeignOffer() {
+        guard let offer = foreignOffer else { return }
+        foreignOffer = nil
+        if shared.foreignOffer?.recordingID == offer.recordingID {
+            shared.foreignOffer = nil
+            shared.foreignAnswer = ForeignAnswer(recordingID: offer.recordingID, code: offer.code, choice: .decline)
+        }
+    }
+
+    func prepareAcceptForeignOffer() -> ForeignOffer? {
+        guard let offer = foreignOffer else { return nil }
+        shared.foreignAnswer = ForeignAnswer(recordingID: offer.recordingID, code: offer.code, choice: .accept)
+        foreignOffer = nil
+        return offer
     }
 
     /// Follows a dictation in the app while the keyboard is on the screen.
@@ -98,6 +116,17 @@ final class KeyboardModel {
             status = status.discarded(until: discardedAt + Discarding.timeToRestore)
         }
         if let end = status.restorableUntil, end <= .now { status = DictationStatus() }
+        if let offer = shared.foreignOffer, offer.surface == .keyboard,
+            offer.expiresAt.map({ $0 > .now }) ?? true
+        {
+            if status.phase != .idle || status.restorableUntil != nil {
+                foreignOffer = nil
+            } else {
+                foreignOffer = offer
+            }
+        } else {
+            foreignOffer = nil
+        }
         guard status != appStatus else { return }
         let wasHearing = isAppHearing
         appStatus = status

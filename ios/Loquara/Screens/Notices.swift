@@ -11,6 +11,8 @@ struct Notices: View {
             Notice(text: localized("record_discarded")) {
                 Button(localized("record_restore")) { app.recording.restore() }
             }
+        } else if let offer = state.foreignOffer, offer.surface == .app {
+            ForeignOfferNotice(offer: offer)
         } else if let error = state.error {
             ErrorNotice(error: error)
         } else if let ending = state.ending {
@@ -102,5 +104,137 @@ private struct Notice<Actions: View>: View {
         .background { BottomFade(height: 28).padding(.bottom, -Theme.spacing) }
         .transition(.opacity)
         .onAppear { AccessibilityNotification.Announcement(text).post() }
+    }
+}
+
+private struct ForeignOfferNotice: View {
+    @Environment(AppModel.self) private var app
+    let offer: ForeignOffer
+
+    var body: some View {
+        Group {
+            switch offer.step {
+            case .asking:
+                asking
+            case .downloading:
+                downloading
+            case .reading:
+                Text(localized("foreign_reading"))
+                    .font(Theme.captionFont)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            case .failed:
+                HStack(spacing: Theme.spacing) {
+                    Text(offer.failure ?? localized("error_download"))
+                        .font(Theme.captionFont)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(localized("common_try_again")) { app.dictation.acceptOffer() }
+                        .font(Theme.labelFont)
+                        .buttonStyle(PressedStyle())
+                        .frame(minHeight: Theme.minimumTarget)
+                    IconButton(title: localized("common_close"), symbol: "xmark") {
+                        app.dictation.endOffer()
+                    }
+                }
+            case .done:
+                done
+            }
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 28)
+        .background { BottomFade(height: 28).padding(.bottom, -Theme.spacing) }
+        .transition(.opacity)
+        .onChange(of: offer.step, initial: true) {
+            AccessibilityNotification.Announcement(announcement).post()
+        }
+    }
+
+    private var asking: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(offer.questionTitle)
+                    .font(Theme.captionFont)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                askButtons
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(offer.questionTitle)
+                    .font(Theme.captionFont)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) {
+                    Spacer(minLength: 0)
+                    askButtons
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var askButtons: some View {
+        Button(localized("foreign_not_now")) { app.dictation.declineOffer() }
+            .font(Theme.labelFont)
+            .buttonStyle(PressedStyle())
+            .frame(minHeight: Theme.minimumTarget)
+        Button(offer.addTitle) { app.dictation.acceptOffer() }
+            .buttonStyle(CapsuleStyle(isMain: false))
+    }
+
+    private var downloading: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(offer.downloadingTitle)
+                        .font(Theme.captionFont)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(offer.percent)%")
+                        .font(Theme.captionFont)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Theme.line
+                    .overlay(alignment: .leading) {
+                        Theme.text.scaleEffect(x: Double(offer.percent) / 100, anchor: .leading)
+                    }
+                    .frame(height: 1.5)
+                    .animation(.linear(duration: 0.3), value: offer.percent)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(offer.downloadingTitle), \(offer.percent)%")
+            Button(localized("common_cancel")) { app.dictation.declineOffer() }
+                .font(Theme.labelFont)
+                .buttonStyle(PressedStyle())
+                .frame(minHeight: Theme.minimumTarget)
+        }
+    }
+
+    private var done: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(localized("foreign_done"))
+                    .font(Theme.labelFont)
+                Text(offer.text)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(localized(offer.isCopied ? "notes_copied" : "common_copy")) {
+                app.dictation.copyOffer()
+            }
+            .buttonStyle(CapsuleStyle(isMain: false))
+            IconButton(title: localized("common_close"), symbol: "xmark") {
+                app.dictation.endOffer()
+            }
+        }
+    }
+
+    private var announcement: String {
+        switch offer.step {
+        case .asking: offer.questionTitle
+        case .downloading: offer.downloadingTitle
+        case .reading: localized("foreign_reading")
+        case .failed: offer.failure ?? localized("error_download")
+        case .done: "\(localized("foreign_done")). \(offer.text)"
+        }
     }
 }
