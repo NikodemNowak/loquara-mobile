@@ -25,6 +25,8 @@ fn main() {
                 loquara_core::store::download(Path::new(models), p, |_, _| true).unwrap();
             }
         }
+        #[cfg(target_vendor = "apple")]
+        ["sgemm"] => sgemm(),
         ["clock"] => println!("clock {:.3}", clock()),
         [what @ ("time" | "profile"), models, fleurs, threads, mode, lang, n] => {
             let clips = clips(fleurs, lang, n.parse().unwrap(), 0);
@@ -88,6 +90,42 @@ fn profile(wall: f64) {
             if part >= min {
                 println!("{kind:10} k {k:5} n {n:5} g {g:4} m<={m:5} calls {calls:7} ms {:8.1} {part:5.1}% Gmac {:7.3} mac/ns {:6.1} mac/cycle {:6.1}", ns as f64 / 1e6, macs as f64 / 1e9, macs as f64 / ns as f64, macs as f64 / ns as f64 / c);
             }
+        }
+    }
+}
+
+/// What Apple's own matrix product gives on shapes of the encoder, and whether its sums of integers are exact.
+#[cfg(target_vendor = "apple")]
+fn sgemm() {
+    #[link(name = "Accelerate", kind = "framework")]
+    unsafe extern "C" {
+        fn cblas_sgemm(order: i32, ta: i32, tb: i32, m: i32, n: i32, k: i32, alpha: f32, a: *const f32, lda: i32, b: *const f32, ldb: i32, beta: f32, c: *mut f32, ldc: i32);
+    }
+    let c = clock();
+    for (m, k, n) in [(1, 64, 512), (4, 64, 512), (16, 64, 512), (32, 64, 512), (51, 64, 512), (64, 64, 1536), (51, 512, 64), (16, 512, 512), (32, 512, 512), (51, 512, 512), (51, 512, 1536), (51, 1536, 512), (128, 512, 1536), (256, 64, 512), (400, 512, 1536)] {
+        let int = |i: usize, top: i32| ((i as u32).wrapping_mul(2654435761) >> 16) as i32 % (2 * top + 1) - top;
+        let a: Vec<f32> = (0..m * k).map(|i| int(i, 127) as f32).collect();
+        for trans in [false, true] {
+            // b: k x n, or n x k transposed
+            let code = |p: usize, j: usize| int(p * n + j + 7, 7) as f32;
+            let b: Vec<f32> = (0..k * n).map(|i| if trans { code(i % k, i / k) } else { code(i / n, i % n) }).collect();
+            let one = |rounds: usize| {
+                let mut out = vec![0f32; m * n];
+                let t = Instant::now();
+                for _ in 0..rounds {
+                    unsafe { cblas_sgemm(101, 111, if trans { 112 } else { 111 }, m as i32, n as i32, k as i32, 1.0, a.as_ptr(), k as i32, b.as_ptr(), if trans { k } else { n } as i32, 0.0, out.as_mut_ptr(), n as i32) };
+                }
+                (t.elapsed().as_nanos() as f64 / rounds as f64, out)
+            };
+            let (_, out) = one(1);
+            let exact = (0..m).step_by(7).all(|i| (0..n).step_by(11).all(|j| out[i * n + j] as i64 == (0..k).map(|p| a[i * k + p] as i64 * code(p, j) as i64).sum::<i64>()));
+            let rounds = (400_000_000 / (m * k * n)).clamp(20, 20_000);
+            let (w, p) = (Instant::now(), cpu());
+            let best = (0..8).map(|_| one(rounds).0).fold(f64::MAX, f64::min);
+            let threads = (cpu() - p) / w.elapsed().as_secs_f64();
+            let many: f64 = std::thread::scope(|s| [0; 3].map(|_| s.spawn(|| one(rounds * 3).0)).map(|h| h.join().unwrap()).iter().map(|ns| 1.0 / ns).sum());
+            let macs = (m * k * n) as f64;
+            println!("sgemm {m:4} x {k:4} x {n:4} {} exact {exact} {:7.1} MAC/cycle ({threads:.2} threads), 3 callers {:7.1}", if trans { "n x k" } else { "k x n" }, macs / best / c, macs * many / c);
         }
     }
 }
