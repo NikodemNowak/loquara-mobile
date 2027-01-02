@@ -2183,7 +2183,7 @@ impl Quant {
             let two = pairs && jp + 2 <= jp1 && j0 + 16 <= n;
             let np = if two { 2 } else { 1 };
             let (w, sw) = (&self.w[jp * pb..(jp + np) * pb], &self.s[jp * ng * 8..(jp + np) * ng * 8]);
-            if rows > neon::ROWS4 && cfg!(not(target_vendor = "apple")) {
+            if rows > neon::ROWS4 {
                 neon::fetch(&self.w[(jp + np) * pb..((jp + np) * pb + pb.min(2048)).min(self.w.len())]);
             }
             if j0 + 8 * np <= n {
