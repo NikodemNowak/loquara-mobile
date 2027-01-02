@@ -207,7 +207,7 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(notes.notes.map(\.text), ["At last."])
     }
 
-    func testLongRecordingWithoutAWordIsKeptUntilItsLanguageIsAdded() async {
+    func testLongRecordingWithoutAWordIsKeptUntilItsLanguageIsAdded() async throws {
         func speak(for seconds: Int) async {
             let sink = dictation.open(["pl", "en"])
             dictation.onRecordingStarted()
@@ -216,10 +216,12 @@ final class DictationTests: XCTestCase {
         }
         await speak(for: 4)
         XCTAssertEqual(dictation.state.error, .noSpeech)
+        try await wait { !dictation.isCheckingForeign }
         XCTAssertEqual(recordings.ids, [], "a slip")
 
         await speak(for: 5)
         XCTAssertEqual(dictation.state.error, .nothingRecognized)
+        try await wait { !dictation.isCheckingForeign }
         XCTAssertEqual(recordings.ids.count, 1)
         leaveAlone(since: now)
         now += 2 * 24 * 60 * 60

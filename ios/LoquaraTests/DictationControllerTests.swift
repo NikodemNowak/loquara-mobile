@@ -191,6 +191,7 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(notes.notes.map(\.duration), [5])
         XCTAssertEqual(shared.pending.take(at: field), "Hello.")
         XCTAssertNil(shared.pending.takeAnywhere())
+        try await wait { !dictation.isCheckingForeign }
         XCTAssertEqual(recordings.ids, [])
         XCTAssertNil(controller.standsByUntil, "there is no microphone to keep open")
         XCTAssertEqual(microphone.use, .off)
