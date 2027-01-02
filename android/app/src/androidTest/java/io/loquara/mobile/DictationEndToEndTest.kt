@@ -161,8 +161,19 @@ class DictationEndToEndTest {
         tapDescription(R.string.record_finish)
         waitUntil(60_000L) { app.dictation.state.value.offer != null }
         assertEquals("de", app.dictation.state.value.offer!!.code)
+        val heard = device.wait(Until.findObject(By.textContains("German")), WAIT_MS)
+        val add = device.wait(Until.findObject(By.textStartsWith("Add")), WAIT_MS)
+        val notNow = device.wait(Until.findObject(By.text(context.getString(R.string.offer_not_now))), WAIT_MS)
+        assertNotNull("Offer question is not visible on screen", heard)
+        assertNotNull("Add button is not visible on screen", add)
+        assertNotNull("Not now button is not visible on screen", notNow)
+        assertTrue("Offer question has no visible height", heard!!.visibleBounds.height() > 0)
+        assertTrue("Add button has no visible height", add!!.visibleBounds.height() > 0)
+        // Wait for Compose layout/fade to settle while keeping the system clipboard preview in view if present.
+        Thread.sleep(600)
         picture("foreign-offer")
-        app.dictation.declineOffer()
+        notNow!!.click()
+        waitUntil { app.dictation.state.value.offer == null }
     }
 
     private fun speakConcatenated(first: String, second: String, silenceSeconds: Int) {

@@ -2,6 +2,7 @@ package io.loquara.mobile.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -58,7 +60,7 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
             }
         }
 
-        offer != null -> OfferNotice(app, offer)
+        offer != null -> OfferNotice(app, offer, hasClipboardPreview = state.isCopied)
 
         state.error != null -> ErrorNotice(app, state.error, onAddLanguage)
         state.ending != null -> PassingNotice(app, stringResource(state.ending.message))
@@ -150,8 +152,12 @@ fun openAppSettings(context: Context) = context.startActivity(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer) {
+private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPreview: Boolean) {
     val context = LocalContext.current
+    // Keep the offer clear of Android 13+'s bottom-left clipboard preview without moving it under a finger later.
+    val extraBottom = remember(offer.code) {
+        if (hasClipboardPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) 64.dp else 12.dp
+    }
     LaunchedEffect(offer.code, offer.step) {
         if (offer.step is OfferStep.Asking || offer.step is OfferStep.Done) {
             delay(OFFER_MS)
@@ -169,8 +175,8 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .bottomFade(28.dp, below = 48.dp)
-                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = 12.dp)
+                    .bottomFade(28.dp, below = 48.dp + extraBottom)
+                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = extraBottom)
             ) {
                 Announcement(heard)
                 Text(heard, style = Theme.caption)
@@ -189,8 +195,8 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .bottomFade(28.dp, below = 48.dp)
-                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = 12.dp),
+                    .bottomFade(28.dp, below = 48.dp + extraBottom)
+                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = extraBottom),
                 Arrangement.spacedBy(6.dp)
             ) {
                 val failure = step.failure
