@@ -11,7 +11,7 @@ cp tools/arm_count.mjs tools/arm_ab.mjs "$T/"
 
 # build <commit> <name> [prof]: $T/<name>
 build() {
-    local src=$T/src-$2
+    local src=$T/src-$2${3:+-$3}
     git worktree add --quiet --force --detach "$src" "$1"
     mkdir -p "$src/crates/loquara-core/examples"
     cp "$T/arm.rs" "$src/crates/loquara-core/examples/arm.rs"
