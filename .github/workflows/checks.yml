@@ -87,6 +87,9 @@ jobs:
         with:
           abi: arm64-v8a
       - run: tools/check.sh android
+      - run: ./gradlew recordRoborazziDebug --tests io.loquara.mobile.ui.ScreensTest
+        working-directory: android
+        if: always()
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

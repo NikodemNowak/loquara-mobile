@@ -473,16 +473,16 @@ class DictationTest {
         assertEquals("de", notes.notes.value!!.single().language)
         assertEquals(emptyList<String>(), files())
 
-        // Decline during a running download cancels and removes the added language.
-        core.foreignLanguage = "fr"
-        settings.update { it.withoutLanguage("fr") }
+        // Decline during a running/failed download cancels and removes the added language (separate pack "zh").
+        core.foreignLanguage = "zh-Hans"
+        settings.update { it.withoutLanguage("zh-Hans") }
         core.downloadFailure = DownloadFailure.Network
         val second = dictation.transcribe(recordWithSeconds(4))!!
         assertTrue(dictation.checkForeign(second))
         dictation.acceptOffer()
         dictation.onPacksChanged(packs.state.value)
         dictation.declineOffer()
-        assertFalse("fr" in settings.settings.value.languages)
+        assertFalse("zh-Hans" in settings.settings.value.languages)
         assertEquals(emptyList<String>(), files())
     }
 
@@ -523,7 +523,7 @@ class DictationTest {
         // Starting a third dictation closes the open offer and deletes its recording.
         dictation.onRecordingStarted(startedAt = 3)
         assertNull(dictation.state.value.offer)
-        assertEquals(1, files().count { it.endsWith(".pcm") })
+        assertEquals(emptyList<String>(), files())
     }
 
     @Test
