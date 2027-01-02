@@ -202,19 +202,24 @@
             app.settings.update { $0.with(\.languages, ["en"]) }
             guard let path = UserDefaults.standard.string(forKey: "wav"),
                 let file = try? Data(contentsOf: URL(filePath: path))
-            else { return print("Demo: no recording") }
+            else { return NSLog("Demo: no recording") }
             // 16 kHz mono with the usual header of 44 bytes.
             let samples = file.dropFirst(44).withUnsafeBytes { bytes in
                 bytes.bindMemory(to: Int16.self).map { Float($0) / 32_768 }
             }
+            NSLog("Demo: %d samples", samples.count)
             await app.packs.add(["en"]).value
+            NSLog("Demo: usable %@", await app.packs.usableLanguages().joined(separator: ","))
             isReal = true
             let sink = app.dictation.open(await app.packs.usableLanguages())
             app.dictation.onRecordingStarted()
             samples.withUnsafeBufferPointer(sink)
             app.dictation.onTranscribing()
             await app.dictation.finish()
-            print("Demo: finished, \(app.dictation.state.lastNote?.text ?? "nothing")")
+            let state = app.dictation.state
+            NSLog("Demo: heard %@, error %@", state.lastNote?.text ?? "nothing", String(describing: state.error))
+            try? await Task.sleep(for: .seconds(20))
+            NSLog("Demo: offer %@", String(describing: app.dictation.state.foreignOffer))
         }
 
         /// Something like syllables and pauses.

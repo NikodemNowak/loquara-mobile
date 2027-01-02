@@ -44,7 +44,8 @@ def problems(texts):
 
 
 def is_android(key):
-    return "_ios_" not in key and not key.startswith("ios_")
+    # "foreign_resume" is for the iOS Live Activity; on Android it would be an unused resource.
+    return "_ios_" not in key and not key.startswith("ios_") and key != "foreign_resume"
 
 
 def is_ios(key):

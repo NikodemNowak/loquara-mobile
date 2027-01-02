@@ -32,6 +32,8 @@ final class LookTests: XCTestCase {
             "activityForeignResume",
             "activityForeignFailed",
             "activityForeignAskLong",
+            // Again: the first activity after installing may not be drawn yet.
+            "activityForeignDone",
         ]
         for (index, state) in states.enumerated() {
             launch(state, lang: lang)

@@ -321,14 +321,10 @@ private struct ForeignStrip: View {
             if hasGlobe {
                 Globe(size: 34).accessibilityHidden(true).padding(.trailing, 4)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(words)
-                    .font(isDone ? Theme.captionFont : Theme.labelFont.weight(.semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(isWide ? 0.6 : 1)
-                if !isDone, let size = offer.sizeText {
-                    Text(size).font(Theme.cardDetailFont).foregroundStyle(Theme.grey).lineLimit(1)
-                }
+            // The size goes before a long name would leave the strip.
+            ViewThatFits(in: .vertical) {
+                text(hasSize: true, isWide: isWide)
+                text(hasSize: false, isWide: isWide)
             }
             .padding(.leading, 2)
             // A row that fits shows a name on one line, a long text on two.
@@ -336,6 +332,18 @@ private struct ForeignStrip: View {
             .privacySensitive(isDone)
             close
             action(title: label)
+        }
+    }
+
+    private func text(hasSize: Bool, isWide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(words)
+                .font(isDone ? Theme.captionFont : Theme.labelFont.weight(.semibold))
+                .lineLimit(2)
+                .minimumScaleFactor(isWide ? 0.6 : 1)
+            if hasSize, !isDone, let size = offer.sizeText {
+                Text(size).font(Theme.cardDetailFont).foregroundStyle(Theme.grey).lineLimit(1)
+            }
         }
     }
 
