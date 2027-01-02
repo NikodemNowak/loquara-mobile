@@ -113,8 +113,8 @@ private struct KeyboardStrip: View {
                 isQuiet: shownOffer != nil && !isRecording,
                 action: toggle
             )
-                .disabled(model.dictation.isStarting)
-                .accessibilityValue(status.isStandingBy ? localized("standby_ios_active") : "")
+            .disabled(model.dictation.isStarting)
+            .accessibilityValue(status.isStandingBy ? localized("standby_ios_active") : "")
         }
         .padding(.horizontal, Self.margin)
         .animation(.easeOut(duration: 0.18), value: isRecording)

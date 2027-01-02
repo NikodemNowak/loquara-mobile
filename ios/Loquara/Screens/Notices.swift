@@ -165,8 +165,8 @@ private struct ForeignOfferNotice: View {
         }
         // Changes of state, not every percent.
         .onChange(of: offer.step, initial: true) {
-            AccessibilityNotification.Announcement([offer.title, offer.detail].compactMap { $0 }.joined(separator: ". "))
-                .post()
+            let words = [offer.title, offer.detail].compactMap { $0 }.joined(separator: ". ")
+            AccessibilityNotification.Announcement(words).post()
         }
     }
 

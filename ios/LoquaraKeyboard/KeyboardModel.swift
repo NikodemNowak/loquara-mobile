@@ -143,7 +143,9 @@ final class KeyboardModel {
             offer.surface == .keyboard || (offer.fromKeyboard && offer.step == .done) ? offer : nil
         }
         // Nothing older than a day, and nothing the user has deleted since.
-        if let found = offer, shared.isDeleted(spokenUntil: found.createdAt) || -found.createdAt.timeIntervalSinceNow > 86_400 {
+        if let found = offer,
+            shared.isDeleted(spokenUntil: found.createdAt) || -found.createdAt.timeIntervalSinceNow > 86_400
+        {
             shared.foreignOffer = nil
             offer = nil
         }
