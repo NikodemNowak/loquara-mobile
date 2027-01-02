@@ -25,6 +25,31 @@ edit('prof.rs', [[`    /// The stages so far, the most own time first; starts ov
     }
 
     /// The stages so far, the most own time first; starts over.`]]);
+edit('prof.rs', [[`        out.push((format!("{kind}: {m} x {k} by {n}"), (m * n * k) as f64 / best));
+    }
+`, `        out.push((format!("{kind}: {m} x {k} by {n}"), (m * n * k) as f64 / best));
+    }
+    // values per ns
+    let x: Vec<f32> = (0..32 * 1024).map(|_| code() as f32 / 20.0).collect();
+    let mut y = vec![0f32; x.len()];
+    let fs: [(&str, &dyn Fn(&mut [f32])); 5] = [
+        ("copy", &|_| ()),
+        ("swoosh", &|y| y.chunks_exact_mut(1024).for_each(|y| crate::kernels::swoosh4(y, 4.0, 0.035))),
+        ("sigmoid", &|y| y.chunks_exact_mut(1024).for_each(crate::kernels::sigmoid_inplace)),
+        ("softmax", &|y| y.chunks_exact_mut(128).for_each(crate::kernels::softmax_inplace)),
+        ("to int8", &|y| { let (q, s) = crate::kernels::pack_rows(y, 64, 512, 64); crate::pool::give_i8(q); crate::pool::give(s); }),
+    ];
+    for (name, f) in fs {
+        let mut best = f64::MAX;
+        for _ in 0..rounds * 10 {
+            y.copy_from_slice(&x);
+            let t = std::time::Instant::now();
+            f(std::hint::black_box(&mut y));
+            best = best.min(t.elapsed().as_nanos() as f64);
+        }
+        out.push((format!("function {name}"), x.len() as f64 / best));
+    }
+`]]);
 edit('kernels.rs', [
   [`    crate::prof::prof!("mul: f32");`, `    crate::prof::prof!("mul: f32");
     #[cfg(feature = "prof")]
