@@ -256,8 +256,10 @@ impl ZapEmbed {
         })
     }
 
-    /// Features (t x 80) -> (t' x d0), t' = (t - 7) / 2.
-    fn forward(&self, feats: &[f32], t: usize) -> (Vec<f32>, usize) {
+    /// Features (t x 80) -> (n x d0): of the (t - 7) / 2 rows, `take` at most from row `skip` on. Row j depends on
+    /// features 2 (j - 3) ..= 2 (j + 3) + 8 only.
+    fn rows(&self, feats: &[f32], t: usize, skip: usize, take: usize) -> (Vec<f32>, usize) {
+        crate::prof::prof!("zap: front end");
         let (x0, t0, f0) = conv3_swash::<1>(feats, t, 80, &self.c0, 1, 1, 1, 0);
         let (x1, t1, f1) = conv3_swash::<16>(&x0, t0, f0, &self.c1, 2, 2, 0, 0);
         give(x0);
@@ -267,14 +269,16 @@ impl ZapEmbed {
 
         let row = FW * C3;
         let tb = (128 / FW).max(1);
-        let mut z = zeros(tc * row);
-        let work = tc * FW * (2 * C3 * self.pw1.n() + 49 * C3);
+        let n = tc.saturating_sub(skip).min(take);
+        let mut z = zeros(n * row);
+        let work = n * FW * (2 * C3 * self.pw1.n() + 49 * C3);
         crate::par::chunks_mut(&mut z, tb * row, work, |blk, zo| {
             let (i0, nb) = (blk * tb, zo.len() / row);
             let mut y = zeros(nb * row);
-            for i in i0..i0 + nb {
+            for i in skip + i0..skip + i0 + nb {
                 for f in 0..FW {
-                    let a = &mut y[(i - i0) * row + f * C3..(i - i0) * row + (f + 1) * C3];
+                    let at = (i - skip - i0) * row + f * C3;
+                    let a = &mut y[at..at + C3];
                     let (f0, f1) = (3usize.saturating_sub(f), 7.min(FW + 3 - f));
                     let tap = |dt: usize, df: usize| {
                         let ff = f + df - 3;
@@ -289,18 +293,18 @@ impl ZapEmbed {
             let mut h = self.pw1.apply(&y, nb * FW);
             swash(&mut h);
             let mut zb = self.pw2.apply(&h, nb * FW);
-            add(&mut zb, &rows[(3 + i0) * row..(3 + i0 + nb) * row]);
+            add(&mut zb, &rows[(3 + skip + i0) * row..(3 + skip + i0 + nb) * row]);
             zo.copy_from_slice(&zb);
             [y, h, zb].into_iter().for_each(give);
         });
         give(rows);
 
-        let mut out = self.out.apply(&z, tc);
+        let mut out = self.out.apply(&z, n);
         give(z);
         for v in out.iter_mut() {
             *v *= 0.15;
         }
-        (out, tc)
+        (out, n)
     }
 }
 
@@ -309,6 +313,7 @@ impl ZapEmbed {
 /// Triangular angular-frequency basis for relative lags `-(t-1)..=(t-1)`.
 /// Returns row-major `(2*t - 1) x (2 * NUM_FREQS)` where each row is `[re[0..64], im[0..64]]`.
 fn angular_freq_basis(t: usize) -> Vec<f32> {
+        crate::prof::prof!("zap: relpos basis");
     let low = 0.001f64;
     let lo = low.ln();
     let hi = (1.0 + low).ln();
@@ -371,6 +376,7 @@ impl ZapFfn {
     }
 
     fn forward(&self, x: &[f32], t: usize) -> Vec<f32> {
+        crate::prof::prof!("zap: feed-forward");
         let mut h = self.in_proj.apply(x, t);
         silu(&mut h);
         let y = self.out_proj.apply(&h, t);
@@ -401,6 +407,7 @@ impl ZapConv {
     }
 
     fn forward(&self, x: &[f32], t: usize) -> Vec<f32> {
+        crate::prof::prof!("zap: convolution");
         let d = self.dim;
         let k = self.kernel;
         let left_pad = k - 1;
@@ -498,7 +505,8 @@ impl ZapAttn {
         chunk_s: usize, // 0 = full context, >0 = chunk size at this stack's rate
         left_chunks: usize,
     ) -> Vec<f32> {
-        let (h, qd, pd, vd) = (self.heads, self.qd, self.pd, self.vd);
+
+        crate::prof::prof!("zap: attention");        let (h, qd, pd, vd) = (self.heads, self.qd, self.pd, self.vd);
         let qdim = h * qd;
         let vdim = h * vd;
         let qkp_dim = 2 * qdim + h * pd;
@@ -691,6 +699,7 @@ struct ZapStack {
 
 impl ZapStack {
     fn forward(&self, x_full: &mut [f32], t_pad: usize, d0: usize, chunk_size: usize, left_chunks: usize) {
+        crate::prof::prof!("zap: stack rest");
         let t = t_pad / self.ds;
         let full_dim = d0 * self.ds;
         let dim = self.dim;
@@ -825,11 +834,21 @@ impl ZapEncoder {
     /// Encode fbank features `(t x 80)` -> `(t_out x enc_dim)`.
     /// `chunk_size == 0` runs full-context; `chunk_size > 0` runs causal chunked streaming with `left_frames`.
     pub fn encode(&self, feats: &[f32], t: usize, lang_vec: &[f32], chunk_size: usize, left_frames: usize) -> (Vec<f32>, usize) {
-        if t < 7 || feats.len() < t * 80 || lang_vec.len() != self.d0 {
+        if t < 7 || feats.len() < t * 80 {
             return (Vec::new(), 0);
         }
-        let (mut e, tc) = self.embed.forward(feats, t);
-        if tc == 0 {
+        let (e, tc) = self.rows(feats, t, 0, usize::MAX);
+        self.encode_rows(e, tc, lang_vec, chunk_size, left_frames)
+    }
+
+    /// The front end's rows (`ZapEmbed::rows`).
+    pub fn rows(&self, feats: &[f32], t: usize, skip: usize, take: usize) -> (Vec<f32>, usize) {
+        self.embed.rows(feats, t, skip, take)
+    }
+
+    /// The stacks on the front end's output (tc rows).
+    pub fn encode_rows(&self, mut e: Vec<f32>, tc: usize, lang_vec: &[f32], chunk_size: usize, left_frames: usize) -> (Vec<f32>, usize) {
+        if tc == 0 || lang_vec.len() != self.d0 {
             return (Vec::new(), 0);
         }
         let d0 = self.d0;

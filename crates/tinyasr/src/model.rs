@@ -2777,7 +2777,7 @@ impl Model {
         if t < 16 {
             return None;
         }
-        if let (Some(c), Some(emb), None) = (front, &self.embed, &self.zap) {
+        if let Some(c) = front && (self.embed.is_some() || self.zap.is_some()) {
             let d = self.lang_vec[lang].len();
             // row j reads the features 2 (j - 3) ..= 2 (j + 3) + 8 (ConvNeXt's 7 rows, each of 9 features): the same as
             // last time if those features lie in the common samples
@@ -2795,13 +2795,20 @@ impl Model {
             // from 3 rows of context on, 2 features a row
             let f0 = 2 * keep.saturating_sub(3);
             let feats = self.fbank.frames(audio, f0, t);
-            let (e, tc) = emb.rows(&feats, t - f0, keep > 0);
+            let (e, tc) = match (&self.zap, &self.embed) {
+                (Some(z), _) => z.rows(&feats, t - f0, if keep > 0 { 3 } else { 0 }, usize::MAX),
+                (None, Some(emb)) => emb.rows(&feats, t - f0, keep > 0),
+                (None, None) => return None,
+            };
             drop(feats);
             c.rows.extend_from_slice(&e);
             give(e);
             c.audio.truncate(same);
             c.audio.extend_from_slice(&audio[same..]);
-            let (enc, te) = self.encode_rows(copy(&c.rows), keep + tc, lang);
+            let (enc, te) = match &self.zap {
+                Some(z) => z.encode_rows(copy(&c.rows), keep + tc, &self.lang_vec[lang], 0, 0),
+                None => self.encode_rows(copy(&c.rows), keep + tc, lang),
+            };
             c.enc = Some((lang, enc.clone(), te));
             return Some((enc, te));
         }
