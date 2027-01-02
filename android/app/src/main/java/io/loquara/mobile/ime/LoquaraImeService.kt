@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistryController
@@ -60,7 +61,8 @@ class LoquaraImeService :
         }
         return ComposeView(this).apply {
             setContent {
-                LoquaraTheme(isKeyboard = true) {
+                val settings by app.settings.settings.collectAsStateWithLifecycle()
+                LoquaraTheme(settings.theme, isKeyboard = true) {
                     Keyboard(
                         app,
                         isPassword,

@@ -192,5 +192,9 @@
   "offer_add_size": "Add, {size}",
   "offer_not_now": "Not now",
   "offer_reading": "Writing it down again",
-  "offer_done": "Here is what you said"
+  "offer_done": "Here is what you said",
+  "theme_android_title": "Theme",
+  "theme_android_system": "System",
+  "theme_android_light": "Light",
+  "theme_android_dark": "Dark"
 }

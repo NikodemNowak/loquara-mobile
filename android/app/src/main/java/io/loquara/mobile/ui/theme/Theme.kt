@@ -1,5 +1,6 @@
 package io.loquara.mobile.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -12,10 +13,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -24,7 +27,9 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 import io.loquara.mobile.R
+import io.loquara.mobile.settings.ThemeChoice
 
 /**
  * The look of the app and the keyboard. Screens use only these names.
@@ -107,11 +112,30 @@ private val LocalLook = staticCompositionLocalOf<Look> { error("No theme") }
 
 /** @param isKeyboard for the keyboard, which has a page of its own */
 @Composable
-fun LoquaraTheme(isKeyboard: Boolean = false, content: @Composable () -> Unit) {
-    val look = if (isSystemInDarkTheme()) {
+fun LoquaraTheme(
+    theme: ThemeChoice = ThemeChoice.System,
+    isKeyboard: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val isDark = when (theme) {
+        ThemeChoice.System -> isSystemInDarkTheme()
+        ThemeChoice.Light -> false
+        ThemeChoice.Dark -> true
+    }
+    val look = if (isDark) {
         if (isKeyboard) DarkKeyboard else Dark
     } else {
         if (isKeyboard) LightKeyboard else Light
+    }
+    if (!isKeyboard) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowInsetsControllerCompat(window, view).apply {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
+            }
+        }
     }
     MaterialTheme(look.toColorScheme(), typography = typography) {
         CompositionLocalProvider(

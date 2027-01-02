@@ -15,6 +15,13 @@ enum class MicrophoneChoice(@StringRes val title: Int) {
     Headset(R.string.microphone_headset)
 }
 
+/** Which look the app and the keyboard use. */
+enum class ThemeChoice(@StringRes val title: Int) {
+    System(R.string.theme_android_system),
+    Light(R.string.theme_android_light),
+    Dark(R.string.theme_android_dark)
+}
+
 /**
  * @property languages codes of the languages the user dictates in, in the order they were added
  * @property language the one to dictate in now, or null to detect it among [languages]
@@ -28,7 +35,8 @@ data class Settings(
     val copyNotes: Boolean = true,
     val onboarded: Boolean = false,
     val microphone: MicrophoneChoice = MicrophoneChoice.Automatic,
-    val style: TextStyle = TextStyle.Plain
+    val style: TextStyle = TextStyle.Plain,
+    val theme: ThemeChoice = ThemeChoice.System
 ) {
     val detectsLanguage get() = language == null && languages.size > 1
 
@@ -62,6 +70,7 @@ data class Settings(
         .put("onboarded", onboarded)
         .put("microphone", microphone.name)
         .put("style", style.name)
+        .put("theme", theme.name)
         .toString()
 
     companion object {
@@ -75,7 +84,8 @@ data class Settings(
                 copyNotes = root.optBoolean("copyNotes", true),
                 onboarded = root.optBoolean("onboarded", false),
                 microphone = root.choice("microphone", MicrophoneChoice.Automatic),
-                style = root.choice("style", TextStyle.Plain)
+                style = root.choice("style", TextStyle.Plain),
+                theme = root.choice("theme", ThemeChoice.System)
             )
         }
 

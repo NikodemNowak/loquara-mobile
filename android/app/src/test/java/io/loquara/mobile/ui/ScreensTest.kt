@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
@@ -48,6 +49,7 @@ import io.loquara.mobile.ime.KeyboardActions
 import io.loquara.mobile.notes.Note
 import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.notes.VoiceTrace
+import io.loquara.mobile.settings.ThemeChoice
 import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.SpeechCore
@@ -108,7 +110,8 @@ class ScreensTest(private val look: String) {
     fun tearDown() = app.notes.close()
 
     private fun show() = compose.setContent {
-        LoquaraTheme { LoquaraUi(app, shouldDictate = false, onDictateHandled = {}) }
+        val settings by app.settings.settings.collectAsStateWithLifecycle()
+        LoquaraTheme(settings.theme) { LoquaraUi(app, shouldDictate = false, onDictateHandled = {}) }
     }.also { compose.waitUntil { app.notes.notes.value != null } }
 
     private fun text(id: Int, vararg values: Any) = compose.activity.getString(id, *values)
@@ -680,11 +683,35 @@ class ScreensTest(private val look: String) {
         picture("42-offer-keyboard-long")
     }
 
+    @Test
+    fun themeSettingAppliesImmediately() {
+        useApp()
+        addNotes()
+        show()
+        pass(500)
+        compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+        pass(800)
+        scrollTo(hasText(text(R.string.theme_android_title)))
+        app.settings.update { it.copy(theme = ThemeChoice.Light) }
+        pass(800)
+        picture("43-theme-light-settings")
+        app.settings.update { it.copy(theme = ThemeChoice.Dark) }
+        pass(800)
+        picture("44-theme-dark-settings")
+        compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
+        pass(800)
+        picture("45-theme-dark-notes")
+        app.settings.update { it.copy(theme = ThemeChoice.Light) }
+        pass(800)
+        picture("46-theme-light-notes")
+    }
+
     private var isPassword by mutableStateOf(false)
 
     private fun showKeyboard() {
         compose.setContent {
-            LoquaraTheme {
+            val settings by app.settings.settings.collectAsStateWithLifecycle()
+            LoquaraTheme(settings.theme) {
                 Box(Modifier.fillMaxSize().background(Theme.look.background)) {
                     Text(
                         text(R.string.anywhere_keyboard_try_field),
@@ -693,7 +720,7 @@ class ScreensTest(private val look: String) {
                         color = Theme.look.secondaryText
                     )
                     Box(Modifier.align(Alignment.BottomCenter)) {
-                        LoquaraTheme(isKeyboard = true) {
+                        LoquaraTheme(settings.theme, isKeyboard = true) {
                             Keyboard(app, isPassword, KeyboardActions({}, {}, {}, {}, {}, {}))
                         }
                     }

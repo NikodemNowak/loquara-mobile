@@ -147,4 +147,8 @@
     <string name="offer_not_now">Not now</string>
     <string name="offer_reading">Writing it down again</string>
     <string name="offer_done">Here is what you said</string>
+    <string name="theme_android_title">Theme</string>
+    <string name="theme_android_system">System</string>
+    <string name="theme_android_light">Light</string>
+    <string name="theme_android_dark">Dark</string>
 </resources>

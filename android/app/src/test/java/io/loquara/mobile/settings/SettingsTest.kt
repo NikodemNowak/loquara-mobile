@@ -55,7 +55,8 @@ class SettingsTest {
             copyNotes = false,
             onboarded = true,
             microphone = MicrophoneChoice.Headset,
-            style = TextStyle.Message
+            style = TextStyle.Message,
+            theme = ThemeChoice.Light
         )
         SettingsStore(file).update { changed }
         assertEquals(changed, SettingsStore(file).settings.value)
@@ -64,7 +65,7 @@ class SettingsTest {
     @Test
     fun `an older file keeps what it has`() {
         val old = Settings.fromJson("""{"languages": ["pl"], "copyNotes": false}""")
-        assertEquals(Settings(listOf("pl"), copyNotes = false), old)
+        assertEquals(Settings(listOf("pl"), copyNotes = false, theme = ThemeChoice.System), old)
     }
 
     @Test

@@ -160,14 +160,15 @@ fun SwitchRow(title: String, detail: String, isOn: Boolean, onChange: (Boolean) 
 @Composable
 fun <T> ChoiceRow(
     title: String,
-    detail: String,
+    detail: String? = null,
     choices: List<T>,
     name: @Composable (T) -> String,
     chosen: T,
+    modifier: Modifier = Modifier,
     onChoose: (T) -> Unit
 ) {
     var isOpen by remember { mutableStateOf(false) }
-    PageRow(title, detail = detail, onClick = { isOpen = true }) {
+    PageRow(title, modifier, detail = detail, onClick = { isOpen = true }) {
         Box {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Value(name(chosen))

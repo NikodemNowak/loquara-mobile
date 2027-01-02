@@ -192,5 +192,9 @@
   "offer_add_size": "Dodaj, {size}",
   "offer_not_now": "Nie teraz",
   "offer_reading": "Zapisuję jeszcze raz",
-  "offer_done": "Oto Twój tekst"
+  "offer_done": "Oto Twój tekst",
+  "theme_android_title": "Motyw",
+  "theme_android_system": "Systemowy",
+  "theme_android_light": "Jasny",
+  "theme_android_dark": "Ciemny"
 }

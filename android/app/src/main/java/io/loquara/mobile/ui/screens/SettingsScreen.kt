@@ -30,6 +30,7 @@ import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.notes.toMarkdown
 import io.loquara.mobile.settings.MicrophoneChoice
+import io.loquara.mobile.settings.ThemeChoice
 import io.loquara.mobile.ui.Navigator
 import io.loquara.mobile.ui.NoteActions
 import io.loquara.mobile.ui.Screen
@@ -89,7 +90,7 @@ fun SettingsScreen(app: LoquaraApp, navigator: Navigator, actions: NoteActions) 
                 onClick = { browse(context, PRIVACY) }
             )
         }
-        item { About(onIntroduction = app.introduction::restart) }
+        item { About(app, onIntroduction = app.introduction::restart) }
     }
 
     if (isConfirming) ConfirmDeletion(onClose = { isConfirming = false }, onDelete = actions::deleteAll)
@@ -120,12 +121,19 @@ private fun DictationSettings(app: LoquaraApp, navigator: Navigator) {
 }
 
 @Composable
-private fun About(onIntroduction: () -> Unit) {
+private fun About(app: LoquaraApp, onIntroduction: () -> Unit) {
     val context = LocalContext.current
+    val settings by app.settings.settings.collectAsStateWithLifecycle()
+    ChoiceRow(
+        stringResource(R.string.theme_android_title),
+        choices = ThemeChoice.entries,
+        name = { stringResource(it.title) },
+        chosen = settings.theme,
+        modifier = Modifier.padding(top = 32.dp)
+    ) { choice -> app.settings.update { it.copy(theme = choice) } }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         PageRow(
             stringResource(R.string.settings_app_language),
-            Modifier.padding(top = 32.dp),
             onClick = {
                 context.startActivity(
                     Intent(Settings.ACTION_APP_LOCALE_SETTINGS, "package:${context.packageName}".toUri())

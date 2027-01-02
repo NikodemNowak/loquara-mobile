@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.ui.LoquaraUi
 import io.loquara.mobile.ui.theme.LoquaraTheme
 
@@ -21,7 +22,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         shouldDictate = takeRequest()
         setContent {
-            LoquaraTheme {
+            val settings by app.settings.settings.collectAsStateWithLifecycle()
+            LoquaraTheme(settings.theme) {
                 LoquaraUi(app, shouldDictate, onDictateHandled = { shouldDictate = false })
             }
         }
