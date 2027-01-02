@@ -24,7 +24,7 @@ use crate::store::{self, StoreError};
 use crate::stream::Stream;
 
 /// Bumped whenever the C ABI changes.
-const API_VERSION: u32 = 3;
+const API_VERSION: u32 = 4;
 
 /// Results of `loquara_pack_download` and `loquara_pack_remove`.
 const OK: i32 = 0;
@@ -293,6 +293,30 @@ pub unsafe extern "C" fn loquara_transcribe(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn loquara_foreign_language(
+    handle: *const Handle,
+    samples: *const f32,
+    count: usize,
+    languages: *const c_char,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut c_char {
+    let (handle, samples) = unsafe { (handle.as_ref(), audio(samples, count)) };
+    let languages = unsafe { text(languages) }.unwrap_or_default();
+    let found = guard(|| {
+        let handle = handle.ok_or("the recognizer is closed")?;
+        handle.lock().foreign_language(samples, &lines(languages))
+    });
+    match found {
+        Ok(language) => into_c(language.unwrap_or_default().to_owned()),
+        Err(message) => {
+            unsafe { write_error(&message, err, err_len) };
+            ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn loquara_stream_start(
     handle: *const Handle,
     languages: *const c_char,
@@ -422,6 +446,7 @@ mod tests {
             assert_eq!(loquara_pack_remove(null, null, err, 64), FAILED);
             let text = loquara_transcribe(ptr::null(), ptr::null(), 0, null, null, err, 64);
             assert!(text.is_null());
+            assert!(loquara_foreign_language(ptr::null(), ptr::null(), 0, null, err, 64).is_null());
 
             loquara_stream_free(ptr::null_mut());
             assert!(loquara_stream_start(ptr::null(), null, null, err, 64).is_null());

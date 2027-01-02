@@ -112,6 +112,21 @@ char *loquara_transcribe(
     size_t err_len
 );
 
+/**
+ * Whether 16 kHz mono samples in [-1, 1] are in a language that is none of `languages` but could be added.
+ * Returns its code, or "" when that is not sure: with less than 3 seconds of speech, or when it is close to one of
+ * `languages`. NULL on failure, for example when the files for language detection are not there yet.
+ * Reads the whole recording; a minute of it is plenty.
+ */
+char *loquara_foreign_language(
+    const loquara_recognizer *recognizer,
+    const float *samples,
+    size_t count,
+    const char *languages,
+    char *err,
+    size_t err_len
+);
+
 /* ---- Recognition while somebody speaks ---------------------------------------------------- */
 
 /** A recording in progress. It works on a thread of its own and may outlive the recognizer. */
