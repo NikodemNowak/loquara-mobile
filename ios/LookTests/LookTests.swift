@@ -31,13 +31,15 @@ final class LookTests: XCTestCase {
         ]
         for (index, state) in states.enumerated() {
             launch(state, lang: lang)
-            wait(index == 0 ? 8 : 5)
+            wait(index == 0 ? 8 : 6)
             XCUIDevice.shared.press(.home)
             wait(3)
             snap("\(lang)-\(state)-1-island")
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
             wait(2.5)
             snap("\(lang)-\(state)-2-expanded")
+            let hasExpanded = springboard.staticTexts["Loquara"].exists
+            print("LOOK \(lang) \(state) expanded hasLoquara=\(hasExpanded)")
             XCUIDevice.shared.press(.home)
             wait(1)
             XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
@@ -48,8 +50,10 @@ final class LookTests: XCTestCase {
             let allow = NSPredicate(format: "label IN {'Pozwalaj', 'Zawsze pozwalaj', 'Allow', 'Always Allow'}")
             let button = springboard.buttons.matching(allow).firstMatch
             if button.exists { button.tap() }
-            wait(1.5)
+            wait(2)
             snap("\(lang)-\(state)-4-locked")
+            let hasLocked = springboard.staticTexts["Loquara"].exists
+            print("LOOK \(lang) \(state) locked hasLoquara=\(hasLocked)")
             XCUIDevice.shared.press(.home)
             springboard.swipeUp()
             wait(1.5)

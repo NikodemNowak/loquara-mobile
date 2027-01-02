@@ -181,10 +181,11 @@
                 default: .init(stage: .recording)
                 }
             do {
-                _ = try Activity.request(
+                let activity = try Activity.request(
                     attributes: DictationActivity(startedAt: .now),
                     content: ActivityContent(state: content, staleDate: nil)
                 )
+                print("Demo activity requested for \(name): \(activity.id) state=\(activity.activityState)")
             } catch {
                 print("Demo activity request failed for \(name): \(error)")
             }

@@ -96,8 +96,8 @@ private struct Headline: View {
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
         case .done: localized(state.isCopied ? "record_copied" : "record_finish")
-        case .foreignDone: isNarrow ? "Loquara" : localized(state.isCopied ? "notes_copied" : "foreign_done")
-        case .failed, .discarded, .foreignAsk, .foreignDownloading, .foreignResume, .foreignReading, .foreignFailed:
+        case .failed, .discarded, .foreignAsk, .foreignDownloading, .foreignResume, .foreignReading,
+            .foreignDone, .foreignFailed:
             "Loquara"
         }
     }
@@ -152,10 +152,14 @@ private struct Details: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20)
                     HStack(spacing: 10) {
-                        Button(localized("foreign_not_now"), intent: DeclineForeignLanguageIntent())
-                            .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
-                        Button(state.addLabel, intent: AddForeignLanguageIntent())
-                            .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                        Button(intent: DeclineForeignLanguageIntent()) {
+                            Text(localized("foreign_not_now"))
+                        }
+                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
+                        Button(intent: AddForeignLanguageIntent()) {
+                            Text(state.addLabel)
+                        }
+                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
                     }
                     .padding(.horizontal, margin)
                 }
@@ -206,9 +210,11 @@ private struct Details: View {
                             .privacySensitive()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(localized(state.isCopied ? "notes_copied" : "common_copy"), intent: CopyForeignTextIntent())
-                        .buttonStyle(ActionStyle(isMain: !state.isCopied, height: buttonHeight))
-                        .frame(width: 112)
+                    Button(intent: CopyForeignTextIntent()) {
+                        Text(localized(state.isCopied ? "notes_copied" : "common_copy"))
+                    }
+                    .buttonStyle(ActionStyle(isMain: !state.isCopied, height: buttonHeight))
+                    .frame(width: 112)
                 }
                 .padding(.horizontal, 20)
             case .foreignFailed:
