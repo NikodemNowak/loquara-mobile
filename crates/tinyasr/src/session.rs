@@ -430,9 +430,10 @@ impl<'m> Session<'m> {
         // the left context's own words are dropped
         let o0 = self.open0 as f64 / SR as f64 - 0.02;
         let prev_first = prev.first();
+        let has_pnc = self.pnc().is_some();
         let mut open = Vec::new();
         for w in all {
-            if keep_open_word(&w, o0, &self.last_frozen, prev_first) {
+            if keep_open_word(&w, o0, &self.last_frozen, prev_first, has_pnc) {
                 open.push(w);
             } else {
                 open.extend(since(vec![w], o0));
@@ -956,12 +957,17 @@ pub(crate) fn close(w: &str, finished: bool, lang: &crate::model::LangInfo) -> S
     if finished { crate::compat::cat_char(base, end_mark(lang)) } else { crate::compat::cat2(base, "...") }
 }
 
-fn keep_open_word(w: &W, cut: f64, last_frozen: &[(f64, String)], prev_first: Option<&W>) -> bool {
+/// Whether a word of a re-decode that starts just before the cut belongs to the open region. Models with embedded
+/// punctuation are stricter (upstream's rule); the others keep theirs, so their texts do not change.
+fn keep_open_word(w: &W, cut: f64, last_frozen: &[(f64, String)], prev_first: Option<&W>, has_pnc: bool) -> bool {
     if w.t >= cut {
         return true;
     }
     if last_frozen.iter().any(|(_, f)| *f == norm(&w.w)) {
         return false;
+    }
+    if !has_pnc {
+        return w.t >= cut - CUT_SKEW;
     }
     if prev_first.is_some_and(|p| norm(&p.w) == norm(&w.w) && (p.t - w.t).abs() < 0.35) && w.t >= cut - CUT_SKEW {
         return true;
@@ -1071,25 +1077,25 @@ mod tests {
     #[test]
     fn keeps_first_word_slightly_before_sentence_cut() {
         let frozen = vec![(5.0, norm("sentence."))];
-        assert!(keep_open_word(&sample_word("Am", 5.08), 5.10, &frozen, None));
-        assert!(keep_open_word(&sample_word("Am", 4.95), 5.10, &frozen, Some(&sample_word("Am", 5.12))));
-        assert!(keep_open_word(&sample_word("next", 5.10), 5.10, &frozen, None));
-        assert!(!keep_open_word(&sample_word("old", 4.80), 5.10, &frozen, None));
+        assert!(keep_open_word(&sample_word("Am", 5.08), 5.10, &frozen, None, true));
+        assert!(keep_open_word(&sample_word("Am", 4.95), 5.10, &frozen, Some(&sample_word("Am", 5.12)), true));
+        assert!(keep_open_word(&sample_word("next", 5.10), 5.10, &frozen, None, true));
+        assert!(!keep_open_word(&sample_word("old", 4.80), 5.10, &frozen, None, true));
     }
 
     #[test]
     fn does_not_reintroduce_recent_frozen_word() {
         let frozen = vec![(5.0, norm("Am"))];
-        assert!(!keep_open_word(&sample_word("Am", 5.08), 5.10, &frozen, None));
+        assert!(!keep_open_word(&sample_word("Am", 5.08), 5.10, &frozen, None, true));
     }
 
     #[test]
     fn drops_left_context_misrecognition_before_sentence_cut() {
         let frozen = vec![(15.24, norm("me")), (15.28, norm("be")), (15.60, norm("direct."))];
         let prev = sample_word("We", 16.36);
-        assert!(!keep_open_word(&sample_word("Right,", 15.84), 15.94, &frozen, Some(&prev)));
-        assert!(!keep_open_word(&sample_word("Correct.", 15.84), 15.94, &frozen, Some(&prev)));
-        assert!(keep_open_word(&sample_word("We", 16.32), 15.94, &frozen, Some(&prev)));
+        assert!(!keep_open_word(&sample_word("Right,", 15.84), 15.94, &frozen, Some(&prev), true));
+        assert!(!keep_open_word(&sample_word("Correct.", 15.84), 15.94, &frozen, Some(&prev), true));
+        assert!(keep_open_word(&sample_word("We", 16.32), 15.94, &frozen, Some(&prev), true));
     }
 
     #[test]
