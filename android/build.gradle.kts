@@ -1,7 +1,7 @@
 plugins {
-    id("com.android.application") version "8.9.1" apply false
-    id("org.jetbrains.kotlin.android") version "2.1.20" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
-    id("io.github.takahirom.roborazzi") version "1.43.1" apply false
-    id("org.jlleitschuh.gradle.ktlint") version "12.2.0" apply false
+    id("com.android.application") version "9.5.3" apply false
+    id("org.jetbrains.kotlin.android") version "2.5.0" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
+    id("io.github.takahirom.roborazzi") version "1.84.0" apply false
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1" apply false
 }
