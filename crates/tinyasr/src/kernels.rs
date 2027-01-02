@@ -554,7 +554,7 @@ mod four {
     use core::arch::aarch64::*;
 
     /// Vectors in lockstep, to fill the time a fused multiply-add waits for the one before.
-    pub const LANES: usize = 6;
+    pub const LANES: usize = 4;
     pub type V<const W: usize> = [float32x4_t; W];
 
     /// For the tables of `horner`.
