@@ -34,13 +34,13 @@ fn main() {
             run(&rec, &clips[0].1, mode, lang);
             #[cfg(prof)]
             (tinyasr::prof::take(), tinyasr::prof::shapes());
-            let (t, c) = (Instant::now(), cpu());
+            let (t, c, f) = (Instant::now(), cpu(), faults());
             for (_, s) in &clips {
                 run(&rec, s, mode, lang);
             }
             let (wall, cpu) = (t.elapsed().as_secs_f64(), cpu() - c);
             let audio: usize = clips.iter().map(|c| c.1.len()).sum();
-            println!("time wall={wall:.4} cpu={cpu:.4} audio={:.2} clock={:.3} peak={:.1}", audio as f64 / 16e3, clock(), peak());
+            println!("time wall={wall:.4} cpu={cpu:.4} audio={:.2} clock={:.3} peak={:.1} faults={}", audio as f64 / 16e3, clock(), peak(), faults() - f);
             #[cfg(prof)]
             if what == "profile" {
                 profile(wall);
@@ -221,6 +221,14 @@ fn cpu() -> f64 {
     }
     #[cfg(not(unix))]
     0.0
+}
+
+/// Pages mapped.
+fn faults() -> i64 {
+    #[cfg(unix)]
+    return usage()[8];
+    #[cfg(not(unix))]
+    0
 }
 
 /// The largest resident size, MB.
