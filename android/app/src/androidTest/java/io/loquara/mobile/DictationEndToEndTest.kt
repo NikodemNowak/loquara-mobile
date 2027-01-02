@@ -11,6 +11,7 @@ import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.Phase
 import java.io.File
 import org.junit.After
@@ -172,8 +173,26 @@ class DictationEndToEndTest {
         // Wait for Compose layout/fade to settle while keeping the system clipboard preview in view if present.
         Thread.sleep(600)
         picture("foreign-offer")
-        no!!.click()
-        waitUntil { app.dictation.state.value.offer == null }
+        notificationPicture("foreign-notification")
+
+        // From the question to the corrected note, with the real download and the real model.
+        device.findObject(By.text(context.getString(R.string.foreign_yes))).click()
+        waitUntil { app.dictation.state.value.offer?.step !is OfferStep.Asking }
+        picture("foreign-working")
+        waitUntil(DOWNLOAD_MS) { app.dictation.state.value.offer?.step is OfferStep.Done }
+        assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.common_copy))), WAIT_MS))
+        Thread.sleep(600)
+        picture("foreign-done")
+        notificationPicture("foreign-done-notification")
+        assertEquals("de", newest().language)
+    }
+
+    private fun notificationPicture(name: String) {
+        shell("cmd statusbar expand-notifications")
+        Thread.sleep(1_500)
+        picture(name)
+        shell("cmd statusbar collapse")
+        Thread.sleep(1_000)
     }
 
     private fun speakConcatenated(first: String, second: String, silenceSeconds: Int) {
