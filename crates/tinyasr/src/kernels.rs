@@ -547,13 +547,13 @@ pub fn ln(x: f32) -> f32 {
     e as f32 * core::f32::consts::LN_2 + s * p
 }
 
-/// What the aarch64 functions below share: W vectors at a time, in lockstep.
+/// What the aarch64 functions below share: 4 vectors at a time.
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code, clippy::approx_constant)]
 mod four {
     use core::arch::aarch64::*;
 
-    pub type V<const W: usize> = [float32x4_t; W];
+    pub type V4 = [float32x4_t; 4];
 
     /// For the tables of `horner`.
     pub const fn constant(v: f32) -> float32x4_t {
@@ -568,8 +568,8 @@ mod four {
     }
 
     #[inline(always)]
-    pub fn each<const W: usize>(f: impl Fn(usize) -> float32x4_t) -> V<W> {
-        core::array::from_fn(f)
+    pub fn each(f: impl Fn(usize) -> float32x4_t) -> V4 {
+        [f(0), f(1), f(2), f(3)]
     }
 
     /// A constant for a fused multiply-add, which overwrites it: read from memory every time, as a load takes none of the
@@ -584,8 +584,8 @@ mod four {
 
     /// (top x + c[0]) x + c[1] .., fused.
     #[inline(always)]
-    pub fn horner<const W: usize, const N: usize>(x: V<W>, top: f32, c: &[float32x4_t; N]) -> V<W> {
-        let mut p = [splat(top); W];
+    pub fn horner<const N: usize>(x: V4, top: f32, c: &[float32x4_t; N]) -> V4 {
+        let mut p = [splat(top); 4];
         for c in c {
             // SAFETY: NEON is mandatory on aarch64.
             p = each(|l| unsafe { vfmaq_f32(again(c), p[l], x[l]) });
@@ -596,37 +596,36 @@ mod four {
     /// 2^t for t in -126..=126: a polynomial of the fraction, and the integer part added to its exponent (the polynomial is
     /// in 1..2, so this is the product with 2^i, exactly).
     #[inline(always)]
-    pub fn exp2<const W: usize>(t: V<W>) -> V<W> {
+    pub fn exp2(t: V4) -> V4 {
         static C: [float32x4_t; 5] = [constant(0.009_618_129), constant(0.055_504_11), constant(0.240_226_5), constant(0.693_147_2), constant(1.0)];
         // SAFETY: NEON is mandatory on aarch64.
         unsafe {
-            let i: V<W> = each(|l| vrndmq_f32(t[l]));
-            let p = horner::<W, 5>(each(|l| vsubq_f32(t[l], i[l])), 0.001_333_355, &C);
+            let i = each(|l| vrndmq_f32(t[l]));
+            let p = horner(each(|l| vsubq_f32(t[l], i[l])), 0.001_333_355, &C);
             each(|l| vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(p[l]), vcvtq_n_s32_f32::<23>(i[l]))))
         }
     }
 
-    /// `f` of every W vectors of values of x, in place; how many values that was.
+    /// `f` of every 16 values of x, in place; how many values that was.
     #[inline(always)]
-    pub fn map<const W: usize>(x: &mut [f32], f: impl Fn(V<W>) -> V<W>) -> usize {
-        let n = x.len() / (4 * W) * 4 * W;
-        for c in x[..n].chunks_exact_mut(4 * W) {
+    pub fn map(x: &mut [f32], f: impl Fn(V4) -> V4) -> usize {
+        let (chunks, _) = x.as_chunks_mut::<16>();
+        for c in &mut *chunks {
             let p = c.as_mut_ptr();
-            // SAFETY: the 4 W floats of the chunk; NEON is mandatory on aarch64.
+            // SAFETY: the 16 floats of the chunk; NEON is mandatory on aarch64.
             unsafe {
                 let y = f(each(|l| vld1q_f32(p.add(4 * l))));
-                for l in 0..W {
+                for l in 0..4 {
                     vst1q_f32(p.add(4 * l), y[l]);
                 }
             }
         }
-        n
+        chunks.len() * 16
     }
 }
 
 /// Shared NEON core for `swoosh` (`a=1, b=1`) and `swash` (`a=0.25, b=4, shift=1, c=0.07831542`),
-/// processing 32, then 16 values (8 vectors in lockstep: all a CPU with two pipes can have in flight, and one with four needs
-/// to look less far ahead) at a time; trailing `< 16` values use scalar fallback.
+/// processing 16 values (4 vectors in lockstep) at a time; trailing `< 16` values use scalar fallback.
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code, clippy::approx_constant)]
 fn swoosh_affine4(x: &mut [f32], a: f32, b: f32, shift: f32, c: f32) {
@@ -635,20 +634,14 @@ fn swoosh_affine4(x: &mut [f32], a: f32, b: f32, shift: f32, c: f32) {
     static C: [float32x4_t; 7] = [constant(0.036_084_52), constant(-0.095_322_49), constant(0.167_647_85), constant(-0.240_730_76), constant(0.331_798_26), constant(-0.499_874_06), constant(0.999_996_4)];
     let (v_a, v_b, v_nshift, v_nc) = (splat(a), splat(b), splat(-shift), splat(-c));
     let (v_008, v_zero, v_nlog2e, v_n126) = (splat(0.08), splat(0.0), splat(-core::f32::consts::LOG2_E), splat(-126.0));
-    macro_rules! go {
-        ($w:literal, $x:expr) => {
-            // SAFETY: NEON is mandatory on aarch64.
-            four::map::<$w>($x, |v| unsafe {
-                let y: four::V<$w> = each(|l| vfmaq_f32(again(&v_nshift), v[l], v_b));
-                let e = four::exp2::<$w>(each(|l| vmaxq_f32(vmulq_f32(vabsq_f32(y[l]), v_nlog2e), v_n126)));
-                let q = four::horner(e, -0.006_452_612_6, &C);
-                let sp: four::V<$w> = each(|l| vfmaq_f32(vmaxq_f32(y[l], v_zero), e[l], q[l]));
-                each(|l| vfmsq_f32(vfmaq_f32(again(&v_nc), v_a, sp[l]), v_008, v[l]))
-            })
-        };
-    }
-    let n32 = go!(8, x);
-    let n16 = n32 + go!(4, &mut x[n32..]);
+    // SAFETY: NEON is mandatory on aarch64.
+    let n16 = four::map(x, |v| unsafe {
+        let y = each(|l| vfmaq_f32(again(&v_nshift), v[l], v_b));
+        let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vabsq_f32(y[l]), v_nlog2e), v_n126)));
+        let q = four::horner(e, -0.006_452_612_6, &C);
+        let sp = each(|l| vfmaq_f32(vmaxq_f32(y[l], v_zero), e[l], q[l]));
+        each(|l| vfmsq_f32(vfmaq_f32(again(&v_nc), v_a, sp[l]), v_008, v[l]))
+    });
     for v in &mut x[n16..] {
         let y = b * *v - shift;
         let sp = y.max(0.0) + ln(1.0 + exp(-y.abs()));
@@ -720,8 +713,8 @@ fn logistic_neon(x: &mut [f32], mul_x: bool) {
     use four::{each, splat};
     let (v_nlog2e, v_126, v_n126, v_one) = (splat(-core::f32::consts::LOG2_E), splat(126.0), splat(-126.0), splat(1.0));
     // SAFETY: NEON is mandatory on aarch64.
-    let n16 = four::map::<4>(x, |v| unsafe {
-        let e = four::exp2::<4>(each(|l| vmaxq_f32(vminq_f32(vmulq_f32(v[l], v_nlog2e), v_126), v_n126)));
+    let n16 = four::map(x, |v| unsafe {
+        let e = four::exp2(each(|l| vmaxq_f32(vminq_f32(vmulq_f32(v[l], v_nlog2e), v_126), v_n126)));
         each(|l| vdivq_f32(if mul_x { v[l] } else { v_one }, vaddq_f32(v_one, e[l])))
     });
     for v in &mut x[n16..] {
@@ -793,7 +786,7 @@ pub fn dec_conv_g4(w: &[f32], rows: &[f32], d: usize, k1: usize, out: &mut [f32]
     }
 }
 
-/// In-place softmax over `x`, vectorized on aarch64 (8 vectors in lockstep).
+/// In-place softmax over `x`, vectorized on aarch64 (4 vectors in lockstep).
 pub fn softmax_inplace(x: &mut [f32]) {
     crate::prof::prof!("softmax");
     if x.is_empty() {
@@ -831,22 +824,14 @@ pub fn softmax_inplace(x: &mut [f32]) {
         let (v_max, v_log2e, v_n126) = (vdupq_n_f32(max), vdupq_n_f32(core::f32::consts::LOG2_E), vdupq_n_f32(-126.0));
         let mut s = [vdupq_n_f32(0.0); 4];
         p = ptr;
-        macro_rules! exp {
-            ($w:literal) => {
-                let t: four::V<$w> = four::each(|l| vmaxq_f32(vmulq_f32(vsubq_f32(vld1q_f32(p.add(4 * l)), v_max), v_log2e), v_n126));
-                let e = four::exp2(t);
-                for l in 0..$w {
-                    vst1q_f32(p.add(4 * l), e[l]);
-                    s[l % 4] = vaddq_f32(s[l % 4], e[l]);
-                }
-                p = p.add(4 * $w);
-            };
-        }
-        while end16.offset_from(p) >= 32 {
-            exp!(8);
-        }
-        if p < end16 {
-            exp!(4);
+        while p < end16 {
+            let t = four::each(|l| vmaxq_f32(vmulq_f32(vsubq_f32(vld1q_f32(p.add(4 * l)), v_max), v_log2e), v_n126));
+            let e = four::exp2(t);
+            for l in 0..4 {
+                vst1q_f32(p.add(4 * l), e[l]);
+                s[l] = vaddq_f32(s[l], e[l]);
+            }
+            p = p.add(16);
         }
         let mut sum = vaddvq_f32(vaddq_f32(vaddq_f32(s[0], s[1]), vaddq_f32(s[2], s[3])));
         for v in &mut x[n16..] {
@@ -907,15 +892,15 @@ pub fn gelu_inplace(x: &mut [f32]) {
         static C: [float32x4_t; 4] = [constant(-1.453_152), constant(1.421_413_7), constant(-0.284_496_74), constant(0.254_829_6)];
         let (v_inv_sqrt2, v_p, v_one, v_half) = (splat(core::f32::consts::FRAC_1_SQRT_2), splat(0.327_591_1), splat(1.0), splat(0.5));
         let (v_nlog2e, v_n126, v_sign) = (splat(-core::f32::consts::LOG2_E), splat(-126.0), vdupq_n_u32(0x8000_0000));
-        let n16 = four::map::<4>(x, |x| {
-            let z: four::V<4> = each(|l| vmulq_f32(x[l], v_inv_sqrt2));
-            let t: four::V<4> = each(|l| vdivq_f32(v_one, vfmaq_f32(again(&v_one), v_p, vabsq_f32(z[l]))));
+        let n16 = four::map(x, |x| {
+            let z = each(|l| vmulq_f32(x[l], v_inv_sqrt2));
+            let t = each(|l| vdivq_f32(v_one, vfmaq_f32(again(&v_one), v_p, vabsq_f32(z[l]))));
             // exp(-z^2)
-            let e = four::exp2::<4>(each(|l| vmaxq_f32(vmulq_f32(vmulq_f32(z[l], z[l]), v_nlog2e), v_n126)));
+            let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vmulq_f32(z[l], z[l]), v_nlog2e), v_n126)));
             let q = four::horner(t, 1.061_405_4, &C);
-            let erf: four::V<4> = each(|l| vfmsq_f32(again(&v_one), vmulq_f32(t[l], q[l]), e[l]));
+            let erf = each(|l| vfmsq_f32(again(&v_one), vmulq_f32(t[l], q[l]), e[l]));
             // copysign(erf, z) via sign bit of z
-            let s: four::V<4> = each(|l| vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf[l]), vandq_u32(vreinterpretq_u32_f32(z[l]), v_sign))));
+            let s = each(|l| vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf[l]), vandq_u32(vreinterpretq_u32_f32(z[l]), v_sign))));
             each(|l| vmulq_f32(vmulq_f32(v_half, x[l]), vaddq_f32(v_one, s[l])))
         });
         for v in &mut x[n16..] {
@@ -2276,7 +2261,7 @@ pub fn pack_rows(a: &[f32], m: usize, k: usize, g: usize) -> (Vec<i8>, Vec<f32>)
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 #[allow(unsafe_code)]
-fn codes(x: four::V<4>, inv: four::V<4>) -> core::arch::aarch64::int8x16_t {
+fn codes(x: four::V4, inv: four::V4) -> core::arch::aarch64::int8x16_t {
     use core::arch::aarch64::*;
     // SAFETY: NEON is mandatory on aarch64.
     unsafe {
@@ -2568,6 +2553,12 @@ mod neon {
     const SMALL: usize = 256;
     const START: f32 = 12_582_912.0;
 
+    #[inline(always)]
+    fn zero() -> float32x4_t {
+        // SAFETY: NEON is mandatory on aarch64.
+        unsafe { vdupq_n_f32(0.0) }
+    }
+
     /// Where the sums of a group of g start.
     fn starts(g: usize) -> &'static [f32; 8] {
         if g <= SMALL { &[START; 8] } else { &[0.0; 8] }
@@ -2825,9 +2816,9 @@ mod neon {
         ($name:ident $pairs:literal $weights:ident $size:ident $(($r:literal $a:ident $s:ident $an:literal $sn:literal $x:literal $p:literal $i0:literal $i1:literal $i2:literal $i3:literal $f0:literal $f1:literal $f2:literal $f3:literal $at:literal $at2:literal))*) => {
             #[target_feature(enable = "i8mm")]
             unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 4]; $pairs] {
-                let mut f = [[[0f32; 4]; 4]; $pairs];
+                let mut f = [[zero(); 4]; $pairs];
                 // SAFETY: reads the caller's (`panel_mm`) row pairs, their scales, a panel and its scales, ng > 0 groups of
-                // g > 0; writes f, which is as many vectors.
+                // g > 0; writes f.
                 unsafe {
                     core::arch::asm!(
                         $(concat!("movi v", $f0, ".2d, #0\nmovi v", $f1, ".2d, #0\nmovi v", $f2, ".2d, #0\nmovi v", $f3, ".2d, #0"),)*
@@ -2855,8 +2846,8 @@ mod neon {
                         out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _,
                         options(nostack)
                     );
-                    f.map(|f| f.map(|f| vld1q_f32(f.as_ptr())))
                 }
+                f
             }
         };
     }
@@ -3014,9 +3005,9 @@ mod neon {
         ($name:ident $rows:literal $weights:ident $size:ident $(($r:literal $a:ident $s:ident $x:literal $i0:literal $i1:literal $at:literal))*) => {
             #[target_feature(enable = "dotprod")]
             unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 2]; $rows] {
-                let mut f = [[[0f32; 4]; 2]; $rows];
+                let mut f = [[zero(); 2]; $rows];
                 // SAFETY: reads the caller's (`panel4`) rows, their scales, a panel and its scales, ng > 0 groups of g > 0;
-                // writes f, which is as many vectors.
+                // writes f.
                 unsafe {
                     core::arch::asm!(
                         "2:",
@@ -3049,8 +3040,8 @@ mod neon {
                         out("v24") _, out("v25") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
                         options(nostack)
                     );
-                    f.map(|f| f.map(|f| vld1q_f32(f.as_ptr())))
                 }
+                f
             }
         };
     }
@@ -4410,6 +4401,31 @@ impl Panels for QuantF {
     }
 }
 
+/// One group (at most 64 k) of a panel of weights that are activations: `cols` outputs' values `x` as int8, in the order of
+/// `place`, and their scales.
+fn attn_group<'a>(lay: Lay, cols: usize, x: impl Fn(usize) -> &'a [f32], w: &mut [u8], s: &mut [f32]) {
+    let mut q = [[0i8; 64]; 8];
+    for o in 0..cols {
+        let x = x(o);
+        let max = absmax(x);
+        let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+        s[o] = max / 127.0;
+        for (x, q) in x.chunks_exact(8).zip(q[o].chunks_exact_mut(8)) {
+            quant8(x, inv, q);
+        }
+    }
+    // U codes of every output in turn
+    fn weave<const U: usize>(q: &[[i8; 64]; 8], w: &mut [u8]) {
+        for (i, w) in w.chunks_exact_mut(8 * U).enumerate() {
+            for (w, q) in w.chunks_exact_mut(U).zip(q) {
+                let (w, q): (&mut [u8; U], &[i8; U]) = (w.try_into().unwrap(), q[i * U..(i + 1) * U].try_into().unwrap());
+                *w = q.map(|q| q as u8);
+            }
+        }
+    }
+    if lay == Lay::Dot4 { weave::<4>(&q, w) } else { weave::<8>(&q, w) }
+}
+
 /// Dynamic INT8 attention Q * K^T (rows x dh) * (tk x dh)^T -> (rows x tk) on integer paths (aarch64 dotprod/i8mm),
 /// falling back to f32 `Packed` GEMM elsewhere.
 pub fn gemm_attn_qk(q: &[f32], rows: usize, k: &[f32], tk: usize, dh: usize, k_stride: usize, col0: usize) -> Vec<f32> {
@@ -4425,36 +4441,12 @@ pub fn gemm_attn_qk(q: &[f32], rows: usize, k: &[f32], tk: usize, dh: usize, k_s
         let np = tk.div_ceil(wd);
         let mut w = vec![0u8; np * pb];
         let mut s = crate::pool::zeros(np * ng * wd);
-        let mut qrow = [0i8; 64];
-        for j in 0..tk {
-            let (jp, o) = (j / wd, j % wd);
-            let src = &k[j * k_stride + col0..j * k_stride + col0 + dh];
-            let dst_p = &mut w[jp * pb..(jp + 1) * pb];
+        for jp in 0..np {
+            let cols = wd.min(tk - jp * wd);
             for c in 0..ng {
-                let x = &src[c * group..(c + 1) * group];
-                let max = absmax(x);
-                let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
-                s[(jp * ng + c) * wd + o] = max / 127.0;
-                for st in 0..group / 8 {
-                    quant8(&x[st * 8..st * 8 + 8], inv, &mut qrow[st * 8..st * 8 + 8]);
-                }
-                if lay == Lay::Dot4 {
-                    for kk4 in 0..group / 4 {
-                        let kk = c * group + kk4 * 4;
-                        let off = (kk / 4) * 32 + (o / 4) * 16 + (o % 4) * 4;
-                        for l in 0..4 {
-                            dst_p[off + l] = qrow[kk4 * 4 + l] as u8;
-                        }
-                    }
-                } else {
-                    for kk8 in 0..group / 8 {
-                        let kk = c * group + kk8 * 8;
-                        let off = (o / 2) * 16 + (o % 2) * 8 + (kk / 8) * 64;
-                        for l in 0..8 {
-                            dst_p[off + l] = qrow[kk8 * 8 + l] as u8;
-                        }
-                    }
-                }
+                let at = jp * ng + c;
+                let x = |o: usize| &k[(jp * wd + o) * k_stride + col0 + c * group..][..group];
+                attn_group(lay, cols, x, &mut w[at * group * wd..][..group * wd], &mut s[at * wd..][..wd]);
             }
         }
         let qk = Quant {
@@ -4494,11 +4486,9 @@ pub fn gemm_attn_wv(att: &[f32], rows: usize, tk: usize, v: &[f32], dh: usize, v
         let mut s = crate::pool::zeros(np * ng * wd);
         // Process 8 output columns (1 full panel) per group of 64 time steps to read V with sequential 8-float loads.
         let mut tile = [[0f32; G]; 8];
-        let mut qbuf = [0i8; G];
         for jp in 0..np {
             let j0 = jp * wd;
             let cols = wd.min(dh - j0);
-            let dst_p = &mut w[jp * pb..(jp + 1) * pb];
             for c in 0..ng {
                 let t0 = c * G;
                 let t1 = (t0 + G).min(tk);
@@ -4514,31 +4504,8 @@ pub fn gemm_attn_wv(att: &[f32], rows: usize, tk: usize, v: &[f32], dh: usize, v
                         tile[o][len..G].fill(0.0);
                     }
                 }
-                for o in 0..cols {
-                    let max = absmax(&tile[o]);
-                    let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
-                    s[(jp * ng + c) * wd + o] = max / 127.0;
-                    for st in 0..G / 8 {
-                        quant8(&tile[o][st * 8..st * 8 + 8], inv, &mut qbuf[st * 8..st * 8 + 8]);
-                    }
-                    if lay == Lay::Dot4 {
-                        for kk4 in 0..G / 4 {
-                            let kk = t0 + kk4 * 4;
-                            let off = (kk / 4) * 32 + (o / 4) * 16 + (o % 4) * 4;
-                            for l in 0..4 {
-                                dst_p[off + l] = qbuf[kk4 * 4 + l] as u8;
-                            }
-                        }
-                    } else {
-                        for kk8 in 0..G / 8 {
-                            let kk = t0 + kk8 * 8;
-                            let off = (o / 2) * 16 + (o % 2) * 8 + (kk / 8) * 64;
-                            for l in 0..8 {
-                                dst_p[off + l] = qbuf[kk8 * 8 + l] as u8;
-                            }
-                        }
-                    }
-                }
+                let at = jp * ng + c;
+                attn_group(lay, cols, |o| &tile[o], &mut w[at * G * wd..][..G * wd], &mut s[at * wd..][..wd]);
             }
         }
         let vm = Quant {

@@ -722,9 +722,7 @@ impl AttnWeights {
                     }
                 });
                 for (r, &m) in row.iter_mut().zip(masked) {
-                    if m {
-                        *r = -1000.0;
-                    }
+                    *r = if m { -1000.0 } else { *r }; // always written: no branch a key
                 }
                 crate::kernels::softmax_inplace(row);
             }
