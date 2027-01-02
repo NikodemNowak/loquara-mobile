@@ -31,7 +31,7 @@ impl Transcript {
 /// Less speech than this does not tell a language that nobody chose.
 const FOREIGN_SPEECH: usize = 3 * 16_000;
 /// How sure its detection has to be: a question about a language that nobody spoke is worse than none.
-const FOREIGN_SURE: f32 = 0.9;
+const FOREIGN_SURE: f32 = 0.85;
 
 pub(crate) struct Engine {
     pack: &'static ModelPack,
