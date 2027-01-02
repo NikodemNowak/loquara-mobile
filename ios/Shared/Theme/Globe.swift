@@ -78,7 +78,8 @@ struct TurningGlobe: View {
 private struct GlobeDrawing: Hashable {
     /// Room for the colours outside the circle, as a part of the size.
     static let padding: CGFloat = 0.22
-    private static let cache = NSCache<NSString, CGImage>()
+    // NSCache is safe from any thread.
+    nonisolated(unsafe) private static let cache = NSCache<NSString, CGImage>()
     private static let copies = 24
     private static let steps = 72
 
