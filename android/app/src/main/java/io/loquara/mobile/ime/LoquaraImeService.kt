@@ -2,6 +2,7 @@ package io.loquara.mobile.ime
 
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.inputmethodservice.InputMethodService
@@ -13,6 +14,7 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +71,8 @@ class LoquaraImeService :
         registry.currentState = Lifecycle.State.CREATED
         lastOrientation = resources.configuration.orientation
         lastDefaultIme = readDefaultIme()
+        // In case the process began after the switch.
+        app.keyboards.look()
         shouldAutoStart = true
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
@@ -106,6 +110,7 @@ class LoquaraImeService :
                             onKey = ::sendDownUpKeyEvents,
                             onEnter = ::enter,
                             onSwitchKeyboard = ::switchKeyboard,
+                            onChooseKeyboard = ::chooseKeyboard,
                             canReplace = ::canReplace,
                             onReplace = ::replace
                         )
@@ -152,6 +157,7 @@ class LoquaraImeService :
         if (!isMe(lastDefaultIme) && isMe(id)) shouldAutoStart = true
         if (!isMe(id)) shouldAutoStart = false
         lastDefaultIme = id
+        app.keyboards.note(id)
     }
 
     private fun readDefaultIme(): String? =
@@ -248,10 +254,39 @@ class LoquaraImeService :
         if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
     }
 
+    /** Back to the keyboard the user came from, the same one with every tap. */
     private fun switchKeyboard() {
-        val switched = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && switchToPreviousInputMethod()
-        if (!switched) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+        val manager = getSystemService(InputMethodManager::class.java)
+        val others = manager.enabledInputMethodList.filter { it.packageName != packageName }.map { it.asOther() }
+        for (step in keyboardSteps(app.keyboards.previous, others)) {
+            when (step) {
+                is KeyboardStep.To -> return switchTo(step.id)
+                KeyboardStep.Previous -> if (switchToPrevious()) return
+                KeyboardStep.Picker -> manager.showInputMethodPicker()
+            }
+        }
     }
+
+    private fun InputMethodInfo.asOther() = OtherKeyboard(
+        id,
+        isSystem = serviceInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+        isForTyping = (0 until subtypeCount).any { getSubtypeAt(it).mode == "keyboard" }
+    )
+
+    @Suppress("DEPRECATION")
+    private fun switchTo(id: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return switchInputMethod(id)
+        getSystemService(InputMethodManager::class.java).setInputMethod(window.window!!.attributes.token, id)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun switchToPrevious(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return switchToPreviousInputMethod()
+        val manager = getSystemService(InputMethodManager::class.java)
+        return manager.switchToLastInputMethod(window.window!!.attributes.token)
+    }
+
+    private fun chooseKeyboard() = getSystemService(InputMethodManager::class.java).showInputMethodPicker()
 
     private fun isPasswordField(field: EditorInfo?): Boolean {
         val type = field?.inputType ?: return false

@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ class KeyboardActions(
     val onKey: (Int) -> Unit,
     val onEnter: () -> Unit,
     val onSwitchKeyboard: () -> Unit,
+    val onChooseKeyboard: () -> Unit = {},
     /** Whether what was dictated still stands before the cursor, so that a better text can take its place. */
     val canReplace: (original: String) -> Boolean = { false },
     val onReplace: (original: String, text: String) -> Unit = { _, _ -> }
@@ -101,7 +103,12 @@ fun Keyboard(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions) {
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp).height(48.dp),
             Arrangement.spacedBy(6.dp)
         ) {
-            IconKey(Icons.Outlined.Keyboard, R.string.keyboard_switch, actions.onSwitchKeyboard)
+            IconKey(
+                Icons.Outlined.Keyboard,
+                R.string.keyboard_switch,
+                R.string.keyboard_android_choose to actions.onChooseKeyboard,
+                actions.onSwitchKeyboard
+            )
             TextKey(",", 1f) {
                 collapse()
                 actions.onKey(KeyEvent.KEYCODE_COMMA)
@@ -133,10 +140,29 @@ private fun RowScope.TextKey(text: String, weight: Float, onClick: () -> Unit) =
 ) { Text(text, style = Theme.label, maxLines = 1) }
 
 @Composable
-private fun RowScope.IconKey(icon: ImageVector, @StringRes label: Int, onClick: () -> Unit) = Box(
-    Modifier.weight(WIDE).fillMaxHeight().pressable(onClick = onClick).background(Theme.look.quietKey, KEY_SHAPE),
-    Alignment.Center
-) { Icon(icon, stringResource(label)) }
+private fun RowScope.IconKey(
+    icon: ImageVector,
+    @StringRes label: Int,
+    long: Pair<Int, () -> Unit>? = null,
+    onClick: () -> Unit
+) {
+    val longLabel = long?.let { stringResource(it.first) }
+    Box(
+        Modifier
+            .weight(WIDE)
+            .fillMaxHeight()
+            .pressable(onLongClick = long?.second, onClick = onClick)
+            .semantics {
+                if (long == null) return@semantics
+                onLongClick(longLabel) {
+                    long.second()
+                    true
+                }
+            }
+            .background(Theme.look.quietKey, KEY_SHAPE),
+        Alignment.Center
+    ) { Icon(icon, stringResource(label)) }
+}
 
 /** Keeps deleting while held. */
 @Composable

@@ -16,6 +16,13 @@
     <!-- Only while the microphone is not open: to finish the text, and to wait for the microphone -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <queries>
+        <!-- The other keyboards, to go back to the one the user came from. -->
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
+    </queries>
+
     <application
         android:name=".LoquaraApp"
         android:allowBackup="false"

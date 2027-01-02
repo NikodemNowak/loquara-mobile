@@ -15,6 +15,7 @@ import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.dictation.RecordingFolder
+import io.loquara.mobile.ime.KeyboardMemory
 import io.loquara.mobile.introduction.Introduction
 import io.loquara.mobile.introduction.Step
 import io.loquara.mobile.introduction.watchConnection
@@ -68,8 +69,12 @@ open class LoquaraApp : Application() {
         }
     }
 
+    /** The keyboard to go back to from the voice keyboard. */
+    val keyboards by lazy { KeyboardMemory(this) }
+
     override fun onCreate() {
         super.onCreate()
+        keyboards.watch()
         // These read from the disk, for which no screen should wait.
         listOf(introduction, dictation)
         // Also continues downloads that were interrupted when the app was closed.

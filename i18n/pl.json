@@ -129,6 +129,7 @@
   "keyboard_space": "Spacja",
   "keyboard_enter": "Nowy wiersz",
   "keyboard_switch": "Poprzednia klawiatura",
+  "keyboard_android_choose": "Wybierz klawiaturę",
   "keyboard_ios_full_access": "Aby tu dyktować, zezwól Loquara na pełny dostęp w Ustawieniach.",
   "keyboard_ios_return": "Nagrywam. Wróć do swojej aplikacji i mów.",
   "keyboard_ios_next": "Następna klawiatura",

@@ -106,6 +106,7 @@
     <string name="keyboard_space">Spacja</string>
     <string name="keyboard_enter">Nowy wiersz</string>
     <string name="keyboard_switch">Poprzednia klawiatura</string>
+    <string name="keyboard_android_choose">Wybierz klawiaturę</string>
     <string name="keyboard_paste">Wklej</string>
     <string name="keyboard_style">Styl tekstu</string>
     <string name="keyboard_android_password">Haseł się nie dyktuje.</string>

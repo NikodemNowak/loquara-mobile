@@ -129,6 +129,7 @@
   "keyboard_space": "Space",
   "keyboard_enter": "New line",
   "keyboard_switch": "Previous keyboard",
+  "keyboard_android_choose": "Choose keyboard",
   "keyboard_ios_full_access": "Allow full access for Loquara in Settings to dictate here.",
   "keyboard_ios_return": "Recording. Go back to your app and speak.",
   "keyboard_ios_next": "Next keyboard",
