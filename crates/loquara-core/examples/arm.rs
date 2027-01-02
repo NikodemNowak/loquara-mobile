@@ -58,7 +58,7 @@ fn main() {
         ["products", rounds] => {
             let c = clock();
             for (what, v) in tinyasr::prof::products(rounds.parse().unwrap()) {
-                println!("{what:40} {v:8.1} /ns {:7.1} /cycle", v / c);
+                println!("{what:40} {v:8.3} /ns {:7.3} /cycle", v / c);
             }
         }
         _ => panic!("see the top of arm.rs"),

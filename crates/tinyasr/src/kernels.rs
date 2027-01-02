@@ -325,7 +325,7 @@ fn kernel<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; NR], 
 #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"), all(target_arch = "arm", any(target_os = "android", target_os = "linux")))))]
 #[inline(always)]
 fn kernel<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; NR], out: &mut [[f32; NR]; R]) {
-    let rows: [&[f32]; R] = core::array::from_fn(|r| &a[r * k..(r + 1) * k]);
+    let rows: [&[f32]; R] = from_fn(|r| &a[r * k..(r + 1) * k]);
     let mut acc = [*init; R];
     for (p, b) in panel[..k * NR].chunks_exact(NR).enumerate() {
         for r in 0..R {
@@ -436,7 +436,7 @@ fn kernel_acc<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; N
         let start: [float32x4_t; 4] = [vld1q_f32(ip), vld1q_f32(ip.add(4)), vld1q_f32(ip.add(8)), vld1q_f32(ip.add(12))];
         let mut acc = [start; R];
         let (ap, bp) = (a.as_ptr(), panel.as_ptr());
-        let a_ptrs: [*const f32; R] = core::array::from_fn(|r| ap.add(r * k));
+        let a_ptrs: [*const f32; R] = from_fn(|r| ap.add(r * k));
         // 4 k at a time: one load of each row's 4 values, used by lane (the same multiply-adds in the same order)
         macro_rules! step {
             ($l:literal, $p:expr, $av:expr) => {
@@ -453,7 +453,7 @@ fn kernel_acc<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; N
         let k4 = k / 4 * 4;
         let mut p = 0;
         while p < k4 {
-            let av: [float32x4_t; R] = core::array::from_fn(|r| vld1q_f32(a_ptrs[r].add(p)));
+            let av: [float32x4_t; R] = from_fn(|r| vld1q_f32(a_ptrs[r].add(p)));
             step!(0, p, av);
             step!(1, p + 1, av);
             step!(2, p + 2, av);
@@ -555,9 +555,16 @@ mod four {
 
     pub type V4 = [float32x4_t; 4];
 
-    pub const fn splat(v: f32) -> float32x4_t {
+    /// For the tables of `horner`.
+    pub const fn constant(v: f32) -> float32x4_t {
         // SAFETY: a vector is 4 floats.
         unsafe { core::mem::transmute([v; 4]) }
+    }
+
+    #[inline(always)]
+    pub fn splat(v: f32) -> float32x4_t {
+        // SAFETY: NEON is mandatory on aarch64.
+        unsafe { vdupq_n_f32(v) }
     }
 
     #[inline(always)]
@@ -588,7 +595,7 @@ mod four {
     /// in 1..2, so this is the product with 2^i, exactly).
     #[inline(always)]
     pub fn exp2(t: V4) -> V4 {
-        static C: [float32x4_t; 5] = [splat(0.009_618_129), splat(0.055_504_11), splat(0.240_226_5), splat(0.693_147_2), splat(1.0)];
+        static C: [float32x4_t; 5] = [constant(0.009_618_129), constant(0.055_504_11), constant(0.240_226_5), constant(0.693_147_2), constant(1.0)];
         // SAFETY: NEON is mandatory on aarch64.
         unsafe {
             let i = each(|l| vrndmq_f32(t[l]));
@@ -621,8 +628,8 @@ mod four {
 #[allow(unsafe_code, clippy::approx_constant)]
 fn swoosh_affine4(x: &mut [f32], a: f32, b: f32, shift: f32, c: f32) {
     use core::arch::aarch64::*;
-    use four::{again, each, splat};
-    static C: [float32x4_t; 7] = [splat(0.036_084_52), splat(-0.095_322_49), splat(0.167_647_85), splat(-0.240_730_76), splat(0.331_798_26), splat(-0.499_874_06), splat(0.999_996_4)];
+    use four::{again, constant, each, splat};
+    static C: [float32x4_t; 7] = [constant(0.036_084_52), constant(-0.095_322_49), constant(0.167_647_85), constant(-0.240_730_76), constant(0.331_798_26), constant(-0.499_874_06), constant(0.999_996_4)];
     let (v_a, v_b, v_nshift, v_nc) = (splat(a), splat(b), splat(-shift), splat(-c));
     let (v_008, v_zero, v_nlog2e, v_n126) = (splat(0.08), splat(0.0), splat(-core::f32::consts::LOG2_E), splat(-126.0));
     // SAFETY: NEON is mandatory on aarch64.
@@ -879,8 +886,8 @@ pub fn gelu_inplace(x: &mut [f32]) {
     // SAFETY: NEON is mandatory on aarch64; all accesses are within x's bounds.
     unsafe {
         use core::arch::aarch64::*;
-        use four::{again, each, splat};
-        static C: [float32x4_t; 4] = [splat(-1.453_152), splat(1.421_413_7), splat(-0.284_496_74), splat(0.254_829_6)];
+        use four::{again, constant, each, splat};
+        static C: [float32x4_t; 4] = [constant(-1.453_152), constant(1.421_413_7), constant(-0.284_496_74), constant(0.254_829_6)];
         let (v_inv_sqrt2, v_p, v_one, v_half) = (splat(core::f32::consts::FRAC_1_SQRT_2), splat(0.327_591_1), splat(1.0), splat(0.5));
         let (v_nlog2e, v_n126, v_sign) = (splat(-core::f32::consts::LOG2_E), splat(-126.0), vdupq_n_u32(0x8000_0000));
         let n16 = four::map(x, |x| {
@@ -1117,7 +1124,7 @@ pub fn layer_norm_inplace(x: &mut [f32], d: usize, w: &[f32], b: &[f32]) {
             // -0: what `Iterator::sum` starts from
             let (mut mean, mut var) = ([-0f32; 8], [-0f32; 8]);
             {
-                let rows: [&[f32]; 8] = core::array::from_fn(|r| &x[r * d..(r + 1) * d]);
+                let rows: [&[f32]; 8] = from_fn(|r| &x[r * d..(r + 1) * d]);
                 for i in 0..d {
                     for r in 0..8 {
                         mean[r] += rows[r][i];
@@ -1201,7 +1208,7 @@ pub fn log_sum_exps(rows: &[f32], n: usize) -> Vec<f32> {
             }
             let mut s = [-0f32; 4];
             if e.len() == 4 * n {
-                let r: [&[f32]; 4] = core::array::from_fn(|r| &e[r * n..(r + 1) * n]);
+                let r: [&[f32]; 4] = from_fn(|r| &e[r * n..(r + 1) * n]);
                 for i in 0..n {
                     for l in 0..4 {
                         s[l] += r[l][i];
@@ -1938,6 +1945,22 @@ impl Quant {
     }
 }
 
+/// Calls a kernel made for int4 or int8 and for the group: 64, up to 256 (0: more), `neon::panel4`.
+#[cfg(target_arch = "aarch64")]
+macro_rules! by_group {
+    ($f:path, $int4:expr, $g:expr, $($a:expr),*) => {{
+        use $f as f;
+        match ($int4, $g) {
+            (true, 64) => f::<true, 64>($($a),*),
+            (true, ..=256) => f::<true, 256>($($a),*),
+            (true, _) => f::<true, 0>($($a),*),
+            (false, 64) => f::<false, 64>($($a),*),
+            (false, ..=256) => f::<false, 256>($($a),*),
+            (false, _) => f::<false, 0>($($a),*),
+        }
+    }};
+}
+
 /// Rows per cache block on ARM: every block unpacks each int4 panel once, and streams the weights once.
 const ROWS: usize = 64;
 
@@ -2034,8 +2057,7 @@ impl Quant {
             // out as `panels` promises. The `sdot` layout is built only on a CPU with dotprod (`layout`; tests ask).
             unsafe {
                 match (self.lay, self.int4) {
-                    (Lay::Dot4, true) => neon::panel4::<true>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), two, k, ng, g, b.as_ptr(), op, st),
-                    (Lay::Dot4, false) => neon::panel4::<false>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), two, k, ng, g, b.as_ptr(), op, st),
+                    (Lay::Dot4, int4) => by_group!(neon::panel4, int4, g, q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), two, k, ng, g, b.as_ptr(), op, st),
                     (Lay::Pair, true) => neon::panel::<true>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b.as_ptr(), op, st),
                     (Lay::Pair, false) => neon::panel::<false>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b.as_ptr(), op, st),
                 }
@@ -2075,11 +2097,7 @@ impl Quant {
             // SAFETY: the path was picked for this CPU's features (`path`); `pairs` row pairs of 2k codes and of ng x 4
             // scales in act (asserted); the panels, their scales, bias and rows of out as `panels` promises.
             unsafe {
-                if self.int4 {
-                    neon::panel_mm::<true>(act.q.as_ptr(), act.s.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), two, k, ng, g, b.as_ptr(), op, st)
-                } else {
-                    neon::panel_mm::<false>(act.q.as_ptr(), act.s.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), two, k, ng, g, b.as_ptr(), op, st)
-                }
+                by_group!(neon::panel_mm, self.int4, g, act.q.as_ptr(), act.s.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), two, k, ng, g, b.as_ptr(), op, st)
             }
         });
     }
@@ -2508,7 +2526,22 @@ mod neon {
     //! the same bits whatever the tile. A tile's sums, int32 and float, fit the registers (stores take the vector pipes of
     //! the Cortex and Neoverse cores), and there are enough of them for the latency of the instruction. For more than one
     //! tile of rows the int4 panel is unpacked once, into the L1 cache.
+    use super::four::again;
     use core::arch::aarch64::*;
+    use core::array::from_fn;
+
+    /// The sums of a group of at most SMALL start at the bits of 1.5 * 2^23. They stay under 2^22 (127 * 128 * 256), so the
+    /// bits are those of the float 1.5 * 2^23 + sum and a subtraction makes that the sum; scvtf takes a Cortex or Neoverse
+    /// core four times as long.
+    const SMALL: usize = 256;
+    const START: f32 = 12_582_912.0;
+
+    /// The sum of a group as a float; the sums of a group of G (`panel4`) started at `start`, else at 0.
+    #[inline(always)]
+    fn float<const G: usize>(sum: int32x4_t, start: float32x4_t) -> float32x4_t {
+        // SAFETY: NEON is mandatory on aarch64.
+        unsafe { if G > 0 { vsubq_f32(vreinterpretq_f32_s32(sum), start) } else { vcvtq_f32_s32(sum) } }
+    }
 
     /// Splits `n` rows (or pairs) into the fewest tiles of at most `max`, evenly: no tail of one row, which would wait for
     /// its own sums. `f`: the first row, the rows.
@@ -2541,6 +2574,35 @@ mod neon {
         out
     }
 
+    /// `$step` for every $by of the $g k from $k on; for $G = 64, the group of almost every layer, without a loop: it is so
+    /// short that a wrong guess of its end costs as much as a part of it.
+    macro_rules! steps {
+        ($G:expr, $step:ident, $k:expr, $g:expr, $by:expr) => {
+            if $G == 64 {
+                $step!($k);
+                if $by == 8 {
+                    $step!($k + 8);
+                }
+                $step!($k + 16);
+                if $by == 8 {
+                    $step!($k + 24);
+                }
+                $step!($k + 32);
+                if $by == 8 {
+                    $step!($k + 40);
+                }
+                $step!($k + 48);
+                if $by == 8 {
+                    $step!($k + 56);
+                }
+            } else {
+                for i in 0..$g / $by {
+                    $step!($k + i * $by);
+                }
+            }
+        };
+    }
+
     macro_rules! smmla {
         ($acc:expr, $a:expr, $w:expr) => {
             // smmla (the i8mm intrinsics are still unstable in core::arch)
@@ -2559,26 +2621,27 @@ mod neon {
     /// bias at out + r * stride.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "i8mm")]
-    pub unsafe fn panel_mm<const INT4: bool>(a: *const i8, sa: *const f32, rows: usize, w: *const u8, sw: *const f32, two: bool, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
+    pub unsafe fn panel_mm<const INT4: bool, const G: usize>(a: *const i8, sa: *const f32, rows: usize, w: *const u8, sw: *const f32, two: bool, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
         const MAX: usize = 3;
         let pairs = rows.div_ceil(2);
         // SAFETY: the caller's: the row pairs of 2k codes in a and of ng x 4 scales in sa, one panel or two, 8 bias values
         // each, rows of as many outputs.
         unsafe {
             if two {
-                return mmla::<1, 2, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows);
+                return mmla::<1, 2, INT4, G>(a, sa, w, sw, k, ng, g, bias, out, stride, rows);
             }
-            if INT4 && pairs > MAX {
+            // on the fly this is once a tile, here it is once and as many stores
+            if INT4 && pairs > 2 * MAX {
                 let u = unpack::<4>(w, k);
-                panel_mm::<false>(a, sa, rows, u.as_ptr() as *const u8, sw, false, k, ng, g, bias, out, stride);
+                panel_mm::<false, G>(a, sa, rows, u.as_ptr() as *const u8, sw, false, k, ng, g, bias, out, stride);
                 return crate::pool::give_i8(u);
             }
             tiles(pairs, MAX, |p, n| {
                 let (a, sa, out, rows) = (a.add(p * 2 * k), sa.add(p * ng * 4), out.add(2 * p * stride), rows - 2 * p);
                 match n {
-                    3 => mmla::<3, 1, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
-                    2 => mmla::<2, 1, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
-                    _ => mmla::<1, 1, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
+                    3 => mmla::<3, 1, INT4, G>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
+                    2 => mmla::<2, 1, INT4, G>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
+                    _ => mmla::<1, 1, INT4, G>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
                 }
             });
         }
@@ -2589,19 +2652,21 @@ mod neon {
     #[allow(clippy::too_many_arguments)]
     #[inline]
     #[target_feature(enable = "i8mm")]
-    unsafe fn mmla<const R: usize, const P: usize, const INT4: bool>(a: *const i8, sa: *const f32, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize, rows: usize) {
+    unsafe fn mmla<const R: usize, const P: usize, const INT4: bool, const G: usize>(a: *const i8, sa: *const f32, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize, rows: usize) {
         // SAFETY: the caller's (`panel_mm`).
         unsafe {
             let mask = vdupq_n_s8(0xf0u8 as i8);
             let mut accf = [[[vdupq_n_f32(0.0); 4]; P]; R];
             let w = w as *const i8;
+            let start = vdupq_n_f32(if G > 0 { START } else { 0.0 });
             for c in 0..ng {
-                let mut acc = [[[vdupq_n_s32(0); 4]; P]; R];
-                let mut kk = c * g;
-                while kk < (c + 1) * g {
+                let mut acc: [[[int32x4_t; 4]; P]; R] = from_fn(|_| from_fn(|_| from_fn(|_| vreinterpretq_s32_f32(again(&start)))));
+                macro_rules! step {
+                    ($kk:expr) => {
+                    let kk = $kk;
                     if INT4 {
                         for p in 0..P {
-                            let v: [int8x16_t; 4] = core::array::from_fn(|i| vld1q_s8(w.add((p * k + kk) * 4 + 16 * i)));
+                            let v: [int8x16_t; 4] = from_fn(|i| vld1q_s8(w.add((p * k + kk) * 4 + 16 * i)));
                             for r in 0..R {
                                 let x = vld1q_s8(a.add((r * k + kk) * 2));
                                 for i in 0..4 {
@@ -2615,9 +2680,8 @@ mod neon {
                                 }
                             }
                         }
-                        kk += 16;
                     } else {
-                        let x: [int8x16_t; R] = core::array::from_fn(|r| vld1q_s8(a.add((r * k + kk) * 2)));
+                        let x: [int8x16_t; R] = from_fn(|r| vld1q_s8(a.add((r * k + kk) * 2)));
                         for p in 0..P {
                             for i in 0..4 {
                                 let v = vld1q_s8(w.add((p * k + kk) * 8 + 16 * i));
@@ -2626,19 +2690,20 @@ mod neon {
                                 }
                             }
                         }
-                        kk += 8;
                     }
+                    };
                 }
+                steps!(G, step, c * g, g, if INT4 { 16 } else { 8 });
                 for p in 0..P {
                     // the scales of outputs 2i, 2i + 1, twice
-                    let s: [float32x4_t; 4] = core::array::from_fn(|i| {
+                    let s: [float32x4_t; 4] = from_fn(|i| {
                         let s = vld1_f32(sw.add((p * ng + c) * 8 + 2 * i));
                         vcombine_f32(s, s)
                     });
                     for r in 0..R {
                         let x = vld1q_f32(sa.add((r * ng + c) * 4));
                         for i in 0..4 {
-                            accf[r][p][i] = vfmaq_f32(accf[r][p][i], vcvtq_f32_s32(acc[r][p][i]), vmulq_f32(x, s[i]));
+                            accf[r][p][i] = vfmaq_f32(accf[r][p][i], float::<G>(acc[r][p][i], start), vmulq_f32(x, s[i]));
                         }
                     }
                 }
@@ -2661,10 +2726,10 @@ mod neon {
     }
 
     /// dotprod, `sdot` layout: `rows` rows x one panel (`two`, for at most 4 rows: two); row r's sums + bias at
-    /// out + r * stride.
+    /// out + r * stride. `G`: 64 for groups of 64, SMALL for others of at most that, 0 for any.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "dotprod")]
-    pub unsafe fn panel4<const INT4: bool>(q: *const i8, sa: *const f32, rows: usize, w: *const u8, sw: *const f32, two: bool, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
+    pub unsafe fn panel4<const INT4: bool, const G: usize>(q: *const i8, sa: *const f32, rows: usize, w: *const u8, sw: *const f32, two: bool, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
         // Apple: four multiplies a cycle want 12 sums and more, and its stores are free. The others: 12 int32 and 12 float
         // sums, 6 rows and 2 weight vectors are all the registers there are.
         const MAX: usize = if cfg!(target_vendor = "apple") { 8 } else { 6 };
@@ -2673,28 +2738,28 @@ mod neon {
         unsafe {
             if two {
                 return match rows {
-                    1 => dot4::<1, 2, 4, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    2 => dot4::<2, 2, 2, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    3 => dot4::<3, 2, 1, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    _ => dot4::<4, 2, 1, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    1 => dot4::<1, 2, 4, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    2 => dot4::<2, 2, 2, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    3 => dot4::<3, 2, 1, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    _ => dot4::<4, 2, 1, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
                 };
             }
-            if INT4 && rows > MAX {
+            if INT4 && rows > 2 * MAX {
                 let u = unpack::<2>(w, k);
-                panel4::<false>(q, sa, rows, u.as_ptr() as *const u8, sw, false, k, ng, g, bias, out, stride);
+                panel4::<false, G>(q, sa, rows, u.as_ptr() as *const u8, sw, false, k, ng, g, bias, out, stride);
                 return crate::pool::give_i8(u);
             }
             tiles(rows, MAX, |r, n| {
                 let (q, sa, out) = (q.add(r * k), sa.add(r * ng), out.add(r * stride));
                 match n {
-                    8 => dot4::<8, 1, 1, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    7 => dot4::<7, 1, 1, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    6 => dot4::<6, 1, 1, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    5 => dot4::<5, 1, 1, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    4 => dot4::<4, 1, 1, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    3 => dot4::<3, 1, 2, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    2 => dot4::<2, 1, 4, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
-                    _ => dot4::<1, 1, 4, INT4>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    8 => dot4::<8, 1, 1, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    7 => dot4::<7, 1, 1, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    6 => dot4::<6, 1, 1, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    5 => dot4::<5, 1, 1, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    4 => dot4::<4, 1, 1, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    3 => dot4::<3, 1, 2, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    2 => dot4::<2, 1, 4, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
+                    _ => dot4::<1, 1, 4, INT4, G>(q, sa, w, sw, k, ng, g, bias, out, stride),
                 }
             });
         }
@@ -2706,17 +2771,19 @@ mod neon {
     #[allow(clippy::too_many_arguments)]
     #[inline]
     #[target_feature(enable = "dotprod")]
-    unsafe fn dot4<const R: usize, const P: usize, const S: usize, const INT4: bool>(a: *const i8, sa: *const f32, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
+    unsafe fn dot4<const R: usize, const P: usize, const S: usize, const INT4: bool, const G: usize>(a: *const i8, sa: *const f32, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
         // SAFETY: the caller's (`panel4`).
         unsafe {
             let mask = vdupq_n_s8(0xf0u8 as i8);
             let mut accf = [[[vdupq_n_f32(0.0); 2]; P]; R];
             let w = w as *const i8;
+            let start = vdupq_n_f32(if G > 0 { START } else { 0.0 });
             for c in 0..ng {
-                let mut acc = [[[[vdupq_n_s32(0); 2]; P]; S]; R];
-                let mut kk = c * g;
-                while kk < (c + 1) * g {
-                    let x: [int8x16_t; R] = core::array::from_fn(|r| vld1q_s8(a.add(r * k + kk)));
+                let mut acc: [[[[int32x4_t; 2]; P]; S]; R] = from_fn(|_| from_fn(|s| from_fn(|_| from_fn(|_| if s == 0 { vreinterpretq_s32_f32(again(&start)) } else { vdupq_n_s32(0) }))));
+                macro_rules! step {
+                    ($kk:expr) => {
+                    let kk = $kk;
+                    let x: [int8x16_t; R] = from_fn(|r| vld1q_s8(a.add(r * k + kk)));
                     macro_rules! lane {
                         ($p:expr, $l:literal, $s:literal, $v:expr) => {
                             let v: [int8x16_t; 2] = $v;
@@ -2744,19 +2811,20 @@ mod neon {
                             lane!(p, "3", 3, [vld1q_s8(w.add(96)), vld1q_s8(w.add(112))]);
                         }
                     }
-                    kk += 16;
+                    };
                 }
+                steps!(G, step, c * g, g, 16);
                 for p in 0..P {
                     let sw = sw.add((p * ng + c) * 8);
                     let s = [vld1q_f32(sw), vld1q_f32(sw.add(4))];
                     for r in 0..R {
                         let x = *sa.add(r * ng + c);
                         for h in 0..2 {
-                            let mut sum = acc[r][0][p][h];
+                            let mut d = acc[r][0][p][h];
                             for s in 1..S {
-                                sum = vaddq_s32(sum, acc[r][s][p][h]);
+                                d = vaddq_s32(d, acc[r][s][p][h]);
                             }
-                            accf[r][p][h] = vfmaq_f32(accf[r][p][h], vcvtq_f32_s32(sum), vmulq_n_f32(s[h], x));
+                            accf[r][p][h] = vfmaq_f32(accf[r][p][h], float::<G>(d, start), vmulq_n_f32(s[h], x));
                         }
                     }
                 }
@@ -2828,6 +2896,7 @@ mod neon {
         // SAFETY: the caller's (`panel`).
         unsafe {
             let across = |v: [int32x4_t; 4]| vpaddq_s32(vpaddq_s32(v[0], v[1]), vpaddq_s32(v[2], v[3]));
+            let start = vdupq_n_f32(START);
             let mut accf = [vdupq_n_f32(0.0); R];
             for c in 0..ng {
                 let (mut kk, end) = (c * g, (c + 1) * g);
@@ -2837,7 +2906,7 @@ mod neon {
                     let mut short = [[vdupq_n_s16(0); 4]; R];
                     let mut acc = [[vdupq_n_s32(0); 4]; R];
                     while kk < stop {
-                        let x: [int8x16_t; R] = core::array::from_fn(|r| vld1q_s8(a.add(r * k + kk)));
+                        let x: [int8x16_t; R] = from_fn(|r| vld1q_s8(a.add(r * k + kk)));
                         for o in 0..4 {
                             let v = vld1q_s8(w.add(kk * 4 + 16 * o));
                             for r in 0..R {
@@ -2857,7 +2926,8 @@ mod neon {
                 let s = vld1q_f32(sw.add(c * 8));
                 for r in 0..R {
                     let sum = if INT4 { vshlq_n_s32::<4>(sum[r]) } else { sum[r] };
-                    accf[r] = vfmaq_f32(accf[r], vcvtq_f32_s32(sum), vmulq_n_f32(s, *sa.add(r * ng + c)));
+                    let sum = if g <= SMALL { float::<SMALL>(vaddq_s32(sum, vreinterpretq_s32_f32(start)), start) } else { vcvtq_f32_s32(sum) };
+                    accf[r] = vfmaq_f32(accf[r], sum, vmulq_n_f32(s, *sa.add(r * ng + c)));
                 }
             }
             let b = vld1q_f32(bias);
@@ -3962,7 +4032,7 @@ impl QuantF {
 #[cfg(not(target_arch = "aarch64"))]
 #[inline(always)]
 fn kernel_q8<const R: usize>(a: &[f32], k: usize, panel: &[i8], sc: &[f32; NR], init: &[f32; NR], out: &mut [[f32; NR]; R]) {
-    let rows: [&[f32]; R] = core::array::from_fn(|r| &a[r * k..(r + 1) * k]);
+    let rows: [&[f32]; R] = from_fn(|r| &a[r * k..(r + 1) * k]);
     let mut acc = [[0f32; NR]; R];
     for (p, q) in panel[..k * NR].chunks_exact(NR).enumerate() {
         let mut b = [0f32; NR];
@@ -3995,7 +4065,7 @@ fn kernel_q8<const R: usize>(a: &[f32], k: usize, panel: &[i8], sc: &[f32; NR], 
     unsafe {
         let ip = init.as_ptr();
         let start: [float32x4_t; 4] = [vld1q_f32(ip), vld1q_f32(ip.add(4)), vld1q_f32(ip.add(8)), vld1q_f32(ip.add(12))];
-        let s: [float32x4_t; 4] = core::array::from_fn(|j| vld1q_f32(sc.as_ptr().add(4 * j)));
+        let s: [float32x4_t; 4] = from_fn(|j| vld1q_f32(sc.as_ptr().add(4 * j)));
         let mut acc = [[vdupq_n_f32(0.0); 4]; R];
         let (ap, bp) = (a.as_ptr(), panel.as_ptr());
         for p in 0..k {
@@ -4461,7 +4531,7 @@ mod x86 {
             let wp = wp as *const __m128i;
             // 16-bit lanes (output 2p, 2p + 1) of byte i
             let il = _mm_setr_epi8(0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15);
-            let q: [__m128i; 4] = core::array::from_fn(|p| _mm_shuffle_epi8(_mm_loadu_si128(wp.add(p)), il));
+            let q: [__m128i; 4] = from_fn(|p| _mm_shuffle_epi8(_mm_loadu_si128(wp.add(p)), il));
             // 32-bit lanes: outputs 0..4 (resp. 4..8) of bytes 0..4 and 4..8
             let (l01, h01) = (_mm_unpacklo_epi16(q[0], q[1]), _mm_unpackhi_epi16(q[0], q[1]));
             let (l23, h23) = (_mm_unpacklo_epi16(q[2], q[3]), _mm_unpackhi_epi16(q[2], q[3]));
@@ -4611,7 +4681,7 @@ mod x86 {
         unsafe {
             let mut acc = [[_mm512_setzero_ps(); P]; R];
             for p in 0..k {
-                let b: [__m512; P] = core::array::from_fn(|j| _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(_mm_loadu_si128(q.add((j * k + p) * NR) as *const _))));
+                let b: [__m512; P] = from_fn(|j| _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(_mm_loadu_si128(q.add((j * k + p) * NR) as *const _))));
                 for r in 0..R {
                     let x = _mm512_set1_ps(*a.add(r * k + p));
                     for j in 0..P {
@@ -4655,7 +4725,7 @@ mod x86 {
             };
             let mut acc = [[_mm256_setzero_ps(); 8]; R];
             for p in 0..k {
-                let b: [__m256; 8] = core::array::from_fn(|h| widen(q.add(((h / 2) * k + p) * NR + 8 * (h % 2))));
+                let b: [__m256; 8] = from_fn(|h| widen(q.add(((h / 2) * k + p) * NR + 8 * (h % 2))));
                 for r in 0..R {
                     let x = _mm256_set1_ps(*a.add(r * k + p));
                     for h in 0..8 {
@@ -5158,7 +5228,7 @@ mod tests {
         for &(m, k) in &[(1, 16), (5, 64), (13, 512), (64, 96), (7, 1536), (30, 48)] {
             let a: Vec<f32> = (0..m * k).map(|_| rnd(&mut seed)).collect();
             let panel: Vec<f32> = (0..k * NR).map(|_| rnd(&mut seed)).collect();
-            let init: [f32; NR] = core::array::from_fn(|_| rnd(&mut seed));
+            let init: [f32; NR] = from_fn(|_| rnd(&mut seed));
             for cols in [16, 5] {
                 let stride = 21;
                 let mut want = vec![0f32; m * stride];
