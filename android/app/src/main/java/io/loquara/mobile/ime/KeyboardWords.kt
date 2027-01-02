@@ -53,7 +53,6 @@ import io.loquara.mobile.ui.Block
 import io.loquara.mobile.ui.components.Announcement
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.light.SpectrumText
-import io.loquara.mobile.ui.size
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
 
@@ -100,7 +99,6 @@ fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions
 
 @Composable
 private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardActions) {
-    val context = LocalContext.current
     LaunchedEffect(offer.code, offer.step) {
         if (offer.step is OfferStep.Asking || offer.step is OfferStep.Done) {
             delay(OFFER_MS)
@@ -113,11 +111,11 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
         .semantics { liveRegion = LiveRegionMode.Polite }
     when (val step = offer.step) {
         OfferStep.Asking -> {
-            val heard = stringResource(R.string.offer_heard, offer.languageName)
+            val heard = stringResource(R.string.foreign_question, offer.languageName)
             val addLabel = if (offer.downloadBytes > 0) {
-                stringResource(R.string.offer_add_size, size(context, offer.downloadBytes))
+                stringResource(R.string.foreign_add_size, offer.downloadMegabytes)
             } else {
-                stringResource(R.string.offer_add)
+                stringResource(R.string.foreign_add)
             }
             Column(contentModifier, Arrangement.Center) {
                 Announcement(heard)
@@ -127,7 +125,7 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StripAction(stringResource(R.string.offer_not_now), app.dictation::declineOffer)
+                    StripAction(stringResource(R.string.foreign_not_now), app.dictation::declineOffer)
                     StripPrimaryAction(addLabel, app.dictation::acceptOffer)
                 }
             }
@@ -150,7 +148,7 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                     }
                 }
             } else {
-                val status = step.percent?.let { stringResource(R.string.languages_downloading, "$it") }
+                val status = step.percent?.let { stringResource(R.string.foreign_downloading, offer.languageName) }
                     ?: stringResource(R.string.languages_waiting)
                 val look = Theme.look
                 Row(contentModifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -167,7 +165,7 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
 
         OfferStep.Reading -> Box(contentModifier, Alignment.CenterStart) {
             Text(
-                stringResource(R.string.offer_reading),
+                stringResource(R.string.foreign_reading),
                 style = Theme.caption,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -175,7 +173,7 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
         }
 
         is OfferStep.Done -> {
-            val done = stringResource(R.string.offer_done)
+            val done = stringResource(R.string.foreign_done)
             Row(contentModifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Announcement(done)
                 Column(Modifier.weight(1f)) {

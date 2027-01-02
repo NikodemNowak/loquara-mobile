@@ -24,7 +24,10 @@ data class LanguageOffer(
     val downloadBytes: Long,
     val surface: OfferSurface,
     val step: OfferStep = OfferStep.Asking
-)
+) {
+    /** The download size as the button names it, never rounded down to nothing. */
+    val downloadMegabytes: String get() = ((downloadBytes + 999_999) / 1_000_000).toString()
+}
 
 /** Work to do in the background after the dictation result has already been delivered. */
 class ForeignCheck internal constructor(

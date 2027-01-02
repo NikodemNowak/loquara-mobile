@@ -84,6 +84,11 @@
     <string name="settings_introduction">Pokaż wprowadzenie jeszcze raz</string>
     <string name="settings_version">Wersja %1$s</string>
     <string name="settings_other_apps">W innych aplikacjach</string>
+    <string name="theme_android_title">Motyw</string>
+    <string name="theme_android_system">Systemowy</string>
+    <string name="theme_android_light">Jasny</string>
+    <string name="theme_android_dark">Ciemny</string>
+    <string name="settings_android_auto_start">Zacznij słuchać od razu po otwarciu klawiatury</string>
     <string name="anywhere_title">Dyktuj w każdej aplikacji</string>
     <string name="anywhere_keyboard">Klawiatura Loquara</string>
     <string name="anywhere_on">Włączona</string>
@@ -141,15 +146,11 @@
     <string name="record_rescuing">Dokańczam nagranie, które się urwało…</string>
     <string name="record_rescued">Nagranie się urwało. Wszystko do tej chwili jest teraz w notatce.</string>
     <string name="record_copied">Skopiowano</string>
-    <string name="offer_heard">To brzmiało jak %1$s</string>
-    <string name="offer_add">Dodaj</string>
-    <string name="offer_add_size">Dodaj, %1$s</string>
-    <string name="offer_not_now">Nie teraz</string>
-    <string name="offer_reading">Zapisuję jeszcze raz</string>
-    <string name="offer_done">Oto Twój tekst</string>
-    <string name="theme_android_title">Motyw</string>
-    <string name="theme_android_system">Systemowy</string>
-    <string name="theme_android_light">Jasny</string>
-    <string name="theme_android_dark">Ciemny</string>
-    <string name="settings_android_auto_start">Zacznij słuchać od razu po otwarciu klawiatury</string>
+    <string name="foreign_question">To brzmiało jak %1$s</string>
+    <string name="foreign_add">Dodaj</string>
+    <string name="foreign_add_size">Dodaj, %1$s MB</string>
+    <string name="foreign_not_now">Nie teraz</string>
+    <string name="foreign_downloading">Pobieranie: %1$s</string>
+    <string name="foreign_reading">Odczytuję jeszcze raz…</string>
+    <string name="foreign_done">Oto, co powiedziałeś</string>
 </resources>

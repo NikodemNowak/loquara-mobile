@@ -52,7 +52,7 @@ class OfferNotificationTest {
             OfferStep.Downloading(percent = 42)
         )
         val progress = OfferNotification.build(context, running)
-        assertEquals("Downloading, 42%", progress.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Downloading German", progress.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(42, progress.extras.getInt(Notification.EXTRA_PROGRESS))
         assertEquals(100, progress.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
         assertEquals(listOf("Cancel"), progress.actions.map { it.title.toString() })
@@ -72,7 +72,7 @@ class OfferNotificationTest {
     fun `reading and done notifications use standard actions`() {
         val reading = LanguageOffer("de", "German", 35_000_000L, OfferSurface.Notification, OfferStep.Reading)
         val readingNotification = OfferNotification.build(context, reading)
-        assertEquals("Writing it down again", readingNotification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Reading it again…",readingNotification.extras.getString(Notification.EXTRA_TITLE))
         assertTrue(readingNotification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
 
         val done = LanguageOffer(

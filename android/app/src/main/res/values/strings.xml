@@ -84,6 +84,11 @@
     <string name="settings_introduction">Show the introduction again</string>
     <string name="settings_version">Version %1$s</string>
     <string name="settings_other_apps">In other apps</string>
+    <string name="theme_android_title">Theme</string>
+    <string name="theme_android_system">System</string>
+    <string name="theme_android_light">Light</string>
+    <string name="theme_android_dark">Dark</string>
+    <string name="settings_android_auto_start">Start listening as soon as the keyboard opens</string>
     <string name="anywhere_title">Dictate in any app</string>
     <string name="anywhere_keyboard">Loquara keyboard</string>
     <string name="anywhere_on">On</string>
@@ -141,15 +146,11 @@
     <string name="record_rescuing">Finishing a recording that was cut off…</string>
     <string name="record_rescued">A recording was cut off. Everything until then is now a note.</string>
     <string name="record_copied">Copied</string>
-    <string name="offer_heard">That sounded like %1$s</string>
-    <string name="offer_add">Add</string>
-    <string name="offer_add_size">Add, %1$s</string>
-    <string name="offer_not_now">Not now</string>
-    <string name="offer_reading">Writing it down again</string>
-    <string name="offer_done">Here is what you said</string>
-    <string name="theme_android_title">Theme</string>
-    <string name="theme_android_system">System</string>
-    <string name="theme_android_light">Light</string>
-    <string name="theme_android_dark">Dark</string>
-    <string name="settings_android_auto_start">Start listening as soon as the keyboard opens</string>
+    <string name="foreign_question">That sounded like %1$s</string>
+    <string name="foreign_add">Add</string>
+    <string name="foreign_add_size">Add, %1$s MB</string>
+    <string name="foreign_not_now">Not now</string>
+    <string name="foreign_downloading">Downloading %1$s</string>
+    <string name="foreign_reading">Reading it again…</string>
+    <string name="foreign_done">Here is what you said</string>
 </resources>

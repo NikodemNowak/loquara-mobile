@@ -42,7 +42,6 @@ import io.loquara.mobile.dictation.LanguageOffer
 import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.ui.NoteActions
-import io.loquara.mobile.ui.size
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
 
@@ -156,7 +155,6 @@ fun openAppSettings(context: Context) = context.startActivity(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPreview: Boolean) {
-    val context = LocalContext.current
     // Keep the offer clear of Android 13+'s bottom-left clipboard preview without moving it under a finger later.
     val extraBottom = remember(offer.code) {
         if (hasClipboardPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) 64.dp else 12.dp
@@ -169,11 +167,11 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPrevi
     }
     when (val step = offer.step) {
         OfferStep.Asking -> {
-            val heard = stringResource(R.string.offer_heard, offer.languageName)
+            val heard = stringResource(R.string.foreign_question, offer.languageName)
             val addLabel = if (offer.downloadBytes > 0) {
-                stringResource(R.string.offer_add_size, size(context, offer.downloadBytes))
+                stringResource(R.string.foreign_add_size, offer.downloadMegabytes)
             } else {
-                stringResource(R.string.offer_add)
+                stringResource(R.string.foreign_add)
             }
             val look = Theme.look
             Column(
@@ -190,7 +188,7 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPrevi
                     horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TextAction(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                    TextAction(stringResource(R.string.foreign_not_now), onClick = app.dictation::declineOffer)
                     Box(
                         Modifier
                             .pressable(onClick = app.dictation::acceptOffer)
@@ -226,7 +224,7 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPrevi
                         TextAction(stringResource(R.string.common_try_again), onClick = app.dictation::retryOffer)
                     }
                 } else {
-                    val status = step.percent?.let { stringResource(R.string.languages_downloading, "$it") }
+                    val status = step.percent?.let { stringResource(R.string.foreign_downloading, offer.languageName) }
                         ?: stringResource(R.string.languages_waiting)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(status, Modifier.weight(1f).padding(end = 16.dp), style = Theme.caption)
@@ -240,10 +238,10 @@ private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer, hasClipboardPrevi
             }
         }
 
-        OfferStep.Reading -> Notice(stringResource(R.string.offer_reading)) {}
+        OfferStep.Reading -> Notice(stringResource(R.string.foreign_reading)) {}
 
         is OfferStep.Done -> {
-            val title = stringResource(R.string.offer_done)
+            val title = stringResource(R.string.foreign_done)
             Row(
                 Modifier
                     .fillMaxWidth()

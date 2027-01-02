@@ -11,7 +11,6 @@ import androidx.core.app.NotificationCompat
 import io.loquara.mobile.MainActivity
 import io.loquara.mobile.R
 import io.loquara.mobile.app
-import io.loquara.mobile.ui.size
 
 /**
  * Shows and updates a foreign-language offer in the same notification that belonged to the
@@ -26,7 +25,7 @@ object OfferNotification {
 
     fun build(context: Context, offer: LanguageOffer): Notification {
         val channel = ensureChannel(context)
-        val heard = context.getString(R.string.offer_heard, offer.languageName)
+        val heard = context.getString(R.string.foreign_question, offer.languageName)
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_mark)
             .setContentIntent(
@@ -43,16 +42,16 @@ object OfferNotification {
         return when (val step = offer.step) {
             OfferStep.Asking -> {
                 val addLabel = if (offer.downloadBytes > 0) {
-                    context.getString(R.string.offer_add_size, size(context, offer.downloadBytes))
+                    context.getString(R.string.foreign_add_size, offer.downloadMegabytes)
                 } else {
-                    context.getString(R.string.offer_add)
+                    context.getString(R.string.foreign_add)
                 }
                 builder
                     .setContentTitle(heard)
                     .setOngoing(false)
                     .setAutoCancel(false)
                     .addAction(0, addLabel, broadcast(context, ACTION_ADD, 1))
-                    .addAction(0, context.getString(R.string.offer_not_now), broadcast(context, ACTION_NOT_NOW, 2))
+                    .addAction(0, context.getString(R.string.foreign_not_now), broadcast(context, ACTION_NOT_NOW, 2))
                     .build()
             }
 
@@ -74,11 +73,10 @@ object OfferNotification {
                         )
                         .build()
                 } else {
-                    val text = step.percent?.let { context.getString(R.string.languages_downloading, "$it") }
-                        ?: context.getString(R.string.languages_waiting)
+                    val waiting = context.getString(R.string.languages_waiting).takeIf { step.percent == null }
                     builder
-                        .setContentTitle(heard)
-                        .setContentText(text)
+                        .setContentTitle(context.getString(R.string.foreign_downloading, offer.languageName))
+                        .setContentText(waiting)
                         .setOngoing(true)
                         .setProgress(100, step.percent ?: 0, step.percent == null)
                         .addAction(
@@ -92,14 +90,14 @@ object OfferNotification {
 
             OfferStep.Reading ->
                 builder
-                    .setContentTitle(context.getString(R.string.offer_reading))
+                    .setContentTitle(context.getString(R.string.foreign_reading))
                     .setOngoing(true)
                     .setProgress(0, 0, true)
                     .build()
 
             is OfferStep.Done ->
                 builder
-                    .setContentTitle(context.getString(R.string.offer_done))
+                    .setContentTitle(context.getString(R.string.foreign_done))
                     .setContentText(step.text)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(step.text))
                     .setOngoing(false)
