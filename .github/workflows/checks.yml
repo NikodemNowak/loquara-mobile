@@ -87,6 +87,40 @@ jobs:
         with:
           abi: arm64-v8a
       - run: tools/check.sh android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: roborazzi
+          path: android/app/build/outputs/roborazzi
+
+  android-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/android-core
+        with:
+          abi: x86_64
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: ./gradlew assembleRelease -PloquaraAbis=x86_64 --no-daemon
+        working-directory: android
+      - name: Check the names the native code looks up
+        run: tools/android_names.sh android/app/build/outputs/apk/release/app-release.apk
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: node tools/android_release.mjs android/app/build/outputs/apk/release/app-release.apk
 
   android-emulator:
     runs-on: ubuntu-latest
