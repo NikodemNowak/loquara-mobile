@@ -589,7 +589,7 @@ mod four {
         let mut p = [splat(top); W];
         for c in c {
             // SAFETY: NEON is mandatory on aarch64.
-            p = each(|l| unsafe { vfmaq_f32(again(c), p[l], x[l]) });
+            p = each::<W>(|l| unsafe { vfmaq_f32(again(c), p[l], x[l]) });
         }
         p
     }
@@ -601,9 +601,9 @@ mod four {
         static C: [float32x4_t; 5] = [constant(0.009_618_129), constant(0.055_504_11), constant(0.240_226_5), constant(0.693_147_2), constant(1.0)];
         // SAFETY: NEON is mandatory on aarch64.
         unsafe {
-            let i: V<W> = each(|l| vrndmq_f32(t[l]));
-            let p = horner(each(|l| vsubq_f32(t[l], i[l])), 0.001_333_355, &C);
-            each(|l| vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(p[l]), vcvtq_n_s32_f32::<23>(i[l]))))
+            let i = each::<W>(|l| vrndmq_f32(t[l]));
+            let p = horner(each::<W>(|l| vsubq_f32(t[l], i[l])), 0.001_333_355, &C);
+            each::<W>(|l| vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(p[l]), vcvtq_n_s32_f32::<23>(i[l]))))
         }
     }
 
@@ -640,17 +640,17 @@ mod four {
 #[allow(unsafe_code, clippy::approx_constant)]
 fn swoosh_affine4(x: &mut [f32], a: f32, b: f32, shift: f32, c: f32) {
     use core::arch::aarch64::*;
-    use four::{V, again, constant, each, splat};
+    use four::{again, constant, each, splat};
     static C: [float32x4_t; 7] = [constant(0.036_084_52), constant(-0.095_322_49), constant(0.167_647_85), constant(-0.240_730_76), constant(0.331_798_26), constant(-0.499_874_06), constant(0.999_996_4)];
     let (v_a, v_b, v_nshift, v_nc) = (splat(a), splat(b), splat(-shift), splat(-c));
     let (v_008, v_zero, v_nlog2e, v_n126) = (splat(0.08), splat(0.0), splat(-core::f32::consts::LOG2_E), splat(-126.0));
     // SAFETY: NEON is mandatory on aarch64.
     let n16 = four::map(x, |v| unsafe {
-        let y: V<6> = each(|l| vfmaq_f32(again(&v_nshift), v[l], v_b));
-        let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vabsq_f32(y[l]), v_nlog2e), v_n126)));
+        let y = each::<6>(|l| vfmaq_f32(again(&v_nshift), v[l], v_b));
+        let e = four::exp2(each::<6>(|l| vmaxq_f32(vmulq_f32(vabsq_f32(y[l]), v_nlog2e), v_n126)));
         let q = four::horner(e, -0.006_452_612_6, &C);
-        let sp: V<6> = each(|l| vfmaq_f32(vmaxq_f32(y[l], v_zero), e[l], q[l]));
-        each(|l| vfmsq_f32(vfmaq_f32(again(&v_nc), v_a, sp[l]), v_008, v[l]))
+        let sp = each::<6>(|l| vfmaq_f32(vmaxq_f32(y[l], v_zero), e[l], q[l]));
+        each::<6>(|l| vfmsq_f32(vfmaq_f32(again(&v_nc), v_a, sp[l]), v_008, v[l]))
     });
     for v in &mut x[n16..] {
         let y = b * *v - shift;
@@ -724,8 +724,8 @@ fn logistic_neon(x: &mut [f32], mul_x: bool) {
     let (v_nlog2e, v_126, v_n126, v_one) = (splat(-core::f32::consts::LOG2_E), splat(126.0), splat(-126.0), splat(1.0));
     // SAFETY: NEON is mandatory on aarch64.
     let n16 = four::map(x, |v| unsafe {
-        let e = four::exp2(each(|l| vmaxq_f32(vminq_f32(vmulq_f32(v[l], v_nlog2e), v_126), v_n126)));
-        each(|l| vdivq_f32(if mul_x { v[l] } else { v_one }, vaddq_f32(v_one, e[l])))
+        let e = four::exp2(each::<6>(|l| vmaxq_f32(vminq_f32(vmulq_f32(v[l], v_nlog2e), v_126), v_n126)));
+        each::<6>(|l| vdivq_f32(if mul_x { v[l] } else { v_one }, vaddq_f32(v_one, e[l])))
     });
     for v in &mut x[n16..] {
         *v = if mul_x { *v * sigmoid(*v) } else { sigmoid(*v) };
@@ -878,7 +878,7 @@ pub fn softmax_inplace(x: &mut [f32]) {
         let mut s = [vdupq_n_f32(0.0); 4];
         p = ptr;
         while p < end16 {
-            let t: four::V<4> = four::each(|l| vmaxq_f32(vmulq_f32(vsubq_f32(vld1q_f32(p.add(4 * l)), v_max), v_log2e), v_n126));
+            let t = four::each::<4>(|l| vmaxq_f32(vmulq_f32(vsubq_f32(vld1q_f32(p.add(4 * l)), v_max), v_log2e), v_n126));
             let e = four::exp2(t);
             for l in 0..4 {
                 vst1q_f32(p.add(4 * l), e[l]);
@@ -941,20 +941,20 @@ pub fn gelu_inplace(x: &mut [f32]) {
     // SAFETY: NEON is mandatory on aarch64; all accesses are within x's bounds.
     unsafe {
         use core::arch::aarch64::*;
-        use four::{V, again, constant, each, splat};
+        use four::{again, constant, each, splat};
         static C: [float32x4_t; 4] = [constant(-1.453_152), constant(1.421_413_7), constant(-0.284_496_74), constant(0.254_829_6)];
         let (v_inv_sqrt2, v_p, v_one, v_half) = (splat(core::f32::consts::FRAC_1_SQRT_2), splat(0.327_591_1), splat(1.0), splat(0.5));
         let (v_nlog2e, v_n126, v_sign) = (splat(-core::f32::consts::LOG2_E), splat(-126.0), vdupq_n_u32(0x8000_0000));
         let n16 = four::map(x, |x| {
-            let z: V<6> = each(|l| vmulq_f32(x[l], v_inv_sqrt2));
-            let t: V<6> = each(|l| vdivq_f32(v_one, vfmaq_f32(again(&v_one), v_p, vabsq_f32(z[l]))));
+            let z = each::<6>(|l| vmulq_f32(x[l], v_inv_sqrt2));
+            let t = each::<6>(|l| vdivq_f32(v_one, vfmaq_f32(again(&v_one), v_p, vabsq_f32(z[l]))));
             // exp(-z^2)
-            let e = four::exp2(each(|l| vmaxq_f32(vmulq_f32(vmulq_f32(z[l], z[l]), v_nlog2e), v_n126)));
+            let e = four::exp2(each::<6>(|l| vmaxq_f32(vmulq_f32(vmulq_f32(z[l], z[l]), v_nlog2e), v_n126)));
             let q = four::horner(t, 1.061_405_4, &C);
-            let erf: V<6> = each(|l| vfmsq_f32(again(&v_one), vmulq_f32(t[l], q[l]), e[l]));
+            let erf = each::<6>(|l| vfmsq_f32(again(&v_one), vmulq_f32(t[l], q[l]), e[l]));
             // copysign(erf, z) via sign bit of z
-            let s: V<6> = each(|l| vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf[l]), vandq_u32(vreinterpretq_u32_f32(z[l]), v_sign))));
-            each(|l| vmulq_f32(vmulq_f32(v_half, x[l]), vaddq_f32(v_one, s[l])))
+            let s = each::<6>(|l| vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(erf[l]), vandq_u32(vreinterpretq_u32_f32(z[l]), v_sign))));
+            each::<6>(|l| vmulq_f32(vmulq_f32(v_half, x[l]), vaddq_f32(v_one, s[l])))
         });
         for v in &mut x[n16..] {
             let z = *v * core::f32::consts::FRAC_1_SQRT_2;
