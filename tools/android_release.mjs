@@ -40,6 +40,7 @@ async function tap(what, seconds) {
 const open = () => shell(`am start -W -n ${app}/.MainActivity`);
 
 shell("settings put global hide_error_dialogs 1");
+shell("am force-stop com.google.android.apps.nexuslauncher");
 adb("install", "-r", process.argv[2]);
 shell(`pm clear ${app}`);
 shell(`ime disable ${app}/.ime.LoquaraImeService`);

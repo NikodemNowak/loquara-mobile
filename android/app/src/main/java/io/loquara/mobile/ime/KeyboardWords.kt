@@ -107,46 +107,51 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
             app.dictation.endOffer()
         }
     }
-    Row(
-        Modifier
-            .fillMaxSize()
-            .padding(start = 16.dp, end = 8.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        Arrangement.spacedBy(8.dp),
-        Alignment.CenterVertically
-    ) {
-        when (val step = offer.step) {
-            OfferStep.Asking -> {
-                val heard = stringResource(R.string.offer_heard, offer.languageName)
-                val addLabel = if (offer.downloadBytes > 0) {
-                    stringResource(R.string.offer_add_size, size(context, offer.downloadBytes))
-                } else {
-                    stringResource(R.string.offer_add)
-                }
-                Announcement(heard)
-                Text(heard, Modifier.weight(1f), style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Chip(addLabel, isOn = true, onClick = app.dictation::acceptOffer)
-                Chip(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+    val contentModifier = Modifier
+        .fillMaxSize()
+        .padding(horizontal = 16.dp)
+        .semantics { liveRegion = LiveRegionMode.Polite }
+    when (val step = offer.step) {
+        OfferStep.Asking -> {
+            val heard = stringResource(R.string.offer_heard, offer.languageName)
+            val addLabel = if (offer.downloadBytes > 0) {
+                stringResource(R.string.offer_add_size, size(context, offer.downloadBytes))
+            } else {
+                stringResource(R.string.offer_add)
             }
+            Column(contentModifier, Arrangement.Center) {
+                Announcement(heard)
+                Text(heard, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StripAction(addLabel, app.dictation::acceptOffer)
+                    StripAction(stringResource(R.string.offer_not_now), app.dictation::declineOffer)
+                }
+            }
+        }
 
-            is OfferStep.Downloading -> {
-                val failure = step.failure
-                if (failure != null) {
-                    val reason = stringResource(failure.message)
+        is OfferStep.Downloading -> {
+            val failure = step.failure
+            if (failure != null) {
+                val reason = stringResource(failure.message)
+                Column(contentModifier, Arrangement.Center) {
                     Announcement(reason)
-                    Text(
-                        reason,
-                        Modifier.weight(1f),
-                        style = Theme.caption,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Chip(stringResource(R.string.common_try_again), isOn = true, onClick = app.dictation::retryOffer)
-                    Chip(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
-                } else {
-                    val status = step.percent?.let { stringResource(R.string.languages_downloading, "$it") }
-                        ?: stringResource(R.string.languages_waiting)
-                    val look = Theme.look
+                    Text(reason, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StripAction(stringResource(R.string.common_try_again), app.dictation::retryOffer)
+                        StripAction(stringResource(R.string.offer_not_now), app.dictation::declineOffer)
+                    }
+                }
+            } else {
+                val status = step.percent?.let { stringResource(R.string.languages_downloading, "$it") }
+                    ?: stringResource(R.string.languages_waiting)
+                val look = Theme.look
+                Row(contentModifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
                         Text(status, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.line)) {
@@ -156,17 +161,20 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
                     Chip(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
                 }
             }
+        }
 
-            OfferStep.Reading -> Text(
+        OfferStep.Reading -> Box(contentModifier, Alignment.CenterStart) {
+            Text(
                 stringResource(R.string.offer_reading),
-                Modifier.weight(1f),
                 style = Theme.caption,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
 
-            is OfferStep.Done -> {
-                val done = stringResource(R.string.offer_done)
+        is OfferStep.Done -> {
+            val done = stringResource(R.string.offer_done)
+            Row(contentModifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Announcement(done)
                 Text(done, Modifier.weight(1f), style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Chip(stringResource(R.string.keyboard_paste), isOn = true) {
@@ -178,6 +186,12 @@ private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardA
         }
     }
 }
+
+@Composable
+private fun StripAction(text: String, onClick: () -> Unit) = Box(
+    Modifier.height(34.dp).pressable(onClick = onClick),
+    Alignment.Center
+) { Text(text, style = Theme.label, maxLines = 1) }
 
 /** As much of a long text as the rows need. The line break keeps the end in its place when the beginning goes. */
 private fun newest(words: List<String>): List<String> {

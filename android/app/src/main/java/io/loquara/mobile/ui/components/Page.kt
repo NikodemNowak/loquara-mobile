@@ -160,11 +160,11 @@ fun SwitchRow(title: String, detail: String? = null, isOn: Boolean, onChange: (B
 @Composable
 fun <T> ChoiceRow(
     title: String,
-    detail: String? = null,
     choices: List<T>,
     name: @Composable (T) -> String,
     chosen: T,
     modifier: Modifier = Modifier,
+    detail: String? = null,
     onChoose: (T) -> Unit
 ) {
     var isOpen by remember { mutableStateOf(false) }

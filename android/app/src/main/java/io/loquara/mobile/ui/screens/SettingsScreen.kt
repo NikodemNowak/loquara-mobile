@@ -118,10 +118,10 @@ private fun DictationSettings(app: LoquaraApp, navigator: Navigator) {
     }
     ChoiceRow(
         stringResource(R.string.microphone_title),
-        stringResource(R.string.microphone_body),
         MicrophoneChoice.entries,
         { stringResource(it.title) },
-        settings.microphone
+        settings.microphone,
+        detail = stringResource(R.string.microphone_body)
     ) { choice -> app.settings.update { it.copy(microphone = choice) } }
 }
 
