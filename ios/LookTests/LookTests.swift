@@ -29,9 +29,9 @@ final class LookTests: XCTestCase {
             "activityForeignResume",
             "activityForeignDone",
         ]
-        for state in states {
+        for (index, state) in states.enumerated() {
             launch(state, lang: lang)
-            wait(4)
+            wait(index == 0 ? 8 : 5)
             XCUIDevice.shared.press(.home)
             wait(3)
             snap("\(lang)-\(state)-1-island")

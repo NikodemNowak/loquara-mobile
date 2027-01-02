@@ -185,7 +185,7 @@ private struct KeyboardStrip: View {
         HStack(spacing: 6) {
             Text(offer.questionTitle)
                 .font(Theme.captionFont)
-                .lineLimit(1)
+                .lineLimit(2)
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onAppear { AccessibilityNotification.Announcement(offer.questionTitle).post() }

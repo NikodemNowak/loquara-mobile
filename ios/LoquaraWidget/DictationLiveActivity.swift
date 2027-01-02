@@ -96,7 +96,7 @@ private struct Headline: View {
         case .recording: localized(state.isHeard && !isNarrow ? "record_ios_heard" : "record_listening")
         case .transcribing: state.title
         case .done: localized(state.isCopied ? "record_copied" : "record_finish")
-        case .foreignDone: localized(state.isCopied ? "notes_copied" : "foreign_done")
+        case .foreignDone: isNarrow ? "Loquara" : localized(state.isCopied ? "notes_copied" : "foreign_done")
         case .failed, .discarded, .foreignAsk, .foreignDownloading, .foreignResume, .foreignReading, .foreignFailed:
             "Loquara"
         }
@@ -193,11 +193,17 @@ private struct Details: View {
                 VoiceLight(isHeard: false).padding(.horizontal, 20)
             case .foreignDone:
                 HStack(spacing: 12) {
-                    Text(state.text)
-                        .font(Theme.bodyFont)
-                        .lineLimit(3)
-                        .privacySensitive()
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(localized(state.isCopied ? "notes_copied" : "foreign_done"))
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.secondaryText)
+                            .lineLimit(1)
+                        Text(state.text)
+                            .font(Theme.bodyFont)
+                            .lineLimit(2)
+                            .privacySensitive()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button(localized(state.isCopied ? "notes_copied" : "common_copy"), intent: CopyForeignTextIntent())
                         .buttonStyle(ActionStyle(isMain: !state.isCopied, height: buttonHeight))
                         .frame(width: 112)

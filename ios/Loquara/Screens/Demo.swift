@@ -180,10 +180,14 @@
                     .init(stage: .foreignDone, text: "Guten Tag, wie geht es dir?")
                 default: .init(stage: .recording)
                 }
-            _ = try? Activity.request(
-                attributes: DictationActivity(startedAt: .now),
-                content: ActivityContent(state: content, staleDate: nil)
-            )
+            do {
+                _ = try Activity.request(
+                    attributes: DictationActivity(startedAt: .now),
+                    content: ActivityContent(state: content, staleDate: nil)
+                )
+            } catch {
+                print("Demo activity request failed for \(name): \(error)")
+            }
         }
 
         /// Something like syllables and pauses.
