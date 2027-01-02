@@ -13,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
@@ -32,6 +31,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.loquara.mobile.FakeSpeechCore
@@ -672,7 +672,13 @@ class ScreensTest(private val look: String) {
         picture("40-offer-keyboard-downloading")
 
         stateFlow.value = stateFlow.value.copy(
-            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.Keyboard, OfferStep.Done("Guten Tag.", noteId))
+            offer = LanguageOffer(
+                "de",
+                german,
+                32_000_000L,
+                OfferSurface.Keyboard,
+                OfferStep.Done("Guten Tag.", noteId)
+            )
         )
         pass(600)
         picture("41-offer-keyboard-done")

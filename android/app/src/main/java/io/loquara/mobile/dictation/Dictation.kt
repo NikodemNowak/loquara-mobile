@@ -190,7 +190,7 @@ class Dictation(
         return take(recordings.create(clock()))
     }
 
-    private fun take(recording: Recording) = Take(recording, ::openStream, ::onLiveText).also { live = it }
+    private fun take(recording: Recording) = Take(recording, ::openStream, report = ::onLiveText).also { live = it }
 
     fun onSound(samples: ShortArray) {
         val level = Recorder.loudness(samples)
