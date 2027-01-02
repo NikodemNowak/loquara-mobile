@@ -71,7 +71,7 @@ impl Quant {
             group,
             int4,
             lay,
-            w,
+            w: crate::kernels::Lines::new(w),
             #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
             file: None,
             s,

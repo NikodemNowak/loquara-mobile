@@ -1587,11 +1587,16 @@ pub struct Quant {
     group: usize,
     int4: bool,
     lay: Lay,
-    w: Vec<u8>,   // ceil(n / 8) panels of k * 8 (int8) or k * 4 (int4) bytes
+    w: Lines,     // ceil(n / 8) panels of k * 8 (int8) or k * 4 (int4) bytes
     #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
     file: Option<crate::map::Part>, // int4: the rows as in the model file, instead of `w` (`x86_int::unpack`)
     s: Vec<f32>, // ceil(n / 8) panels x k / group groups x 8 scales
 }
+
+/// Bytes from the start of a cache line on.
+pub struct Lines { v: Vec<u8>, at: usize }
+impl Lines { pub fn new(w: Vec<u8>) -> Lines { let mut v = vec![0u8; w.len() + 63]; let at = v.as_ptr().align_offset(64); v[at..at + w.len()].copy_from_slice(&w); v.truncate(at + w.len()); Lines { v, at } } }
+impl core::ops::Deref for Lines { type Target = [u8]; fn deref(&self) -> &[u8] { &self.v[self.at..] } }
 
 /// The weight layout, chosen at load for the path that multiplies it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1690,7 +1695,7 @@ impl Quant {
             group,
             int4,
             lay,
-            w,
+            w: Lines::new(w),
             #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
             file: None,
             s,
@@ -1714,7 +1719,7 @@ impl Quant {
                 s[(j / 8 * ng + c) * 8 + j % 8] = scale(j, c) / 16.0;
             }
         }
-        Quant { n, k, group, int4: true, lay: Lay::Dot4, w: Vec::new(), file: Some(file), s }
+        Quant { n, k, group, int4: true, lay: Lay::Dot4, w: Lines::new(Vec::new()), file: Some(file), s }
     }
 
     fn panel_bytes(&self) -> usize {
@@ -4636,7 +4641,7 @@ pub fn gemm_attn_qk(q: &[f32], rows: usize, k: &[f32], tk: usize, dh: usize, k_s
             group,
             int4: false,
             lay,
-            w,
+            w: Lines::new(w),
             #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
             file: None,
             s,
@@ -4695,7 +4700,7 @@ pub fn gemm_attn_wv(att: &[f32], rows: usize, tk: usize, v: &[f32], dh: usize, v
             group: G,
             int4: false,
             lay,
-            w,
+            w: Lines::new(w),
             #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
             file: None,
             s,
