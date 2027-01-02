@@ -1273,6 +1273,16 @@ impl FrontCache {
     }
 }
 
+/// How well a language's model explains some audio: what [`crate::Models::fit_score`] returns.
+#[derive(Clone, Copy, Debug)]
+pub struct Fit {
+    pub tokens: usize,
+    /// Letters and digits written. Unlike tokens, about the same for every vocabulary.
+    pub chars: usize,
+    /// Sum of the tokens' log-probabilities.
+    pub logp: f32,
+}
+
 /// A recognized token: vocabulary id, output frame (40 ms) and log-probability.
 #[derive(Clone, Copy, Debug)]
 pub struct Token {
@@ -2503,10 +2513,15 @@ impl Model {
     }
 
     /// Full-context decoding score `(num_tokens, sum_logp)` for comparing candidate languages on the same audio.
-    pub fn fit_score(&self, audio: &[f32], lang: usize, beam: usize) -> (usize, f32) {
+    pub fn fit_score(&self, audio: &[f32], lang: usize, beam: usize) -> Fit {
+        let none = Fit { tokens: 0, chars: 0, logp: f32::NEG_INFINITY };
+        let fit = |toks: &[Token], logp: f32| {
+            let text = toks.iter().flat_map(|t| self.pieces[t.id as usize].chars());
+            Fit { tokens: toks.len(), chars: text.filter(|c| c.is_alphanumeric()).count(), logp }
+        };
         let beam = beam.clamp(1, MAX_BEAM);
         let Some((enc, te)) = self.encode_audio(audio, lang, None) else {
-            return (0, f32::NEG_INFINITY);
+            return none;
         };
         let mut steps = Steps::default();
         steps.begin();
@@ -2523,14 +2538,14 @@ impl Model {
             };
             let (toks, lp) = Model::best_with_score(&hyps);
             if !lp.is_finite() {
-                return (0, f32::NEG_INFINITY);
+                return none;
             }
-            return (toks.len(), lp);
+            return fit(&toks, lp);
         }
         let mut dec = Decoding::start(self, lang, &mut steps);
         let toks = self.greedy(&enc, te, lang, &mut dec, 0, Some(&mut steps));
         let lp: f32 = toks.iter().map(|t| t.logp).sum();
-        (toks.len(), lp)
+        fit(&toks, lp)
     }
 
     fn beam_tdt(

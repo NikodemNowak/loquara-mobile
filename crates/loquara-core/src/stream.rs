@@ -739,8 +739,8 @@ impl Worker {
     }
 
     /// Scores the active and candidate recognizers on the same audio using
-    /// `logp + 0.7 * n_tokens + 2.0 * ln(lid_p + 0.001)`, also requiring the candidate's own
-    /// `logp + 0.7 * n_tokens` score to clear `asr_margin`. On rejection or candidate load error,
+    /// [`asr_score`] `+ 2.0 * ln(lid_p + 0.001)`, also requiring the candidate's own
+    /// [`asr_score`] to clear `asr_margin`. On rejection or candidate load error,
     /// keeps the active pack loaded and stays with the current language.
     #[allow(clippy::too_many_arguments)]
     fn verify_with_fit(
@@ -766,12 +766,12 @@ impl Worker {
             return false;
         };
         let cand_engine = self.lock().engine_for(cand_lang);
-        let cand_fit = match cand_engine {
+        let (cand_fit, cand_pnc) = match cand_engine {
             Ok(eng) => match eng
                 .models
                 .fit_score(&padded, cand_lang, tinyasr::DEFAULT_BEAM)
             {
-                Ok(fit) => fit,
+                Ok(fit) => (fit, eng.models.has_pnc()),
                 Err(_) => {
                     self.lock().restore_engine(cur_engine.clone());
                     return false;
@@ -782,14 +782,9 @@ impl Worker {
                 return false;
             }
         };
-        let asr_score = |(nt, lp): (usize, f32)| -> f32 {
-            if !lp.is_finite() {
-                return f32::NEG_INFINITY;
-            }
-            lp + 0.7 * nt as f32
-        };
-        let cur_asr = asr_score(cur_fit);
-        let cand_asr = asr_score(cand_fit);
+        let by_chars = alphabetic(cur_lang) && alphabetic(cand_lang);
+        let cur_asr = asr_score(cur_fit, by_chars, cur_engine.models.has_pnc());
+        let cand_asr = asr_score(cand_fit, by_chars, cand_pnc);
         let cur_score = cur_asr + 2.0 * (cur_p + 0.001).ln();
         let cand_score = cand_asr + 2.0 * (cand_p + 0.001).ln();
         let win = cand_asr > cur_asr + asr_margin && cand_score > cur_score + hysteresis;
@@ -1206,6 +1201,29 @@ impl<'a> Live<'a> {
         self.take(events);
         self.take_part(self.position, false)
     }
+}
+
+/// Whether a language is written with letters: Chinese, Japanese, Korean, Thai, Lao, Burmese and Khmer are not
+/// measured by [`asr_score`]'s characters.
+fn alphabetic(code: &str) -> bool {
+    let base = code.split(['-', '_']).next().unwrap_or(code);
+    !matches!(base, "ja" | "zh" | "yue" | "ko" | "th" | "lo" | "my" | "km")
+}
+
+/// How well a model explains some speech: its log-probability and a bonus for what it wrote, which a model hearing
+/// another language writes little of. The bonus is per letter: vocabularies differ in how many tokens a word takes
+/// (the English model takes 30% fewer). Where letters do not compare, it is per token, and the tokens of the English
+/// model (the one with punctuation) count for more.
+fn asr_score(fit: tinyasr::Fit, by_chars: bool, long_tokens: bool) -> f32 {
+    if !fit.logp.is_finite() {
+        return f32::NEG_INFINITY;
+    }
+    let bonus = match (by_chars, long_tokens) {
+        (true, _) => 0.35 * fit.chars as f32,
+        (false, true) => fit.tokens as f32,
+        (false, false) => 0.7 * fit.tokens as f32,
+    };
+    fit.logp + bonus
 }
 
 fn session<'m>(

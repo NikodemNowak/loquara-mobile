@@ -54,7 +54,7 @@ impl Switcher {
     /// Wait briefly after a rejected candidate so we do not thrash on borderline windows.
     pub(crate) const REJECT_COOLDOWN: usize = SECOND;
 
-    /// Minimum gain (nats) of the candidate recognizer's own score (`logp + 0.7 * n_tokens`).
+    /// Minimum gain (nats) of the candidate recognizer's own score (`asr_score` in stream.rs).
     pub(crate) const ASR_MARGIN_TURN: f32 = 1.0;
     pub(crate) const ASR_MARGIN_SLIDE: f32 = 1.0;
     /// Extra hysteresis (nats) favoring the active language after adding the language-ID prior.

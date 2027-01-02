@@ -87,6 +87,7 @@ pub use context::DEFAULT_CONTEXT_SCORE;
 #[cfg(feature = "std")]
 pub use cores::fast_cores;
 pub use file::Transcription;
+pub use model::Fit;
 pub use session::Session;
 pub use vad::{Vad, VadState};
 
@@ -300,9 +301,9 @@ impl Models {
         self.asr.full_head(turn, lang, front, steps).1
     }
 
-    /// Full-context `(num_tokens, sum_logp)` score of `lang` on 16 kHz mono audio, used to compare
+    /// Full-context score of `lang` on 16 kHz mono audio, used to compare
     /// candidate languages on the same speech.
-    pub fn fit_score(&self, audio: &[f32], lang: &str, beam: usize) -> Result<(usize, f32), String> {
+    pub fn fit_score(&self, audio: &[f32], lang: &str, beam: usize) -> Result<Fit, String> {
         let lang = self.one_lang(lang)?;
         Ok(self.with_threads(|| self.asr.fit_score(audio, lang, beam)))
     }
