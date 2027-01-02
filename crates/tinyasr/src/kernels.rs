@@ -325,7 +325,7 @@ fn kernel<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; NR], 
 #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"), all(target_arch = "arm", any(target_os = "android", target_os = "linux")))))]
 #[inline(always)]
 fn kernel<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; NR], out: &mut [[f32; NR]; R]) {
-    let rows: [&[f32]; R] = from_fn(|r| &a[r * k..(r + 1) * k]);
+    let rows: [&[f32]; R] = core::array::from_fn(|r| &a[r * k..(r + 1) * k]);
     let mut acc = [*init; R];
     for (p, b) in panel[..k * NR].chunks_exact(NR).enumerate() {
         for r in 0..R {
@@ -436,7 +436,7 @@ fn kernel_acc<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; N
         let start: [float32x4_t; 4] = [vld1q_f32(ip), vld1q_f32(ip.add(4)), vld1q_f32(ip.add(8)), vld1q_f32(ip.add(12))];
         let mut acc = [start; R];
         let (ap, bp) = (a.as_ptr(), panel.as_ptr());
-        let a_ptrs: [*const f32; R] = from_fn(|r| ap.add(r * k));
+        let a_ptrs: [*const f32; R] = core::array::from_fn(|r| ap.add(r * k));
         // 4 k at a time: one load of each row's 4 values, used by lane (the same multiply-adds in the same order)
         macro_rules! step {
             ($l:literal, $p:expr, $av:expr) => {
@@ -453,7 +453,7 @@ fn kernel_acc<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; N
         let k4 = k / 4 * 4;
         let mut p = 0;
         while p < k4 {
-            let av: [float32x4_t; R] = from_fn(|r| vld1q_f32(a_ptrs[r].add(p)));
+            let av: [float32x4_t; R] = core::array::from_fn(|r| vld1q_f32(a_ptrs[r].add(p)));
             step!(0, p, av);
             step!(1, p + 1, av);
             step!(2, p + 2, av);
@@ -1124,7 +1124,7 @@ pub fn layer_norm_inplace(x: &mut [f32], d: usize, w: &[f32], b: &[f32]) {
             // -0: what `Iterator::sum` starts from
             let (mut mean, mut var) = ([-0f32; 8], [-0f32; 8]);
             {
-                let rows: [&[f32]; 8] = from_fn(|r| &x[r * d..(r + 1) * d]);
+                let rows: [&[f32]; 8] = core::array::from_fn(|r| &x[r * d..(r + 1) * d]);
                 for i in 0..d {
                     for r in 0..8 {
                         mean[r] += rows[r][i];
@@ -1208,7 +1208,7 @@ pub fn log_sum_exps(rows: &[f32], n: usize) -> Vec<f32> {
             }
             let mut s = [-0f32; 4];
             if e.len() == 4 * n {
-                let r: [&[f32]; 4] = from_fn(|r| &e[r * n..(r + 1) * n]);
+                let r: [&[f32]; 4] = core::array::from_fn(|r| &e[r * n..(r + 1) * n]);
                 for i in 0..n {
                     for l in 0..4 {
                         s[l] += r[l][i];
@@ -4032,7 +4032,7 @@ impl QuantF {
 #[cfg(not(target_arch = "aarch64"))]
 #[inline(always)]
 fn kernel_q8<const R: usize>(a: &[f32], k: usize, panel: &[i8], sc: &[f32; NR], init: &[f32; NR], out: &mut [[f32; NR]; R]) {
-    let rows: [&[f32]; R] = from_fn(|r| &a[r * k..(r + 1) * k]);
+    let rows: [&[f32]; R] = core::array::from_fn(|r| &a[r * k..(r + 1) * k]);
     let mut acc = [[0f32; NR]; R];
     for (p, q) in panel[..k * NR].chunks_exact(NR).enumerate() {
         let mut b = [0f32; NR];
@@ -4065,7 +4065,7 @@ fn kernel_q8<const R: usize>(a: &[f32], k: usize, panel: &[i8], sc: &[f32; NR], 
     unsafe {
         let ip = init.as_ptr();
         let start: [float32x4_t; 4] = [vld1q_f32(ip), vld1q_f32(ip.add(4)), vld1q_f32(ip.add(8)), vld1q_f32(ip.add(12))];
-        let s: [float32x4_t; 4] = from_fn(|j| vld1q_f32(sc.as_ptr().add(4 * j)));
+        let s: [float32x4_t; 4] = core::array::from_fn(|j| vld1q_f32(sc.as_ptr().add(4 * j)));
         let mut acc = [[vdupq_n_f32(0.0); 4]; R];
         let (ap, bp) = (a.as_ptr(), panel.as_ptr());
         for p in 0..k {
@@ -4531,7 +4531,7 @@ mod x86 {
             let wp = wp as *const __m128i;
             // 16-bit lanes (output 2p, 2p + 1) of byte i
             let il = _mm_setr_epi8(0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15);
-            let q: [__m128i; 4] = from_fn(|p| _mm_shuffle_epi8(_mm_loadu_si128(wp.add(p)), il));
+            let q: [__m128i; 4] = core::array::from_fn(|p| _mm_shuffle_epi8(_mm_loadu_si128(wp.add(p)), il));
             // 32-bit lanes: outputs 0..4 (resp. 4..8) of bytes 0..4 and 4..8
             let (l01, h01) = (_mm_unpacklo_epi16(q[0], q[1]), _mm_unpackhi_epi16(q[0], q[1]));
             let (l23, h23) = (_mm_unpacklo_epi16(q[2], q[3]), _mm_unpackhi_epi16(q[2], q[3]));
@@ -4681,7 +4681,7 @@ mod x86 {
         unsafe {
             let mut acc = [[_mm512_setzero_ps(); P]; R];
             for p in 0..k {
-                let b: [__m512; P] = from_fn(|j| _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(_mm_loadu_si128(q.add((j * k + p) * NR) as *const _))));
+                let b: [__m512; P] = core::array::from_fn(|j| _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(_mm_loadu_si128(q.add((j * k + p) * NR) as *const _))));
                 for r in 0..R {
                     let x = _mm512_set1_ps(*a.add(r * k + p));
                     for j in 0..P {
@@ -4725,7 +4725,7 @@ mod x86 {
             };
             let mut acc = [[_mm256_setzero_ps(); 8]; R];
             for p in 0..k {
-                let b: [__m256; 8] = from_fn(|h| widen(q.add(((h / 2) * k + p) * NR + 8 * (h % 2))));
+                let b: [__m256; 8] = core::array::from_fn(|h| widen(q.add(((h / 2) * k + p) * NR + 8 * (h % 2))));
                 for r in 0..R {
                     let x = _mm256_set1_ps(*a.add(r * k + p));
                     for h in 0..8 {
@@ -5228,7 +5228,7 @@ mod tests {
         for &(m, k) in &[(1, 16), (5, 64), (13, 512), (64, 96), (7, 1536), (30, 48)] {
             let a: Vec<f32> = (0..m * k).map(|_| rnd(&mut seed)).collect();
             let panel: Vec<f32> = (0..k * NR).map(|_| rnd(&mut seed)).collect();
-            let init: [f32; NR] = from_fn(|_| rnd(&mut seed));
+            let init: [f32; NR] = core::array::from_fn(|_| rnd(&mut seed));
             for cols in [16, 5] {
                 let stride = 21;
                 let mut want = vec![0f32; m * stride];
