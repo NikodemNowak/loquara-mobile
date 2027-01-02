@@ -113,7 +113,15 @@ class Take(
                 val rest = checkNotNull(stream).finish()
                 val parts = before + Part(rest.text.trim(), rest.language, recording.size)
                 val spoken = parts.filter { it.text.isNotEmpty() }
-                return Transcript(spoken.joinToString("\n\n") { it.text }, spoken.lastOrNull()?.language.orEmpty())
+                val text = buildString {
+                    var continues = false
+                    for (part in spoken) {
+                        if (isNotEmpty()) append(if (continues) " " else "\n\n")
+                        append(part.text)
+                        continues = part.continues
+                    }
+                }
+                return Transcript(text, spoken.lastOrNull()?.language.orEmpty())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IllegalStateException) {

@@ -34,8 +34,9 @@ data class StreamUpdate(
  * A part of a long text that is done with: a new stream can go on after it.
  *
  * @property end the number of samples from the beginning up to its end
+ * @property continues true when the next part follows after a language switch and joins with a space
  */
-data class Part(val text: String, val language: String, val end: Long)
+data class Part(val text: String, val language: String, val end: Long, val continues: Boolean = false)
 
 /** Recognizes while somebody speaks. Used from one thread at a time. */
 interface SpeechStream : AutoCloseable {

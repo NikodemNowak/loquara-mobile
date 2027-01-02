@@ -142,10 +142,11 @@ loquara_stream *loquara_stream_start(
  * - "advice": null, "silent" (the microphone delivers nothing), "tooQuiet", "tooNoisy" or "tooLoud".
  * - "waiting": seconds of audio kept for later. Whoever reads a long recording from a file should wait
  *   while this is more than a few seconds, or all of it ends up in memory.
- * - "parts": finished parts of the text, every few minutes, as {"text", "language", "end"}. A part is
- *   the same as its phrases, with paragraphs. "end" counts the samples from the beginning of the stream
- *   up to its end: a new stream can go on from there after a crash. The whole text is all parts and
- *   what came after them, with empty lines in between.
+ * - "parts": finished parts of the text, as {"text", "language", "end", "continues"}. A part is the
+ *   same as its phrases, with paragraphs. "end" counts the samples from the beginning of the stream
+ *   up to its end: a new stream can go on from there after a crash. "continues" is true when the next
+ *   part follows after a language switch and joins with a single space; otherwise join with an empty
+ *   line.
  */
 char *loquara_stream_push(
     const loquara_stream *stream,

@@ -36,6 +36,23 @@ struct TextPart: Codable, Equatable {
     var language: String
     /// The number of samples from the beginning up to its end.
     var end: Int
+    /// True when the next part follows after a language switch and joins with a space.
+    var continues = false
+
+    init(text: String, language: String, end: Int, continues: Bool = false) {
+        self.text = text
+        self.language = language
+        self.end = end
+        self.continues = continues
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        text = try box.decode(String.self, forKey: .text)
+        language = try box.decode(String.self, forKey: .language)
+        end = try box.decode(Int.self, forKey: .end)
+        continues = try box.decodeIfPresent(Bool.self, forKey: .continues) ?? false
+    }
 }
 
 /// Recognizes while somebody speaks. Used from one thread at a time.

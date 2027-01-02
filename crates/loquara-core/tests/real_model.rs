@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use loquara_core::recognizer::{Recognizer, Transcript};
 use loquara_core::store;
-use loquara_core::stream::Stream;
+use loquara_core::stream::{Part, Stream};
 
 /// 16-bit mono 16 kHz WAV with a plain 44-byte header.
 fn wav(name: &str) -> Vec<f32> {
@@ -230,25 +230,25 @@ fn stream_with_parts(
     recognizer: &Arc<Mutex<Recognizer>>,
     audio: &[f32],
     languages: &[&str],
-) -> (Transcript, Vec<String>) {
+) -> (Transcript, Vec<Part>, Vec<String>) {
     let mut stream = Stream::start(recognizer.clone(), languages, &[]).unwrap();
     let mut phrases = Vec::new();
     let mut parts = Vec::new();
     for samples in audio.chunks(1600) {
         let mut update = stream.push(samples).unwrap();
         phrases.append(&mut update.phrases);
-        parts.extend(update.parts.into_iter().map(|p| p.language));
+        parts.append(&mut update.parts);
         while update.waiting > 2.0 {
             std::thread::sleep(std::time::Duration::from_millis(2));
             update = stream.push(&[]).unwrap();
             phrases.append(&mut update.phrases);
-            parts.extend(update.parts.into_iter().map(|p| p.language));
+            parts.append(&mut update.parts);
         }
     }
     loop {
         let mut update = stream.push(&[]).unwrap();
         phrases.append(&mut update.phrases);
-        parts.extend(update.parts.into_iter().map(|p| p.language));
+        parts.append(&mut update.parts);
         if update.waiting == 0.0 {
             break;
         }
@@ -257,7 +257,7 @@ fn stream_with_parts(
     std::thread::sleep(std::time::Duration::from_millis(150));
     let mut update = stream.push(&[]).unwrap();
     phrases.append(&mut update.phrases);
-    parts.extend(update.parts.into_iter().map(|p| p.language));
+    parts.append(&mut update.parts);
     let result = stream.finish().unwrap();
     let flat_text = result.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let flat_phrases = phrases
@@ -269,12 +269,13 @@ fn stream_with_parts(
         flat_text.starts_with(&flat_phrases),
         "final phrases changed!\n  phrases={flat_phrases:?}\n  text={flat_text:?}"
     );
-    if parts.last().map(String::as_str) != Some(result.language.as_str())
+    let mut langs: Vec<String> = parts.iter().map(|p| p.language.clone()).collect();
+    if langs.last().map(String::as_str) != Some(result.language.as_str())
         && !result.language.is_empty()
     {
-        parts.push(result.language.clone());
+        langs.push(result.language.clone());
     }
-    (result, parts)
+    (result, parts, langs)
 }
 
 #[test]
@@ -290,12 +291,14 @@ fn switches_language_while_speaking() {
         audio.extend(&english);
         audio.resize(audio.len() + pause, 0.0);
         audio.extend(&polish);
-        let (result, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
+        let (result, parts, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
         println!(
             "pl->en->pl pause={pause} langs={langs:?} text={:?}",
             result.text
         );
         assert_eq!(langs, vec!["pl", "en", "pl"]);
+        assert!(!result.text.contains("\n\n"), "{}", result.text);
+        assert!(parts.iter().all(|p| p.continues), "{parts:?}");
         assert!(result.text.contains("biura podróży"), "{}", result.text);
         assert!(result.text.contains("satellite"), "{}", result.text);
     }
@@ -315,10 +318,12 @@ fn short_sentence_in_another_language_does_not_duplicate() {
     audio.extend_from_slice(short_pl);
     audio.resize(audio.len() + 3 * 16_000, 0.0);
     audio.extend(&english);
-    let (result, langs) = stream_with_parts(&recognizer, &audio, &["en", "pl"]);
+    let (result, parts, langs) = stream_with_parts(&recognizer, &audio, &["en", "pl"]);
     println!("short_pl langs={langs:?} text={:?}", result.text);
     assert_eq!(langs, vec!["en", "pl", "en"]);
-    let first_part = result.text.split("\n\n").next().unwrap_or("");
+    assert!(!result.text.contains("\n\n"), "{}", result.text);
+    assert!(parts.iter().all(|p| p.continues), "{parts:?}");
+    let first_part = parts.first().map_or("", |p| p.text.as_str());
     let tail = first_part.split("satellite").nth(1).unwrap_or("");
     // Nothing from the Polish phrase may leak into the first English part before switching.
     assert!(
@@ -348,7 +353,7 @@ fn missing_candidate_pack_keeps_current_language() {
     audio.resize(audio.len() + 16_000, 0.0);
     audio.extend(&polish);
     let recognizer = Arc::new(Mutex::new(Recognizer::new(only_pl.path().to_owned(), 0)));
-    let (result, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
+    let (result, _parts, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
     println!("missing_pack langs={langs:?} text={:?}", result.text);
     assert_eq!(result.language, "pl");
     assert_eq!(langs, vec!["pl"]);
@@ -368,7 +373,7 @@ fn save_memory_disables_live_switching() {
     let mut recognizer = Recognizer::new(root, 0);
     recognizer.save_memory();
     let recognizer = Arc::new(Mutex::new(recognizer));
-    let (result, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
+    let (result, _parts, langs) = stream_with_parts(&recognizer, &audio, &["pl", "en"]);
     println!("save_memory langs={langs:?} text={:?}", result.text);
     assert_eq!(langs, vec!["pl"]);
     assert!(result.text.contains("biura podróży"), "{}", result.text);
@@ -387,9 +392,11 @@ fn switches_between_english_and_arabic() {
     audio.extend(&arabic);
     audio.resize(audio.len() + 16_000, 0.0);
     audio.extend(&english);
-    let (result, langs) = stream_with_parts(&recognizer, &audio, &["en", "ar"]);
+    let (result, parts, langs) = stream_with_parts(&recognizer, &audio, &["en", "ar"]);
     println!("en->ar->en langs={langs:?} text={:?}", result.text);
     assert_eq!(langs, vec!["en", "ar", "en"]);
+    assert!(!result.text.contains("\n\n"), "{}", result.text);
+    assert!(parts.iter().all(|p| p.continues), "{parts:?}");
     assert!(result.text.contains("satellite"), "{}", result.text);
     assert!(result.text.contains("القطار"), "{}", result.text);
 }

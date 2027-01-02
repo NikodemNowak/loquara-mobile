@@ -66,7 +66,12 @@ class Recording internal constructor(private val sound: File, private val folder
                 foreignTo = entry.getString("foreign").split(',').toSet()
                 foreignSince = entry.getLong("at")
             } else if (entry.has("text")) {
-                parts = parts + Part(entry.getString("text"), entry.getString("language"), entry.getLong("end"))
+                parts = parts + Part(
+                    entry.getString("text"),
+                    entry.getString("language"),
+                    entry.getLong("end"),
+                    entry.optBoolean("continues", false)
+                )
                 tries = 0
             } else {
                 tries = entry.getInt("tries")
@@ -154,7 +159,13 @@ class Recording internal constructor(private val sound: File, private val folder
     fun add(part: Part) {
         parts = parts + part
         tries = 0
-        note(JSONObject().put("text", part.text).put("language", part.language).put("end", part.end))
+        note(
+            JSONObject()
+                .put("text", part.text)
+                .put("language", part.language)
+                .put("end", part.end)
+                .put("continues", part.continues)
+        )
     }
 
     /** Nothing is given up. But something that fails again and again is tried only once a day. */

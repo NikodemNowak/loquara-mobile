@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tinyasr::{DEFAULT_CONTEXT_SCORE, Event, Models, Options, Session, Word, lid};
 
 use crate::audio::{Advice, Conditioner};
@@ -35,14 +35,17 @@ pub struct Update {
 
 /// A part of a long recording that is done with. The others neither need its audio nor change it, so
 /// after a crash the recognition can go on behind the last one with a new stream.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Part {
-    /// The same as its phrases, with paragraphs. The whole text is all parts with empty lines
-    /// between them.
+    /// The same as its phrases, with paragraphs. Joined to the next part with a single space when
+    /// `continues` is true, or with an empty line otherwise.
     pub text: String,
     pub language: String,
     /// Samples from the beginning of the stream to the end of the part.
     pub end: usize,
+    /// True when the next part continues the same dictation after a language switch.
+    #[serde(default)]
+    pub continues: bool,
 }
 
 /// A recording in progress. Dropping it cancels the recognition.
@@ -102,6 +105,7 @@ impl Stream {
             heard: sender,
             shown: String::new(),
             past_text: String::new(),
+            past_continues: false,
         };
         let worker = thread::Builder::new()
             .name("loquara-stream".to_owned())
@@ -230,8 +234,10 @@ struct Worker {
     heard: Sender<Heard>,
     /// The tentative text sent last.
     shown: String,
-    /// Finished parts from previous languages, joined by empty lines.
+    /// Finished parts before the active session.
     past_text: String,
+    /// Whether the last part pushed to `past_text` joins to the next with a single space.
+    past_continues: bool,
 }
 
 impl Worker {
@@ -289,10 +295,10 @@ impl Worker {
                     let mut parts = std::mem::take(&mut live.parts);
                     let tail = live.finish_tail();
                     for p in &parts {
-                        self.push_past(&p.text);
+                        self.push_past(&p.text, p.continues);
                     }
                     if let Some(t) = &tail {
-                        self.push_past(&t.text);
+                        self.push_past(&t.text, t.continues);
                         parts.push(t.clone());
                     }
                     if !parts.is_empty() {
@@ -320,24 +326,18 @@ impl Worker {
                     replay: next_audio,
                     replay_start: next_start,
                     prefix_phrases,
-                    part,
+                    parts,
                 } => {
                     held_phrases.clear();
-                    if let Some(p) = part {
-                        self.push_past(&p.text);
+                    for p in &parts {
+                        self.push_past(&p.text, p.continues);
+                    }
+                    if !parts.is_empty() || !prefix_phrases.is_empty() {
                         self.heard
                             .send(Heard {
                                 phrases: prefix_phrases,
                                 tentative: String::new(),
-                                parts: vec![p],
-                            })
-                            .ok();
-                    } else if !prefix_phrases.is_empty() {
-                        self.heard
-                            .send(Heard {
-                                phrases: prefix_phrases,
-                                tentative: String::new(),
-                                parts: Vec::new(),
+                                parts,
                             })
                             .ok();
                     }
@@ -352,14 +352,16 @@ impl Worker {
         Ok(Transcript::new(self.past_text, last_language))
     }
 
-    fn push_past(&mut self, text: &str) {
+    fn push_past(&mut self, text: &str, continues: bool) {
         if text.is_empty() {
             return;
         }
         if !self.past_text.is_empty() {
-            self.past_text.push_str("\n\n");
+            self.past_text
+                .push_str(if self.past_continues { " " } else { "\n\n" });
         }
         self.past_text.push_str(text);
+        self.past_continues = continues;
     }
 
     /// Waits for enough speech to try a language. None when nobody said anything.
@@ -557,8 +559,12 @@ impl Worker {
                                     Switcher::FIT_HYS_TURN,
                                 );
                             if accept {
-                                let part =
-                                    live.end_turn(sw.turn_word_mark, sw.turn_gen, sw.turn_start);
+                                let mut parts = std::mem::take(&mut live.parts);
+                                if let Some(part) =
+                                    live.end_turn(sw.turn_word_mark, sw.turn_gen, sw.turn_start)
+                                {
+                                    parts.push(part);
+                                }
                                 let replay = std::mem::take(&mut sw.turn_audio);
                                 let replay_start = sw.turn_start;
                                 return Ok(Some(Listen::Switch {
@@ -566,7 +572,7 @@ impl Worker {
                                     replay,
                                     replay_start,
                                     prefix_phrases: Vec::new(),
-                                    part,
+                                    parts,
                                 }));
                             }
                             sw.turn_pending = false;
@@ -685,7 +691,11 @@ impl Worker {
             &live.last_open_words,
             live.origin,
         );
+        let mut parts = std::mem::take(&mut live.parts);
         let (prefix_phrases, part) = live.end_session_at(cut);
+        if let Some(p) = part {
+            parts.push(p);
+        }
         let keep_from = cut.saturating_sub(recent_origin).min(sw.recent.len());
         let replay = sw.recent.get(keep_from..).unwrap_or_default().to_vec();
         Ok(Some(Listen::Switch {
@@ -693,7 +703,7 @@ impl Worker {
             replay,
             replay_start: cut,
             prefix_phrases,
-            part,
+            parts,
         }))
     }
 
@@ -797,7 +807,7 @@ impl Worker {
             flushed.append(&mut live.phrases);
             parts = std::mem::take(&mut live.parts);
             for p in &parts {
-                self.push_past(&p.text);
+                self.push_past(&p.text, p.continues);
             }
             (flushed, live.tentative.clone())
         } else {
@@ -850,7 +860,7 @@ enum Listen {
         replay: Vec<f32>,
         replay_start: usize,
         prefix_phrases: Vec<String>,
-        part: Option<Part>,
+        parts: Vec<Part>,
     },
 }
 
@@ -1135,7 +1145,7 @@ impl<'a> Live<'a> {
 
     /// `end` is where the next one begins.
     fn end_session(&mut self, end: usize) {
-        if let Some(part) = self.take_part(end) {
+        if let Some(part) = self.take_part(end, false) {
             if !self.text.is_empty() {
                 // Whoever is silent or speaks for so long starts something new.
                 self.text.push_str("\n\n");
@@ -1145,7 +1155,7 @@ impl<'a> Live<'a> {
         }
     }
 
-    fn take_part(&mut self, end: usize) -> Option<Part> {
+    fn take_part(&mut self, end: usize, continues: bool) -> Option<Part> {
         let text = join(&std::mem::take(&mut self.words));
         if text.is_empty() {
             return None;
@@ -1154,6 +1164,7 @@ impl<'a> Live<'a> {
             text,
             language: self.language.to_owned(),
             end,
+            continues,
         })
     }
 
@@ -1168,7 +1179,7 @@ impl<'a> Live<'a> {
         }
         self.phrases.clear();
         self.last_open_words.clear();
-        self.take_part(turn_start)
+        self.take_part(turn_start, true)
     }
 
     /// Ends the session at `cut`, keeping open words that ended before the cut.
@@ -1179,7 +1190,7 @@ impl<'a> Live<'a> {
             .drain(..)
             .filter(|w| w.end <= cut_sec + 0.02)
             .collect();
-        let mut prefix_phrases = Vec::new();
+        let mut prefix_phrases = std::mem::take(&mut self.phrases);
         if !prefix.is_empty() {
             let p = join(&prefix);
             if !p.is_empty() {
@@ -1187,13 +1198,13 @@ impl<'a> Live<'a> {
             }
             self.words.extend(prefix);
         }
-        (prefix_phrases, self.take_part(cut))
+        (prefix_phrases, self.take_part(cut, true))
     }
 
     fn finish_tail(mut self) -> Option<Part> {
         let events = self.session.finish();
         self.take(events);
-        self.take_part(self.position)
+        self.take_part(self.position, false)
     }
 }
 
@@ -1212,4 +1223,54 @@ fn session<'m>(
     let mut session = Session::new(models, language, options)?;
     session.set_context_phrases(vocabulary, DEFAULT_CONTEXT_SCORE);
     Ok(session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn part_continues_defaults_false_and_serializes() {
+        let legacy: Part =
+            serde_json::from_str(r#"{"text":"Hello.","language":"en","end":16000}"#).unwrap();
+        assert!(!legacy.continues);
+        let switched = Part {
+            text: "Hello.".to_owned(),
+            language: "en".to_owned(),
+            end: 16_000,
+            continues: true,
+        };
+        let json = serde_json::to_string(&switched).unwrap();
+        assert!(json.contains("\"continues\":true"), "{json}");
+        let roundtrip: Part = serde_json::from_str(&json).unwrap();
+        assert_eq!(roundtrip, switched);
+    }
+
+    #[test]
+    fn push_past_uses_space_only_when_previous_part_continues() {
+        let (_, queue) = channel();
+        let (heard, _) = channel();
+        let mut worker = Worker {
+            recognizer: Arc::new(Mutex::new(Recognizer::new(std::path::PathBuf::new(), 1))),
+            languages: vec!["pl".to_owned(), "en".to_owned()],
+            vocabulary: Vec::new(),
+            queue: Queue {
+                audio: queue,
+                shared: Arc::new(Shared::default()),
+                piece: Vec::new().into_iter(),
+                taken: 0,
+            },
+            heard,
+            shown: String::new(),
+            past_text: String::new(),
+            past_continues: false,
+        };
+        worker.push_past("Cześć.", true);
+        worker.push_past("", false);
+        worker.push_past("Hello.", false);
+        worker.push_past("Later.", true);
+        worker.push_past("Again.", false);
+        assert_eq!(worker.past_text, "Cześć. Hello.\n\nLater. Again.");
+        assert!(!worker.past_continues);
+    }
 }
