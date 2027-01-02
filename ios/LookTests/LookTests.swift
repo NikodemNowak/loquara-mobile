@@ -69,7 +69,11 @@ final class LookTests: XCTestCase {
         app.terminate()
         let locale = lang == "pl" ? "pl_PL" : "en_US"
         app.launchArguments = ["-demo", "real", "-wav", wav, "-AppleLanguages", "(\(lang))", "-AppleLocale", locale]
+        let folder = ProcessInfo.processInfo.environment["PICTURES"] ?? "/tmp"
+        app.launchArguments += ["-log", "\(folder)/demo.log"]
         app.launch()
+        wait(20)
+        snap("\(lang)-real-0-start")
         let yes = app.buttons[lang == "pl" ? "Tak, dodaj" : "Yes, add"]
         XCTAssertTrue(yes.waitForExistence(timeout: 180))
         snap("\(lang)-real-1-question")

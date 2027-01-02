@@ -10,6 +10,10 @@ on:
       - "Cargo.lock"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
+    inputs:
+      only_real:
+        description: Of the pictures, only the real run
+        type: boolean
 
 permissions:
   contents: read
@@ -103,6 +107,7 @@ jobs:
           xcrun simctl bootstatus $IPHONE -b > /dev/null
           xcrun simctl install $IPHONE ios/build/Build/Products/Debug-iphonesimulator/Loquara.app
       - name: App and island
+        if: ${{ !inputs.only_real }}
         timeout-minutes: 8
         continue-on-error: true
         run: |
@@ -132,6 +137,7 @@ jobs:
             done
           done
       - name: Keyboard
+        if: ${{ !inputs.only_real }}
         timeout-minutes: 8
         continue-on-error: true
         working-directory: ios
@@ -145,6 +151,7 @@ jobs:
               -testLanguage "$LANG" -testRegion "$REGION"
           done
       - name: Activity
+        if: ${{ !inputs.only_real }}
         timeout-minutes: 22
         continue-on-error: true
         working-directory: ios
@@ -171,6 +178,7 @@ jobs:
       - name: Logs
         if: always()
         run: |
+          cat /tmp/pictures/demo.log || true
           xcrun simctl spawn $IPHONE log show --last 15m --style compact --predicate 'process == "Loquara"' > /tmp/pictures/app.log || true
           grep -E "Demo:|Loquara\]|keyboard:|app:" /tmp/pictures/app.log | tail -60 | cut -c1-300
           cp ~/Library/Logs/DiagnosticReports/*oquara* /tmp/pictures/ 2>/dev/null || true

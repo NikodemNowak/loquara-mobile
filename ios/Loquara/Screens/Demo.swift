@@ -11,6 +11,15 @@
     @Observable
     final class Demo {
         static let shared = UserDefaults.standard.string(forKey: "demo").map { Demo($0) }
+
+        /// To the file of `-log`, as the system log of a simulator hides what NSLog writes.
+        private static func log(_ line: String) {
+            guard let path = UserDefaults.standard.string(forKey: "log") else { return }
+            let url = URL(filePath: path)
+            let earlier = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            try? (earlier + "\(Date.now.formatted(date: .omitted, time: .standard)) \(line)\n")
+                .write(to: url, atomically: true, encoding: .utf8)
+        }
         static let width: CGFloat? = UserDefaults.standard.string(forKey: "width").flatMap(Double.init).map {
             CGFloat($0)
         }
@@ -40,6 +49,7 @@
             ]
 
         private init(_ name: String) {
+            Self.log("demo \(name)")
             Task { await run(name) }
         }
 
@@ -202,14 +212,15 @@
             app.settings.update { $0.with(\.languages, ["en"]) }
             guard let path = UserDefaults.standard.string(forKey: "wav"),
                 let file = try? Data(contentsOf: URL(filePath: path))
-            else { return NSLog("Demo: no recording") }
+            else { return Self.log("no recording") }
             // 16 kHz mono with the usual header of 44 bytes.
             let samples = file.dropFirst(44).withUnsafeBytes { bytes in
                 bytes.bindMemory(to: Int16.self).map { Float($0) / 32_768 }
             }
-            NSLog("Demo: %d samples", samples.count)
+            Self.log("\(samples.count) samples")
             await app.packs.add(["en"]).value
-            NSLog("Demo: usable %@", await app.packs.usableLanguages().joined(separator: ","))
+            let usable = await app.packs.usableLanguages()
+            Self.log("usable \(usable)")
             isReal = true
             let sink = app.dictation.open(await app.packs.usableLanguages())
             app.dictation.onRecordingStarted()
@@ -217,9 +228,9 @@
             app.dictation.onTranscribing()
             await app.dictation.finish()
             let state = app.dictation.state
-            NSLog("Demo: heard %@, error %@", state.lastNote?.text ?? "nothing", String(describing: state.error))
+            Self.log("heard \(state.lastNote?.text ?? "nothing"), error \(String(describing: state.error))")
             try? await Task.sleep(for: .seconds(20))
-            NSLog("Demo: offer %@", String(describing: app.dictation.state.foreignOffer))
+            Self.log("offer \(String(describing: app.dictation.state.foreignOffer))")
         }
 
         /// Something like syllables and pauses.
