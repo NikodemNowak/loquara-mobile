@@ -144,19 +144,21 @@ private struct Details: View {
             case .transcribing:
                 VoiceLight(isHeard: false).padding(.horizontal, 20)
             case .foreignAsk:
-                Text(state.text)
-                    .font(Theme.bodyFont)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                HStack(spacing: 10) {
-                    Button(localized("foreign_not_now"), intent: DeclineForeignLanguageIntent())
-                        .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
-                    Button(state.addLabel, intent: AddForeignLanguageIntent())
-                        .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                VStack(spacing: 10) {
+                    Text(state.text)
+                        .font(Theme.bodyFont)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                    HStack(spacing: 10) {
+                        Button(localized("foreign_not_now"), intent: DeclineForeignLanguageIntent())
+                            .buttonStyle(ActionStyle(isMain: false, height: buttonHeight))
+                        Button(state.addLabel, intent: AddForeignLanguageIntent())
+                            .buttonStyle(ActionStyle(isMain: true, height: buttonHeight))
+                    }
+                    .padding(.horizontal, margin)
                 }
-                .padding(.horizontal, margin)
             case .foreignDownloading:
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {

@@ -15,11 +15,11 @@ struct Language: Codable, Hashable, Identifiable {
         return name.prefix(1).uppercased(with: locale) + name.dropFirst()
     }
 
-    /// As written inside a sentence, lowercase in Polish.
+    /// As written inside a sentence, lowercase first letter in Polish (keeping country names capitalized).
     func sentenceName(in locale: Locale = Language.appLocale) -> String {
         let name = displayName(in: locale)
         guard locale.language.languageCode?.identifier == "pl" else { return name }
-        return name.lowercased(with: locale)
+        return name.prefix(1).lowercased(with: locale) + name.dropFirst()
     }
 
     /// The locale matching the app's active localization.

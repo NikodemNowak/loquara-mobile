@@ -24,10 +24,10 @@ final class LookTests: XCTestCase {
     func testForeignActivities() {
         let lang = ProcessInfo.processInfo.environment["LANG_CODE"] ?? "pl"
         let states = [
+            "activityForeignDone",
             "activityForeignAsk",
             "activityForeignDownloading",
             "activityForeignResume",
-            "activityForeignDone",
         ]
         for (index, state) in states.enumerated() {
             launch(state, lang: lang)
