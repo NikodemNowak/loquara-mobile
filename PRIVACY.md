@@ -8,9 +8,10 @@ of its own.
 - **Microphone.** Used only while you dictate, which the phone also shows with its microphone
   indicator. The sound is turned into text on the phone and never sent. Until the text is a note, the
   sound is kept in a file that only Loquara can read, so that no words are lost if the phone turns off.
-  Then the file is deleted. If you are asked whether to add another language, the file stays until
-  you answer or dictate again, and is deleted on the next start if the app was closed. If no speech
-  was recognized, it is kept for up to 30 days, in case you add the right language. The file is left out of backups, and deleting all notes in Settings deletes it too.
+  Then the file is deleted. While Loquara asks whether to add a language you spoke, it keeps the file
+  until you answer, the question ends, or you start dictating again, and deletes it on the next start
+  if the app was closed. If no speech was recognized, it is kept for up to 30 days, in case you add
+  the right language. The file is left out of backups, and deleting all notes in Settings deletes it too.
 - **Notes, vocabulary and settings.** Stored only in the app on your phone. They leave it when you
   copy, share or export them yourself. Deleting the app deletes them.
 - **Clipboard.** New text is copied so that you can paste it, unless the keyboard has put it into a
