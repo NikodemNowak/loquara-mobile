@@ -491,6 +491,8 @@ final class Dictation {
     func forget(_ note: Note) -> Bool {
         let offered = [state.foreignOffer?.noteID, state.foreignOffer?.createdNoteID, checkingNoteID]
         if offered.contains(note.id) { endOffer() }
+        if let text = shared.foreignOffer?.previousText, text == note.text { shared.foreignOffer = nil }
+        if shared.lastInsertion?.text.contains(note.text) == true { shared.lastInsertion = nil }
         guard let last = state.lastNote, last.id == note.id else { return false }
         // The note may have been edited since.
         shared.pending.forget(last.text)
@@ -507,6 +509,11 @@ final class Dictation {
         inbox.deleteAll()
         shared.lastNote = nil
         shared.pending.forgetOffer()
+        // Also what no offer on the screen stands for any more.
+        shared.foreignOffer = nil
+        shared.foreignJob = nil
+        shared.foreignAnswer = nil
+        shared.lastInsertion = nil
         state.lastNote = nil
         deleteUnwanted(in: folders)
         Task {

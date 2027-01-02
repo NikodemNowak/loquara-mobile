@@ -142,6 +142,11 @@ final class KeyboardModel {
         var offer = shared.foreignOffer.flatMap { offer in
             offer.surface == .keyboard || (offer.fromKeyboard && offer.step == .done) ? offer : nil
         }
+        // Nothing older than a day, and nothing the user has deleted since.
+        if let found = offer, shared.isDeleted(spokenUntil: found.createdAt) || -found.createdAt.timeIntervalSinceNow > 86_400 {
+            shared.foreignOffer = nil
+            offer = nil
+        }
         if status.phase != .idle || status.restorableUntil != nil { offer = nil }
         // A new question or result is shown whole.
         if offer?.recordingID != foreignOffer?.recordingID || offer?.step != foreignOffer?.step {

@@ -119,6 +119,12 @@ final class LiveActivity {
             )
             : nil
         await current.update(mapped, alertConfiguration: alert)
+        // Anyone may see the Lock Screen, so copied words do not stay there.
+        if offer.step == .done, offer.isCopied {
+            self.current = nil
+            lastOfferStage = nil
+            await current.end(mapped, dismissalPolicy: .after(.now + Self.secondsToRead))
+        }
     }
 
     func offerContent(

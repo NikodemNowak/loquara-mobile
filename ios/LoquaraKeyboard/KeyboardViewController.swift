@@ -107,7 +107,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     private func type(_ text: String, after previous: Character?) {
         let inserted = model.settings.value.style.insertion(of: text, after: previous)
         insert(inserted)
-        shared.lastInsertion = SharedState.Insertion(text: inserted, document: document)
+        let isSecret = textDocumentProxy.isSecureTextEntry ?? false
+        shared.lastInsertion = isSecret ? nil : SharedState.Insertion(text: inserted, document: document)
     }
 
     override func viewWillDisappear(_ animated: Bool) {

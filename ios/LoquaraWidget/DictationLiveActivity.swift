@@ -228,14 +228,15 @@ private struct Details: View {
         .accessibilityHidden(true)
     }
 
+    // The label is a view of its own: with a plain title the language question never appeared at all.
     private func button(_ key: String, _ intent: some LiveActivityIntent, isMain: Bool = false) -> some View {
-        Button(localized(key), intent: intent)
+        Button(intent: intent) { Text(localized(key)) }
             .buttonStyle(PillStyle(isMain: isMain, height: Self.height, fill: Self.quiet, isWide: true))
     }
 
     /// As wide as its word.
     private func pill(_ key: String, _ intent: some LiveActivityIntent, isMain: Bool = false) -> some View {
-        Button(localized(key), intent: intent)
+        Button(intent: intent) { Text(localized(key)) }
             .buttonStyle(PillStyle(isMain: isMain, height: Self.height, fill: Self.quiet))
             .fixedSize()
     }
