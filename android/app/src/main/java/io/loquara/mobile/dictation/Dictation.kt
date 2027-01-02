@@ -464,16 +464,20 @@ class Dictation(
     fun acceptOffer() {
         val active = synchronized(offerLock) {
             val active = activeOffer ?: return
-            if (current.value.offer?.step !is OfferStep.Asking) return
+            if (current.value.offer?.step !is OfferStep.Asking || active.isAccepted) return
             active.addedByOffer = active.code !in settings.settings.value.languages
             active.isAccepted = true
             active.acceptedAt = clock()
             active
         }
-        inBackground { keep(active) }
-        packs.add(listOf(active.code))
-        updateOfferStep(OfferStep.Downloading(percent = null))
-        onPacksChanged(packs.state.value)
+        // Both write files, which the screen must not wait for.
+        inBackground {
+            keep(active)
+            if (synchronized(offerLock) { activeOffer !== active }) return@inBackground
+            packs.add(listOf(active.code))
+            updateOfferStep(OfferStep.Downloading(percent = null))
+            onPacksChanged(packs.state.value)
+        }
     }
 
     /** So that the job goes on after the app was closed. */
@@ -551,7 +555,7 @@ class Dictation(
             active.code.takeIf { active.addedByOffer && current.value.offer?.step is OfferStep.Downloading }
         }
         endOffer()
-        if (removeCode != null) packs.remove(removeCode)
+        if (removeCode != null) inBackground { packs.remove(removeCode) }
     }
 
     /** Closes the offer and deletes its kept recording. */
