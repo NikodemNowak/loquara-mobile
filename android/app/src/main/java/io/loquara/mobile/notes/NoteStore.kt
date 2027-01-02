@@ -45,6 +45,21 @@ class NoteStore(
         { update(TABLE, ContentValues().apply { put("text", text) }, "id = ?", arrayOf("$id")) }
     )
 
+    fun correct(id: Long, text: String, language: String) = change(
+        { notes -> notes.map { if (it.id == id) it.copy(text = text, language = language) else it } },
+        {
+            update(
+                TABLE,
+                ContentValues().apply {
+                    put("text", text)
+                    put("language", language)
+                },
+                "id = ?",
+                arrayOf("$id")
+            )
+        }
+    )
+
     fun delete(id: Long) = change(
         { notes -> notes.filterNot { it.id == id } },
         { delete(TABLE, "id = ?", arrayOf("$id")) }

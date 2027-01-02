@@ -186,5 +186,11 @@
   "record_little_room": "Telefon jest prawie pełny: miejsca starczy na około {minutes} min. Godzina zajmuje 115 MB.",
   "record_rescuing": "Dokańczam nagranie, które się urwało…",
   "record_rescued": "Nagranie się urwało. Wszystko do tej chwili jest teraz w notatce.",
-  "record_copied": "Skopiowano"
+  "record_copied": "Skopiowano",
+  "offer_heard": "To brzmiało jak {language}",
+  "offer_add": "Dodaj",
+  "offer_add_size": "Dodaj, {size}",
+  "offer_not_now": "Nie teraz",
+  "offer_reading": "Zapisuję jeszcze raz",
+  "offer_done": "Oto Twój tekst"
 }

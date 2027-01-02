@@ -58,6 +58,8 @@ class DictationEndToEndTest {
         app()
         tile()
         keyboard()
+        arabicToEnglish()
+        foreignOffer()
         foreignAppCannotRecord()
     }
 
@@ -125,6 +127,53 @@ class DictationEndToEndTest {
         Thread.sleep(1_000)
         assertEquals("The text is inserted once", length - 1, field().text.length)
         device.pressHome()
+    }
+
+    private fun arabicToEnglish() {
+        app.packs.add(listOf("ar"))
+        waitUntil(DOWNLOAD_MS) { app.packs.usableLanguages().contains("ar") }
+        // Only Arabic and English are active so the switch tests the exact reported pair.
+        app.packs.remove("pl")
+        waitUntil { "pl" !in app.packs.usableLanguages() }
+        speakConcatenated("ar.wav", "en.wav", silenceSeconds = 1)
+        open()
+        tapDescription(R.string.record_start)
+        waitUntil { app.dictation.state.value.phase == Phase.Recording }
+        Thread.sleep(AR_EN_MS)
+        tapDescription(R.string.record_finish)
+        waitUntil(60_000L) { app.dictation.state.value.phase == Phase.Idle && app.dictation.state.value.lastNote != null }
+        val note = newest()
+        assertTrue("Expected Arabic part in: ${note.text}", note.text.contains("القطار"))
+        assertTrue("Expected English part in: ${note.text}", note.text.contains("thousands of miles"))
+        assertTrue("Expected single space join, not blank line: ${note.text}", !note.text.contains("\n\n"))
+        assertEquals("en", note.language)
+        picture("arabic-to-english")
+    }
+
+    private fun foreignOffer() {
+        speak("de.wav")
+        open()
+        tapDescription(R.string.record_start)
+        waitUntil { app.dictation.state.value.phase == Phase.Recording }
+        Thread.sleep(SPEECH_MS)
+        tapDescription(R.string.record_finish)
+        waitUntil(60_000L) { app.dictation.state.value.offer != null }
+        assertEquals("de", app.dictation.state.value.offer!!.code)
+        picture("foreign-offer")
+        app.dictation.declineOffer()
+    }
+
+    private fun speakConcatenated(first: String, second: String, silenceSeconds: Int) {
+        val header = instrumentation.context.assets.open(first).use { it.readBytes().copyOf(44) }
+        val firstPcm = instrumentation.context.assets.open(first).use { it.readBytes().drop(44).toByteArray() }
+        val silence = ByteArray(silenceSeconds * 16_000 * 2)
+        val secondPcm = instrumentation.context.assets.open(second).use { it.readBytes().drop(44).toByteArray() }
+        File(context.filesDir, "test.wav").outputStream().use { out ->
+            out.write(header)
+            out.write(firstPcm)
+            out.write(silence)
+            out.write(secondPcm)
+        }
     }
 
     private fun foreignAppCannotRecord() {
@@ -201,6 +250,7 @@ class DictationEndToEndTest {
 
         /** As long as the longer recording. */
         const val SPEECH_MS = 8_500L
+        const val AR_EN_MS = 16_000L
         const val ENGLISH = "thousands of miles"
         const val POLISH = "biura podróży"
     }

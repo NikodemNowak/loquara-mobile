@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,21 +44,27 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
+import io.loquara.mobile.dictation.LanguageOffer
+import io.loquara.mobile.dictation.OfferStep
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.settings.TextStyle
 import io.loquara.mobile.ui.Block
+import io.loquara.mobile.ui.components.Announcement
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.light.SpectrumText
+import io.loquara.mobile.ui.size
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
 
 /** What the top of the keyboard shows. */
-private enum class Shown { Chips, Words, Message }
+private enum class Shown { Chips, Words, Message, Offer }
 
 /** What to dictate in and how, then the words as they come, then a short word about the outcome. */
 @Composable
 fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions, modifier: Modifier = Modifier) {
     val state by app.dictation.state.collectAsStateWithLifecycle()
+    val offer = state.offer?.takeIf { it.surface == OfferSurface.Keyboard && !isPassword }
     // Every dictation starts without an error, so the same one shows again after the next.
     var isErrorOver by remember(state.error) { mutableStateOf(false) }
     LaunchedEffect(state.error) {
@@ -71,12 +78,14 @@ fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions
         state.isPaused -> stringResource(R.string.record_waiting)
         state.phase == Phase.Recording -> state.advice?.let { stringResource(it.message) }
             ?: stringResource(R.string.record_listening).takeIf { words.isEmpty() }
+        offer != null -> null
         else -> state.error?.takeUnless { isErrorOver }?.let { stringResource(it.message) }
             ?: stringResource(R.string.keyboard_android_password).takeIf { isPassword }
     }
     val shown = when {
         message != null -> Shown.Message
         state.phase != Phase.Idle -> Shown.Words
+        offer != null -> Shown.Offer
         else -> Shown.Chips
     }
     AnimatedContent(shown, modifier, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "words") {
@@ -84,6 +93,88 @@ fun KeyboardWords(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions
             Shown.Chips -> Chips(app, actions)
             Shown.Words -> Words(words)
             Shown.Message -> Message(message)
+            Shown.Offer -> if (offer != null) OfferStrip(app, offer, actions)
+        }
+    }
+}
+
+@Composable
+private fun OfferStrip(app: LoquaraApp, offer: LanguageOffer, actions: KeyboardActions) {
+    val context = LocalContext.current
+    LaunchedEffect(offer.code, offer.step) {
+        if (offer.step is OfferStep.Asking || offer.step is OfferStep.Done) {
+            delay(OFFER_MS)
+            app.dictation.endOffer()
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxSize()
+            .padding(start = 16.dp, end = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically
+    ) {
+        when (val step = offer.step) {
+            OfferStep.Asking -> {
+                val heard = stringResource(R.string.offer_heard, offer.languageName)
+                val addLabel = if (offer.downloadBytes > 0) {
+                    stringResource(R.string.offer_add_size, size(context, offer.downloadBytes))
+                } else {
+                    stringResource(R.string.offer_add)
+                }
+                Announcement(heard)
+                Text(heard, Modifier.weight(1f), style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Chip(addLabel, isOn = true, onClick = app.dictation::acceptOffer)
+                Chip(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+            }
+
+            is OfferStep.Downloading -> {
+                val failure = step.failure
+                if (failure != null) {
+                    val reason = stringResource(failure.message)
+                    Announcement(reason)
+                    Text(
+                        reason,
+                        Modifier.weight(1f),
+                        style = Theme.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Chip(stringResource(R.string.common_try_again), isOn = true, onClick = app.dictation::retryOffer)
+                    Chip(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                } else {
+                    val status = step.percent?.let { stringResource(R.string.languages_downloading, "$it") }
+                        ?: stringResource(R.string.languages_waiting)
+                    val look = Theme.look
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
+                        Text(status, style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.line)) {
+                            Box(Modifier.fillMaxWidth((step.percent ?: 0) / 100f).height(1.5.dp).background(look.text))
+                        }
+                    }
+                    Chip(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                }
+            }
+
+            OfferStep.Reading -> Text(
+                stringResource(R.string.offer_reading),
+                Modifier.weight(1f),
+                style = Theme.caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            is OfferStep.Done -> {
+                val done = stringResource(R.string.offer_done)
+                Announcement(done)
+                Text(done, Modifier.weight(1f), style = Theme.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Chip(stringResource(R.string.keyboard_paste), isOn = true) {
+                    actions.onPaste(step.text)
+                    app.dictation.endOffer()
+                }
+                Chip(stringResource(R.string.common_copy), onClick = app.dictation::copyOffer)
+            }
         }
     }
 }
@@ -193,3 +284,4 @@ fun Chip(text: String, label: String? = null, isOn: Boolean = false, onClick: ()
 }
 
 private const val ERROR_MS = 5_000L
+private const val OFFER_MS = 15_000L

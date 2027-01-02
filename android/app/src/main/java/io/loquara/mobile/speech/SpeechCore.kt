@@ -86,4 +86,10 @@ interface SpeechCore {
      * shows up sooner.
      */
     fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream
+
+    /**
+     * Code of a language outside [languages] that was clearly spoken in [samples] (16 kHz mono),
+     * or null when unsure.
+     */
+    fun foreignLanguage(samples: FloatArray, languages: List<String>): String?
 }

@@ -38,6 +38,9 @@ import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationError
 import io.loquara.mobile.dictation.Ending
+import io.loquara.mobile.dictation.LanguageOffer
+import io.loquara.mobile.dictation.OfferStep
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Recorder
 import io.loquara.mobile.dictation.Take
 import io.loquara.mobile.ime.Keyboard
@@ -563,6 +566,118 @@ class ScreensTest(private val look: String) {
             pass(6_000)
             compose.onNodeWithText(text(R.string.error_no_speech)).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun foreignLanguageOffer() {
+        useApp()
+        addNotes()
+        show()
+        pass(500)
+        val german = if (isPolish) "niemiecki" else "German"
+        val noteId = app.notes.notes.value!!.first().id
+        val doneText = if (isPolish) "Guten Tag, wie geht es dir?" else "Guten Tag, how are you?"
+        val take = startRecording()
+        take.recording.append(ShortArray(4 * 16_000) { 1_000 })
+        app.dictation.onTranscribing()
+        app.fakeCore.transcript = Transcript(phrases.first(), if (isPolish) "pl" else "en")
+        app.fakeCore.foreignLanguage = "de"
+        val check = app.dictation.transcribe(take)!!
+        app.dictation.checkForeign(check)
+        pass(600)
+        picture("32-offer-asking")
+
+        app.fakeCore.downloadFailure = DownloadFailure.Network
+        app.dictation.acceptOffer()
+        app.dictation.onPacksChanged(app.packs.state.value)
+        pass(600)
+        picture("33-offer-failed")
+
+        val stateField = app.dictation.javaClass.getDeclaredField("current").apply { isAccessible = true }
+
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = stateField.get(app.dictation) as MutableStateFlow<io.loquara.mobile.dictation.DictationState>
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.App, OfferStep.Downloading(42))
+        )
+        pass(600)
+        picture("34-offer-downloading")
+
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.App, OfferStep.Reading)
+        )
+        pass(600)
+        picture("35-offer-reading")
+
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.App, OfferStep.Done(doneText, noteId))
+        )
+        pass(600)
+        picture("36-offer-done")
+
+        val czech = if (isPolish) "czeski" else "Czech"
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("cs", czech, 0L, OfferSurface.App, OfferStep.Asking)
+        )
+        pass(600)
+        picture("37-offer-no-size")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun foreignLanguageOfferNarrowLargeText() {
+        RuntimeEnvironment.setFontScale(1.8f)
+        useApp()
+        addNotes()
+        show()
+        pass(500)
+        val longName = if (isPolish) "indonezyjski" else "Portuguese (Brazil)"
+        val stateField = app.dictation.javaClass.getDeclaredField("current").apply { isAccessible = true }
+
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = stateField.get(app.dictation) as MutableStateFlow<io.loquara.mobile.dictation.DictationState>
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("pt-BR", longName, 35_000_000L, OfferSurface.App, OfferStep.Asking)
+        )
+        pass(600)
+        picture("38-offer-large-narrow")
+    }
+
+    @Test
+    fun keyboardForeignLanguageOffer() {
+        useApp()
+        addNotes()
+        showKeyboard()
+        val german = if (isPolish) "niemiecki" else "German"
+        val noteId = app.notes.notes.value!!.first().id
+        val stateField = app.dictation.javaClass.getDeclaredField("current").apply { isAccessible = true }
+
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = stateField.get(app.dictation) as MutableStateFlow<io.loquara.mobile.dictation.DictationState>
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.Keyboard, OfferStep.Asking)
+        )
+        pass(600)
+        picture("39-offer-keyboard-asking")
+
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.Keyboard, OfferStep.Downloading(42))
+        )
+        pass(600)
+        picture("40-offer-keyboard-downloading")
+
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("de", german, 32_000_000L, OfferSurface.Keyboard, OfferStep.Done("Guten Tag.", noteId))
+        )
+        pass(600)
+        picture("41-offer-keyboard-done")
+
+        val longName = if (isPolish) "indonezyjski" else "Portuguese (Brazil)"
+        stateFlow.value = stateFlow.value.copy(
+            offer = LanguageOffer("pt-BR", longName, 35_000_000L, OfferSurface.Keyboard, OfferStep.Asking)
+        )
+        pass(600)
+        picture("42-offer-keyboard-long")
     }
 
     private var isPassword by mutableStateOf(false)

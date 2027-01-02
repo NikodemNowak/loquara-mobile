@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +47,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.R
+import io.loquara.mobile.dictation.OfferStep
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.ui.components.pressable
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
@@ -62,8 +66,20 @@ class KeyboardActions(
 /** The words, the voice, and the few keys that dictated text needs. */
 @Composable
 fun Keyboard(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions) {
+    val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // Keep keys comfortably above both the gesture area (including when Samsung hides its hint)
+    // and the three-button bar, without making the keyboard float too high.
+    val bottomPadding = if (navBar >= 36.dp) navBar + 16.dp else maxOf(navBar + 20.dp, 28.dp)
+    val dismissOffer = {
+        val offer = app.dictation.state.value.offer
+        if (offer?.surface == OfferSurface.Keyboard &&
+            (offer.step is OfferStep.Asking || offer.step is OfferStep.Done)
+        ) {
+            app.dictation.endOffer()
+        }
+    }
     Column(
-        Modifier.fillMaxWidth().background(Theme.look.background).navigationBarsPadding().padding(bottom = 8.dp)
+        Modifier.fillMaxWidth().background(Theme.look.background).padding(bottom = bottomPadding)
     ) {
         KeyboardWords(app, isPassword, actions, Modifier.fillMaxWidth().height(64.dp))
         VoiceStrip(app, isPassword, actions, Modifier.fillMaxWidth().height(72.dp))
@@ -72,11 +88,26 @@ fun Keyboard(app: LoquaraApp, isPassword: Boolean, actions: KeyboardActions) {
             Arrangement.spacedBy(6.dp)
         ) {
             IconKey(Icons.Outlined.Keyboard, R.string.keyboard_switch, actions.onSwitchKeyboard)
-            TextKey(",", 1f) { actions.onKey(KeyEvent.KEYCODE_COMMA) }
-            TextKey(stringResource(R.string.keyboard_space), 4f) { actions.onKey(KeyEvent.KEYCODE_SPACE) }
-            TextKey(".", 1f) { actions.onKey(KeyEvent.KEYCODE_PERIOD) }
-            BackspaceKey { actions.onKey(KeyEvent.KEYCODE_DEL) }
-            IconKey(Icons.AutoMirrored.Rounded.KeyboardReturn, R.string.keyboard_enter, actions.onEnter)
+            TextKey(",", 1f) {
+                dismissOffer()
+                actions.onKey(KeyEvent.KEYCODE_COMMA)
+            }
+            TextKey(stringResource(R.string.keyboard_space), 4f) {
+                dismissOffer()
+                actions.onKey(KeyEvent.KEYCODE_SPACE)
+            }
+            TextKey(".", 1f) {
+                dismissOffer()
+                actions.onKey(KeyEvent.KEYCODE_PERIOD)
+            }
+            BackspaceKey {
+                dismissOffer()
+                actions.onKey(KeyEvent.KEYCODE_DEL)
+            }
+            IconKey(Icons.AutoMirrored.Rounded.KeyboardReturn, R.string.keyboard_enter) {
+                dismissOffer()
+                actions.onEnter()
+            }
         }
     }
 }

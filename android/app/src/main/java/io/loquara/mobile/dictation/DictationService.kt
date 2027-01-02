@@ -76,7 +76,7 @@ class DictationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStart = startId
         when (intent?.action) {
-            ACTION_START -> start()
+            ACTION_START -> start(offerSurface(intent))
             ACTION_FINISH -> finish(TAIL_MS)
             ACTION_DISCARD -> discard()
             ACTION_RESTORE -> restore()
@@ -86,7 +86,7 @@ class DictationService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun start() {
+    private fun start(surface: OfferSurface) {
         // Every startForegroundService() must be answered with startForeground(), even when busy.
         if (!enterForeground() || dictation.state.value.phase != Phase.Idle) return
         val source = try {
@@ -98,7 +98,7 @@ class DictationService : Service() {
             return onMicrophoneUnavailable(e)
         }
         getSystemService(NotificationManager::class.java).cancel(ENDING_ID)
-        val take = dictation.onRecordingStarted(SystemClock.elapsedRealtime())
+        val take = dictation.onRecordingStarted(SystemClock.elapsedRealtime(), surface)
         this.take = take
         val choice = app.settings.settings.value.microphone
         recorder = Recorder(source, { openAudioSource(this, choice) }, take.recording, dictation::minutesLeft, Ear())
@@ -176,12 +176,16 @@ class DictationService : Service() {
         working.acquire(LONGEST_WORK_MS)
         thread(name = "loquara-transcribe") {
             prepare()
-            dictation.transcribe(take, ending)
+            val check = dictation.transcribe(take, ending)
             main.post {
                 // By now the keyboard has inserted the text, if it could.
                 dictation.onFieldTried()
                 if (ending != null && dictation.state.value.ending == ending) showEnding(ending)
-                offerAgain()
+                if (check == null) offerAgain()
+            }
+            if (check != null) {
+                dictation.checkForeign(check)
+                main.post { offerAgain() }
             }
         }
     }
@@ -263,7 +267,10 @@ class DictationService : Service() {
     private fun leaveIfIdle() {
         if (dictation.state.value.phase != Phase.Idle || discarded != null) return
         working.release()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        val offer = dictation.state.value.offer?.takeIf { it.surface == OfferSurface.Notification }
+        if (offer != null) OfferNotification.show(this, offer)
+        val behaviour = if (offer != null) ServiceCompat.STOP_FOREGROUND_DETACH else ServiceCompat.STOP_FOREGROUND_REMOVE
+        ServiceCompat.stopForeground(this, behaviour)
         // A start that is already on its way keeps the service.
         stopSelf(lastStart)
     }
@@ -362,8 +369,8 @@ class DictationService : Service() {
 
     companion object {
         private const val TAG = "Loquara"
-        private const val CHANNEL = "dictation"
-        private const val NOTIFICATION_ID = 1
+        internal const val CHANNEL = "dictation"
+        internal const val NOTIFICATION_ID = 1
         private const val ENDING_ID = 2
 
         /** People tap "Done" while they still say the last word. */
@@ -377,9 +384,13 @@ class DictationService : Service() {
         private const val ACTION_DISCARD = "io.loquara.mobile.DISCARD"
         private const val ACTION_RESTORE = "io.loquara.mobile.RESTORE"
         private const val ACTION_FORGET = "io.loquara.mobile.FORGET"
+        private const val EXTRA_SURFACE = "surface"
 
         private fun intent(context: Context, action: String) =
             Intent(context, DictationService::class.java).setAction(action)
+
+        private fun offerSurface(intent: Intent): OfferSurface =
+            OfferSurface.entries.find { it.name == intent.getStringExtra(EXTRA_SURFACE) } ?: OfferSurface.App
 
         fun hasPermission(context: Context) =
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -389,13 +400,16 @@ class DictationService : Service() {
         fun canStart(context: Context) = hasPermission(context) && context.app.packs.usableLanguages().isNotEmpty()
 
         /** @param target the field that should receive the text, see [PendingText] */
-        fun start(context: Context, target: Any? = null) {
+        fun start(context: Context, target: Any? = null, surface: OfferSurface = OfferSurface.App) {
             val dictation = context.app.dictation
             if (dictation.state.value.phase != Phase.Idle) return
             dictation.dismiss()
             dictation.pending.expect(target)
             try {
-                ContextCompat.startForegroundService(context, intent(context, ACTION_START))
+                ContextCompat.startForegroundService(
+                    context,
+                    intent(context, ACTION_START).putExtra(EXTRA_SURFACE, surface.name)
+                )
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Android did not allow the service in the background", e)
                 dictation.fail(DictationError.MicrophoneBlocked)

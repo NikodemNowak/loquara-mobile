@@ -3,10 +3,15 @@ package io.loquara.mobile.ui.components
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -28,7 +33,11 @@ import io.loquara.mobile.R
 import io.loquara.mobile.dictation.DictationError
 import io.loquara.mobile.dictation.DictationService
 import io.loquara.mobile.dictation.DictationState
+import io.loquara.mobile.dictation.LanguageOffer
+import io.loquara.mobile.dictation.OfferStep
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.ui.NoteActions
+import io.loquara.mobile.ui.size
 import io.loquara.mobile.ui.theme.Theme
 import kotlinx.coroutines.delay
 
@@ -39,6 +48,7 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
     val settings by app.settings.settings.collectAsStateWithLifecycle()
     val packs by app.packs.state.collectAsStateWithLifecycle()
     val deleted = actions.deleted
+    val offer = state.offer?.takeIf { it.surface == OfferSurface.App }
     val download = settings.languages.firstNotNullOfOrNull { app.packs.downloadOf(it, packs) }
     when {
         // Goes by itself, the error does not.
@@ -47,6 +57,8 @@ fun Notices(app: LoquaraApp, actions: NoteActions, state: DictationState, onAddL
                 DictationService.restore(context)
             }
         }
+
+        offer != null -> OfferNotice(app, offer)
 
         state.error != null -> ErrorNotice(app, state.error, onAddLanguage)
         state.ending != null -> PassingNotice(app, stringResource(state.ending.message))
@@ -136,4 +148,87 @@ fun openAppSettings(context: Context) = context.startActivity(
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 )
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfferNotice(app: LoquaraApp, offer: LanguageOffer) {
+    val context = LocalContext.current
+    LaunchedEffect(offer.code, offer.step) {
+        if (offer.step is OfferStep.Asking || offer.step is OfferStep.Done) {
+            delay(OFFER_MS)
+            app.dictation.endOffer()
+        }
+    }
+    when (val step = offer.step) {
+        OfferStep.Asking -> {
+            val heard = stringResource(R.string.offer_heard, offer.languageName)
+            val addLabel = if (offer.downloadBytes > 0) {
+                stringResource(R.string.offer_add_size, size(context, offer.downloadBytes))
+            } else {
+                stringResource(R.string.offer_add)
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .bottomFade(28.dp, below = 48.dp)
+                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = 12.dp)
+            ) {
+                Announcement(heard)
+                Text(heard, style = Theme.caption)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    TextAction(addLabel, onClick = app.dictation::acceptOffer)
+                    TextAction(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                }
+            }
+        }
+
+        is OfferStep.Downloading -> {
+            val look = Theme.look
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .bottomFade(28.dp, below = 48.dp)
+                    .padding(start = Theme.margin, top = 28.dp, end = Theme.margin, bottom = 12.dp),
+                Arrangement.spacedBy(6.dp)
+            ) {
+                val failure = step.failure
+                if (failure != null) {
+                    val text = stringResource(failure.message)
+                    Announcement(text)
+                    Text(text, style = Theme.caption)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        TextAction(stringResource(R.string.common_try_again), onClick = app.dictation::retryOffer)
+                        TextAction(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                    }
+                } else {
+                    val status = step.percent?.let { stringResource(R.string.languages_downloading, "$it") }
+                        ?: stringResource(R.string.languages_waiting)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(status, Modifier.weight(1f).padding(end = 16.dp), style = Theme.caption)
+                        TextAction(stringResource(R.string.offer_not_now), onClick = app.dictation::declineOffer)
+                    }
+                    val fraction = (step.percent ?: 0) / 100f
+                    Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.line)) {
+                        Box(Modifier.fillMaxWidth(fraction).height(1.5.dp).background(look.text))
+                    }
+                }
+            }
+        }
+
+        OfferStep.Reading -> Notice(stringResource(R.string.offer_reading)) {}
+
+        is OfferStep.Done -> Notice(stringResource(R.string.offer_done)) {
+            TextAction(
+                stringResource(R.string.common_copy),
+                Modifier.padding(end = 6.dp),
+                onClick = app.dictation::copyOffer
+            )
+            IconAction(Icons.Rounded.Close, R.string.common_close, onClick = app.dictation::endOffer)
+        }
+    }
+}
+
 private const val UNDO_MS = 6_000L
+private const val OFFER_MS = 15_000L

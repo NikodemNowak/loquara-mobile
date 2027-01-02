@@ -17,7 +17,8 @@ class Take(
     val recording: Recording,
     /** With the language of the text so far, null at the beginning. */
     private val open: (language: String?) -> SpeechStream,
-    private val report: (Take, phrases: List<String>, tentative: String, advice: SoundAdvice?) -> Unit
+    private val report: (Take, phrases: List<String>, tentative: String, advice: SoundAdvice?) -> Unit,
+    private val fromStart: Boolean = false
 ) {
     private var stream: SpeechStream? = null
 
@@ -77,7 +78,7 @@ class Take(
     }
 
     private fun openStream(): SpeechStream {
-        before = recording.parts
+        before = if (fromStart) emptyList() else recording.parts
         val last = before.lastOrNull()
         start = last?.end ?: 0
         next = start

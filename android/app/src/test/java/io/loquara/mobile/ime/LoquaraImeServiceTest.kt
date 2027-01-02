@@ -11,6 +11,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import androidx.test.core.app.ApplicationProvider
 import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.speech.Transcript
 import io.loquara.mobile.ui.TestApp
@@ -226,5 +227,20 @@ class LoquaraImeServiceTest {
         val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
         assertEquals("Hello.", clip.getItemAt(0).text)
         assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+    }
+
+    @Test
+    fun `hiding the keyboard dismisses an open keyboard offer`() {
+        app.settings.update { it.copy(onboarded = true) }
+        val take = app.dictation.onRecordingStarted(startedAt = 1, surface = OfferSurface.Keyboard)
+        take.recording.append(ShortArray(4 * 16_000) { 1_000 })
+        app.dictation.onTranscribing()
+        app.fakeCore.foreignLanguage = "de"
+        val check = app.dictation.transcribe(take)!!
+        assertTrue(app.dictation.checkForeign(check))
+        assertEquals(OfferSurface.Keyboard, state.offer!!.surface)
+
+        hide()
+        assertEquals(null, state.offer)
     }
 }

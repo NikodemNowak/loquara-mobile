@@ -6,16 +6,20 @@ import androidx.test.core.app.ApplicationProvider
 import io.loquara.mobile.FakeSpeechCore
 import io.loquara.mobile.notes.NoteStore
 import io.loquara.mobile.settings.SettingsStore
+import io.loquara.mobile.speech.DownloadFailure
 import io.loquara.mobile.speech.LanguagePacks
 import io.loquara.mobile.speech.Part
 import io.loquara.mobile.speech.SoundAdvice
 import io.loquara.mobile.speech.StreamUpdate
 import io.loquara.mobile.speech.Transcript
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -44,8 +48,17 @@ class DictationTest {
     fun setUp() = packs.add(listOf("pl", "en"))
 
     /** The app as it is after a start. */
-    private fun start() =
-        Dictation(core, packs, settings, notes, RecordingFolder(recordings), copied::add, clock = { now })
+    private fun start(locale: Locale = Locale.ENGLISH) = Dictation(
+        core,
+        packs,
+        settings,
+        notes,
+        RecordingFolder(recordings),
+        copied::add,
+        background = scope,
+        clock = { now },
+        locale = { locale }
+    )
 
     /** Two seconds of sound. */
     private fun record(dictation: Dictation = this.dictation) =
@@ -293,6 +306,245 @@ class DictationTest {
         next.rescue()
         assertEquals("the newest is on top", listOf("New.", "Old."), notes.notes.value!!.map { it.text })
     }
+
+    @Test
+    fun `offers a foreign language without delaying the note`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("Wrong words.", "en")
+        core.foreignLanguage = "de"
+        val take = recordWithSeconds(4)
+        val check = dictation.transcribe(take)!!
+        // Note is already saved and copied before the foreign-language check runs.
+        assertEquals("Wrong words.", notes.notes.value!!.single().text)
+        assertEquals(listOf("Wrong words."), copied)
+        assertNull(dictation.state.value.offer)
+
+        assertTrue(dictation.checkForeign(check))
+        assertEquals(listOf("pl", "en"), core.checkedForeignLanguages)
+        assertEquals(4 * Dictation.SAMPLE_RATE, core.checkedForeignSamples)
+        val offer = dictation.state.value.offer!!
+        assertEquals("de", offer.code)
+        assertEquals("German", offer.languageName)
+        assertEquals(32_000_000L, offer.downloadBytes)
+        assertEquals(OfferStep.Asking, offer.step)
+        assertEquals(OfferSurface.App, offer.surface)
+        // Recording stays kept while the question is open.
+        assertTrue(files().any { it.endsWith(".pcm") })
+        assertTrue(files().any { it.endsWith(".offer") })
+    }
+
+    @Test
+    fun `polish language name in an offer starts with a lowercase letter`() {
+        settings.update { it.copy(onboarded = true) }
+        val polish = start(Locale.forLanguageTag("pl-PL"))
+        core.transcript = Transcript("Złe słowa.", "pl")
+        core.foreignLanguage = "de"
+        val check = polish.transcribe(recordWithSeconds(4, polish))!!
+        assertTrue(polish.checkForeign(check))
+        assertEquals("niemiecki", polish.state.value.offer!!.languageName)
+    }
+
+    @Test
+    fun `checks at most the first sixty seconds of audio`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("Long.", "en")
+        core.foreignLanguage = "de"
+        val check = dictation.transcribe(recordWithSeconds(75))!!
+        assertTrue(dictation.checkForeign(check))
+        assertEquals(Dictation.MAX_FOREIGN_SAMPLES, core.checkedForeignSamples)
+    }
+
+    @Test
+    fun `never asks during onboarding or for chosen languages or when unavailable`() {
+        core.transcript = Transcript("Hi.", "en")
+        core.foreignLanguage = "de"
+        // Not onboarded yet.
+        assertNull(dictation.transcribe(recordWithSeconds(4)))
+        assertEquals(emptyList<String>(), files())
+
+        settings.update { it.copy(onboarded = true) }
+        // Already chosen.
+        core.foreignLanguage = "en"
+        val chosenCheck = dictation.transcribe(recordWithSeconds(4))!!
+        assertFalse(dictation.checkForeign(chosenCheck))
+        assertNull(dictation.state.value.offer)
+        assertEquals(emptyList<String>(), files())
+
+        // Core throws because LID files are missing.
+        core.foreignLanguage = null
+        core.foreignLanguageFailure = "missing tinylid"
+        val failedCheck = dictation.transcribe(recordWithSeconds(4))!!
+        assertFalse(dictation.checkForeign(failedCheck))
+        assertNull(dictation.state.value.offer)
+        assertNull(dictation.state.value.error)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `offer replaces nothing recognized error and creates a note when accepted`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("", "")
+        core.foreignLanguage = "de"
+        val check = dictation.transcribe(recordWithSeconds(6))!!
+        assertEquals(DictationError.NothingRecognized, dictation.state.value.error)
+        assertTrue(dictation.checkForeign(check))
+        assertNull(dictation.state.value.error)
+        assertNotNull(dictation.state.value.offer)
+
+        core.transcript = Transcript("Hallo Welt.", "de")
+        dictation.acceptOffer()
+        dictation.onPacksChanged(packs.state.value)
+        val note = notes.notes.value!!.single()
+        assertEquals("Hallo Welt.", note.text)
+        assertEquals("de", note.language)
+        assertEquals(OfferStep.Done("Hallo Welt.", note.id), dictation.state.value.offer!!.step)
+        assertEquals(emptyList<String>(), copied)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `declining an offer deletes the recording and suppresses that language until restart`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("Wrong.", "en")
+        core.foreignLanguage = "de"
+        val first = dictation.transcribe(recordWithSeconds(4))!!
+        assertTrue(dictation.checkForeign(first))
+        dictation.declineOffer()
+        assertNull(dictation.state.value.offer)
+        assertEquals(emptyList<String>(), files())
+
+        val second = dictation.transcribe(recordWithSeconds(4))!!
+        assertFalse(dictation.checkForeign(second))
+        assertNull(dictation.state.value.offer)
+        assertEquals(emptyList<String>(), files())
+
+        val restarted = start()
+        val third = restarted.transcribe(recordWithSeconds(4, restarted))!!
+        assertTrue(restarted.checkForeign(third))
+        assertNotNull(restarted.state.value.offer)
+    }
+
+    @Test
+    fun `accepting an already installed pack skips download and updates the note without auto copying`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("Old text.", "pl")
+        core.foreignLanguage = "cs"
+        val check = dictation.transcribe(recordWithSeconds(4))!!
+        assertTrue(dictation.checkForeign(check))
+        val offer = dictation.state.value.offer!!
+        assertEquals(0L, offer.downloadBytes)
+        copied.clear()
+        dictation.pending.expect("field")
+
+        core.transcript = Transcript("Nový text.", "cs")
+        dictation.acceptOffer()
+        assertEquals("cs", core.heardLanguages!!.first())
+        val updated = notes.notes.value!!.single()
+        assertEquals("Nový text.", updated.text)
+        assertEquals("cs", updated.language)
+        assertEquals(OfferStep.Done("Nový text.", updated.id), dictation.state.value.offer!!.step)
+        assertEquals(emptyList<String>(), copied)
+        assertFalse(dictation.pending.isWaiting.value)
+        assertEquals(emptyList<String>(), files())
+
+        dictation.copyOffer()
+        assertEquals(listOf("Nový text."), copied)
+        assertNull(dictation.state.value.offer)
+    }
+
+    @Test
+    fun `failed download stays retryable and cancelling deletes the recording`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("Old.", "en")
+        core.foreignLanguage = "de"
+        core.downloadFailure = DownloadFailure.Network
+        val check = dictation.transcribe(recordWithSeconds(4))!!
+        assertTrue(dictation.checkForeign(check))
+        dictation.acceptOffer()
+        dictation.onPacksChanged(packs.state.value)
+        val failed = dictation.state.value.offer!!.step as OfferStep.Downloading
+        assertEquals(DownloadFailure.Network, failed.failure)
+
+        core.downloadFailure = null
+        core.transcript = Transcript("Guten Tag.", "de")
+        dictation.retryOffer()
+        dictation.onPacksChanged(packs.state.value)
+        assertEquals("Guten Tag.", notes.notes.value!!.single().text)
+        assertEquals("de", notes.notes.value!!.single().language)
+        assertEquals(emptyList<String>(), files())
+
+        // Decline during a running download cancels and removes the added language.
+        core.foreignLanguage = "fr"
+        settings.update { it.withoutLanguage("fr") }
+        core.downloadFailure = DownloadFailure.Network
+        val second = dictation.transcribe(recordWithSeconds(4))!!
+        assertTrue(dictation.checkForeign(second))
+        dictation.acceptOffer()
+        dictation.onPacksChanged(packs.state.value)
+        dictation.declineOffer()
+        assertFalse("fr" in settings.settings.value.languages)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `a killed offer recording is deleted on next start and never becomes a second note`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("Saved.", "en")
+        core.foreignLanguage = "de"
+        val check = dictation.transcribe(recordWithSeconds(4))!!
+        assertTrue(dictation.checkForeign(check))
+        assertTrue(files().isNotEmpty())
+
+        // Simulate process death and fresh start.
+        val restarted = start()
+        core.transcript = Transcript("Duplicate!", "de")
+        restarted.rescue()
+        assertEquals(listOf("Saved."), notes.notes.value!!.map { it.text })
+        assertEquals(emptyList<String>(), files())
+    }
+
+    @Test
+    fun `next dictation ends an open offer and ignores a late check`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("First.", "en")
+        core.foreignLanguage = "de"
+        val lateCheck = dictation.transcribe(recordWithSeconds(4))!!
+        // Start a second dictation before the first check comes back.
+        val second = dictation.onRecordingStarted(startedAt = 2, OfferSurface.Keyboard)
+        assertFalse(dictation.checkForeign(lateCheck))
+        assertNull(dictation.state.value.offer)
+        second.recording.append(ShortArray(4 * Dictation.SAMPLE_RATE))
+        dictation.onTranscribing()
+        core.transcript = Transcript("Second.", "en")
+        val secondCheck = dictation.transcribe(second)!!
+        assertTrue(dictation.checkForeign(secondCheck))
+        assertEquals(OfferSurface.Keyboard, dictation.state.value.offer!!.surface)
+
+        // Starting a third dictation closes the open offer and deletes its recording.
+        dictation.onRecordingStarted(startedAt = 3)
+        assertNull(dictation.state.value.offer)
+        assertEquals(1, files().count { it.endsWith(".pcm") })
+    }
+
+    @Test
+    fun `deleting all notes also ends an open offer and deletes its recording`() {
+        settings.update { it.copy(onboarded = true) }
+        core.transcript = Transcript("First.", "en")
+        core.foreignLanguage = "de"
+        val check = dictation.transcribe(recordWithSeconds(4))!!
+        assertTrue(dictation.checkForeign(check))
+        assertTrue(files().isNotEmpty())
+
+        dictation.deleteAll()
+        assertNull(dictation.state.value.offer)
+        assertEquals(emptyList<Any>(), notes.notes.value)
+        assertEquals(emptyList<String>(), files())
+    }
+
+    private fun recordWithSeconds(seconds: Int, dictation: Dictation = this.dictation) =
+        dictation.onRecordingStarted(startedAt = 1).also {
+            it.recording.append(ShortArray(seconds * Dictation.SAMPLE_RATE) { 1_000 })
+        }
 
     private companion object {
         const val DAY = 24 * 60 * 60 * 1000L

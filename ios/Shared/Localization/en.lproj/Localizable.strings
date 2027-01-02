@@ -173,3 +173,9 @@
 "record_rescuing" = "Finishing a recording that was cut off…";
 "record_rescued" = "A recording was cut off. Everything until then is now a note.";
 "record_copied" = "Copied";
+"offer_heard" = "That sounded like %1$@";
+"offer_add" = "Add";
+"offer_add_size" = "Add, %1$@";
+"offer_not_now" = "Not now";
+"offer_reading" = "Writing it down again";
+"offer_done" = "Here is what you said";

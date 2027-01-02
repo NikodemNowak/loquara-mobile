@@ -16,3 +16,11 @@ if [ "$found" != yes ]; then
   echo "DownloadProgress.onProgress is missing in $1. See android/app/proguard-rules.pro."
   exit 1
 fi
+
+native=$(find "$folder" -name '*.dex' -exec "$dexdump" {} \; | awk '
+  /Class descriptor/ { inside = /Lio\/loquara\/mobile\/speech\/LoquaraCore;/ }
+  inside && /name .*nativeForeignLanguage/ { print "yes" }')
+if [ "$native" != yes ]; then
+  echo "LoquaraCore.nativeForeignLanguage is missing in $1. See android/app/proguard-rules.pro."
+  exit 1
+fi

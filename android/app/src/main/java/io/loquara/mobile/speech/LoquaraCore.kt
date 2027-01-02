@@ -37,6 +37,9 @@ class LoquaraCore(root: File) : SpeechCore {
     override fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream =
         Stream(nativeStreamStart(handle, languages.toLines(), vocabulary.toLines()))
 
+    override fun foreignLanguage(samples: FloatArray, languages: List<String>): String? =
+        nativeForeignLanguage(handle, samples, languages.toLines()).decodeToString().ifEmpty { null }
+
     private class Stream(private var handle: Long) : SpeechStream {
         override fun push(samples: FloatArray): StreamUpdate {
             check(handle != 0L) { "The stream is over" }
@@ -106,6 +109,12 @@ class LoquaraCore(root: File) : SpeechCore {
         @JvmStatic external fun nativePreload(handle: Long, languages: ByteArray)
 
         @JvmStatic external fun nativeUnload(handle: Long)
+
+        @JvmStatic external fun nativeForeignLanguage(
+            handle: Long,
+            samples: FloatArray,
+            languages: ByteArray
+        ): ByteArray
 
         @JvmStatic external fun nativeStreamStart(handle: Long, languages: ByteArray, vocabulary: ByteArray): Long
 

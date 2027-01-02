@@ -127,6 +127,28 @@ NATIVE(void, nativeUnload)(JNIEnv *env, jclass type, jlong handle) {
     loquara_unload(recognizer(handle));
 }
 
+NATIVE(jbyteArray, nativeForeignLanguage)(
+    JNIEnv *env, jclass type, jlong handle, jfloatArray samples, jbyteArray languages
+) {
+    (void)type;
+    char *c_languages = copy_text(env, languages);
+    if (!c_languages) return NULL;
+    jsize count = (*env)->GetArrayLength(env, samples);
+    jfloat *c_samples = count > 0 ? (*env)->GetFloatArrayElements(env, samples, NULL) : NULL;
+    if (count > 0 && !c_samples) {
+        free(c_languages);
+        return NULL;
+    }
+    char err[ERR_LEN] = {0};
+    char *code = loquara_foreign_language(
+        recognizer(handle), c_samples, (size_t)count, c_languages, err, sizeof err
+    );
+    if (c_samples) (*env)->ReleaseFloatArrayElements(env, samples, c_samples, JNI_ABORT);
+    free(c_languages);
+    if (!code) throw_error(env, err);
+    return take_text(env, code);
+}
+
 /* ---- Recognition while somebody speaks ---- */
 
 static loquara_stream *stream(jlong handle) {

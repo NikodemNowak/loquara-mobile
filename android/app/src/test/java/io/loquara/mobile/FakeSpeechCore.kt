@@ -38,6 +38,11 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     var duringRecognition: () -> Unit = {}
     var heardLanguages: List<String>? = null
     var heardVocabulary: List<String>? = null
+    var foreignLanguage: String? = null
+    var foreignLanguageFailure: String? = null
+    var checkedForeignSamples = 0
+    var checkedForeignLanguages: List<String>? = null
+    var duringForeignCheck: () -> Unit = {}
     val downloaded = mutableListOf<String>()
 
     /** What the next pushes of sound bring. */
@@ -68,6 +73,14 @@ class FakeSpeechCore(val installed: MutableSet<String> = mutableSetOf()) : Speec
     override fun preload(languages: List<String>) = Unit
 
     override fun unload() = Unit
+
+    override fun foreignLanguage(samples: FloatArray, languages: List<String>): String? {
+        duringForeignCheck()
+        checkedForeignSamples = samples.size
+        checkedForeignLanguages = languages
+        foreignLanguageFailure?.let { throw IllegalStateException(it) }
+        return foreignLanguage
+    }
 
     override fun openStream(languages: List<String>, vocabulary: List<String>): SpeechStream {
         openStreams++

@@ -403,6 +403,31 @@ fn switches_between_english_and_arabic() {
 
 #[test]
 #[ignore = "downloads the models"]
+fn switches_from_arabic_to_english() {
+    let root = models();
+    store::download(&root, "ar", |_, _| true).unwrap();
+    let (arabic, english) = (wav("ar.wav"), wav("en.wav"));
+    let recognizer = Arc::new(Mutex::new(Recognizer::new(root, 0)));
+
+    for pause in [16_000usize, 0] {
+        let mut audio = arabic.clone();
+        audio.resize(audio.len() + pause, 0.0);
+        audio.extend(&english);
+        let (result, parts, langs) = stream_with_parts(&recognizer, &audio, &["ar", "en"]);
+        println!(
+            "ar->en pause={pause} langs={langs:?} text={:?}",
+            result.text
+        );
+        assert_eq!(langs, vec!["ar", "en"]);
+        assert!(!result.text.contains("\n\n"), "{}", result.text);
+        assert!(parts.iter().all(|p| p.continues), "{parts:?}");
+        assert!(result.text.contains("القطار"), "{}", result.text);
+        assert!(result.text.contains("satellite"), "{}", result.text);
+    }
+}
+
+#[test]
+#[ignore = "downloads the models"]
 fn finds_a_language_that_nobody_chose() {
     let root = models();
     let mut recognizer = Recognizer::new(root, 0);

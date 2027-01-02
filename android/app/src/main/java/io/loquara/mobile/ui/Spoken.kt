@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.loquara.mobile.dictation.DictationState
+import io.loquara.mobile.dictation.OfferStep
 import io.loquara.mobile.dictation.Phase
 
 /** The words of the last dictation, on top of the notes until the next one begins or the user leaves the app. */
@@ -33,11 +34,16 @@ class Spoken {
             }
 
             note != null -> {
-                if (note.id == finished) return
-                finished = note.id
-                session.note = note.id
-                // The words are usually there already. Without them, the whole text arrives at once.
-                session.phrases = listOf(note.text)
+                if (note.id != finished) {
+                    finished = note.id
+                    session.note = note.id
+                    // The words are usually there already. Without them, the whole text arrives at once.
+                    session.phrases = listOf(note.text)
+                }
+                val done = state.offer?.step as? OfferStep.Done
+                if (done != null && session.note == done.noteId) {
+                    session.phrases = listOf(done.text)
+                }
             }
 
             session.phrases.isNotEmpty() -> clear()

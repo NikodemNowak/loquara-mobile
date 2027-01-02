@@ -8,6 +8,9 @@ import android.os.Build
 import android.os.PersistableBundle
 import io.loquara.mobile.dictation.Dictation
 import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.OfferNotification
+import io.loquara.mobile.dictation.OfferStep
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.dictation.RecordingFolder
 import io.loquara.mobile.introduction.Introduction
@@ -22,6 +25,8 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Holds what the screen, the keyboard, the tile and the service share. */
@@ -39,7 +44,15 @@ open class LoquaraApp : Application() {
     private val recordings by lazy { RecordingFolder(File(filesDir, "recordings")) }
     val dictation by lazy {
         // The introduction copies the text when it is over.
-        Dictation(core, packs, settings, notes, recordings, { if (introduction.step != Step.Trial) copyByItself(it) })
+        Dictation(
+            core,
+            packs,
+            settings,
+            notes,
+            recordings,
+            { if (introduction.step != Step.Trial) copyByItself(it) },
+            background
+        )
     }
     val introduction by lazy {
         Introduction(settings, getSharedPreferences("introduction", MODE_PRIVATE)) { step ->
@@ -59,6 +72,22 @@ open class LoquaraApp : Application() {
         // Also continues downloads that were interrupted when the app was closed.
         packs.downloadMissing()
         watchConnection(this) { packs.onConnected() }
+        background.launch { packs.state.collect { dictation.onPacksChanged(it) } }
+        background.launch {
+            var showingNotificationOffer = false
+            dictation.state
+                .map { it.offer?.takeIf { offer -> offer.surface == OfferSurface.Notification } }
+                .distinctUntilChanged()
+                .collect { offer ->
+                    if (offer != null) {
+                        showingNotificationOffer = true
+                        OfferNotification.show(this@LoquaraApp, offer)
+                    } else if (showingNotificationOffer) {
+                        showingNotificationOffer = false
+                        if (dictation.state.value.phase == Phase.Idle) OfferNotification.cancel(this@LoquaraApp)
+                    }
+                }
+        }
     }
 
     /** Finishes what was being dictated when the app was cut off. */
@@ -83,7 +112,8 @@ open class LoquaraApp : Application() {
         super.onTrimMemory(level)
         // The model takes tens of megabytes and loads again in a fraction of a second.
         val state = dictation.state.value
-        if (level >= TRIM_MEMORY_BACKGROUND && state.phase == Phase.Idle && !state.isRescuing) {
+        val isBusy = state.phase != Phase.Idle || state.isRescuing || state.offer?.step == OfferStep.Reading
+        if (level >= TRIM_MEMORY_BACKGROUND && !isBusy) {
             background.launch { core.unload() }
         }
     }

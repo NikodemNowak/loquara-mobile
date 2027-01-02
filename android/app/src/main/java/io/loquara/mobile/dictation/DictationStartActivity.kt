@@ -29,7 +29,7 @@ class DictationStartActivity : ComponentActivity() {
         requested = true
         val state = app.dictation.state
         if (state.value.phase != Phase.Idle) return finish()
-        DictationService.start(this)
+        DictationService.start(this, surface = OfferSurface.Notification)
         lifecycleScope.launch {
             val started = withTimeoutOrNull(TIMEOUT_MS) { state.first { it.phase != Phase.Idle || it.error != null } }
             // The app's screen shows what went wrong.

@@ -141,4 +141,10 @@
     <string name="record_rescuing">Finishing a recording that was cut off…</string>
     <string name="record_rescued">A recording was cut off. Everything until then is now a note.</string>
     <string name="record_copied">Copied</string>
+    <string name="offer_heard">That sounded like %1$s</string>
+    <string name="offer_add">Add</string>
+    <string name="offer_add_size">Add, %1$s</string>
+    <string name="offer_not_now">Not now</string>
+    <string name="offer_reading">Writing it down again</string>
+    <string name="offer_done">Here is what you said</string>
 </resources>

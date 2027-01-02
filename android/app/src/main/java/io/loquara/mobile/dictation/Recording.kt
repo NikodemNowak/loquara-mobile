@@ -199,13 +199,18 @@ class Recording internal constructor(private val sound: File, private val folder
     }
 
     /** A discarded recording does not come back after the app was closed. */
-    fun setDiscarded(isDiscarded: Boolean) {
-        if (isDiscarded) closeFile()
-        val mark = File(sound.path + DISCARDED)
+    fun setDiscarded(isDiscarded: Boolean) = mark(DISCARDED, isDiscarded, closeBefore = isDiscarded)
+
+    /** A recording kept only for a language offer must be deleted on the next start, never rescued as a note. */
+    fun setOffer(isOffer: Boolean) = mark(OFFER, isOffer, closeBefore = isOffer)
+
+    private fun mark(suffix: String, isOn: Boolean, closeBefore: Boolean) {
+        if (closeBefore) closeFile()
+        val mark = File(sound.path + suffix)
         try {
-            if (isDiscarded) mark.createNewFile() else mark.delete()
+            if (isOn) mark.createNewFile() else mark.delete()
         } catch (e: IOException) {
-            Log.w("Loquara", "A discarded recording is not marked", e)
+            Log.w("Loquara", "A recording mark is not saved", e)
         }
     }
 
@@ -230,6 +235,7 @@ class Recording internal constructor(private val sound: File, private val folder
         const val SOUND = ".pcm"
         private const val JOURNAL = ".journal"
         private const val DISCARDED = ".discarded"
+        private const val OFFER = ".offer"
         private const val SAMPLE_BYTES = 2
         private const val MAX_TRIES = 2
         private const val SHORT_PATIENCE_MS = 60 * 1000L
@@ -244,10 +250,15 @@ class Recording internal constructor(private val sound: File, private val folder
 
         internal fun isDiscarded(sound: File) = File(sound.path + DISCARDED).exists()
 
+        internal fun isOffer(sound: File) = File(sound.path + OFFER).exists()
+
         internal fun remove(sound: File) {
             File(sound.path.removeSuffix(SOUND) + JOURNAL).delete()
-            // Last, because it says that the sound is not wanted.
-            if (sound.delete() || !sound.exists()) File(sound.path + DISCARDED).delete()
+            // Last, because they say that the sound is not wanted.
+            if (sound.delete() || !sound.exists()) {
+                File(sound.path + DISCARDED).delete()
+                File(sound.path + OFFER).delete()
+            }
         }
     }
 }
@@ -279,7 +290,7 @@ class RecordingFolder(
     @Synchronized
     fun takeLeftover(now: Long, isWanted: (Recording) -> Boolean): Recording? {
         for (sound in unused()) {
-            if (Recording.isDiscarded(sound) || !sound.exists()) {
+            if (Recording.isDiscarded(sound) || Recording.isOffer(sound) || !sound.exists()) {
                 Recording.remove(sound)
                 continue
             }

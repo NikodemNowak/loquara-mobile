@@ -23,6 +23,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.loquara.mobile.MainActivity
 import io.loquara.mobile.app
 import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.OfferStep
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.ui.theme.LoquaraTheme
 import kotlinx.coroutines.launch
@@ -79,6 +81,7 @@ class LoquaraImeService :
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         isPassword = isPasswordField(attribute)
+        if (isPassword) endKeyboardOfferIfDismissible()
         // A page in a browser is one field for Android, which only starts again with another look.
         val look = attribute?.run { listOf(packageName, fieldId, inputType, hintText?.toString()) }.orEmpty()
         if (restarting && look == fieldLook) return
@@ -95,7 +98,17 @@ class LoquaraImeService :
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        endKeyboardOfferIfDismissible()
         registry.currentState = Lifecycle.State.CREATED
+    }
+
+    private fun endKeyboardOfferIfDismissible() {
+        val offer = app.dictation.state.value.offer
+        if (offer?.surface == OfferSurface.Keyboard &&
+            (offer.step is OfferStep.Asking || offer.step is OfferStep.Done)
+        ) {
+            app.dictation.endOffer()
+        }
     }
 
     override fun onDestroy() {
@@ -125,7 +138,7 @@ class LoquaraImeService :
             // Passwords are not for saying aloud, and the note would keep them.
             isPassword -> Unit
 
-            DictationService.canStart(this) -> DictationService.start(this, field)
+            DictationService.canStart(this) -> DictationService.start(this, field, OfferSurface.Keyboard)
 
             else -> startActivity(MainActivity.dictate(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

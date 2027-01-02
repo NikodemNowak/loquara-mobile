@@ -186,5 +186,11 @@
   "record_little_room": "The phone is almost full: room for about {minutes} min. An hour takes 115 MB.",
   "record_rescuing": "Finishing a recording that was cut off…",
   "record_rescued": "A recording was cut off. Everything until then is now a note.",
-  "record_copied": "Copied"
+  "record_copied": "Copied",
+  "offer_heard": "That sounded like {language}",
+  "offer_add": "Add",
+  "offer_add_size": "Add, {size}",
+  "offer_not_now": "Not now",
+  "offer_reading": "Writing it down again",
+  "offer_done": "Here is what you said"
 }

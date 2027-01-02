@@ -51,6 +51,11 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Actions on the language offer shown in the dictation notification -->
+        <receiver
+            android:name=".dictation.OfferNotificationReceiver"
+            android:exported="false" />
+
         <!-- Quick Settings tile -->
         <service
             android:name=".dictation.DictationTileService"

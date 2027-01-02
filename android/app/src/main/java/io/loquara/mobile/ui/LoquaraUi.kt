@@ -29,6 +29,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.loquara.mobile.LoquaraApp
 import io.loquara.mobile.dictation.DictationError
 import io.loquara.mobile.dictation.DictationService
+import io.loquara.mobile.dictation.OfferStep
+import io.loquara.mobile.dictation.OfferSurface
 import io.loquara.mobile.dictation.Phase
 import io.loquara.mobile.introduction.Introduction
 import io.loquara.mobile.introduction.Step
@@ -114,6 +116,10 @@ fun LoquaraUi(app: LoquaraApp, shouldDictate: Boolean, onDictateHandled: () -> U
     // The next visit starts with the plain list.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (app.dictation.state.value.phase == Phase.Idle) spoken.clear()
+        val offer = app.dictation.state.value.offer
+        if (offer?.surface == OfferSurface.App && (offer.step is OfferStep.Asking || offer.step is OfferStep.Done)) {
+            app.dictation.endOffer()
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Theme.look.background)) {
