@@ -45,9 +45,9 @@ struct DictationLiveActivity: Widget {
     }
 }
 
-private extension DictationActivity.ContentState {
+extension DictationActivity.ContentState {
     /// Never show a frozen progress bar once the system marks the update stale.
-    func effectiveStage(isStale: Bool) -> DictationActivity.Stage {
+    fileprivate func effectiveStage(isStale: Bool) -> DictationActivity.Stage {
         if stage == .foreignDownloading, isStale { return .foreignResume }
         return stage
     }
