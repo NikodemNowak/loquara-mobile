@@ -1725,6 +1725,21 @@ impl Lay {
     }
 }
 
+/// One int4 `Dot4` panel as the int8 panel the kernels see after `v << 4` and `v & 0xf0` (weights times 16).
+fn unpack_dot4_int4(w: &[u8], k: usize) -> Vec<u8> {
+    assert!(k % 8 == 0 && w.len() >= k * 4);
+    let mut out = vec![0u8; k * 8];
+    for step in 0..k / 8 {
+        let src = &w[step * 32..step * 32 + 32];
+        let dst = &mut out[step * 64..step * 64 + 64];
+        for i in 0..32 {
+            dst[i] = src[i] << 4;
+            dst[32 + i] = src[i] & 0xf0;
+        }
+    }
+    out
+}
+
 /// Where weight (output o of a panel, k index kk) is in the panel: (byte, in the high nibble) - int4: nibbles.
 #[inline(always)]
 fn place(lay: Lay, int4: bool, o: usize, kk: usize) -> (usize, bool) {
@@ -2282,6 +2297,12 @@ impl Quant {
         let ng = k / g;
         let pb = self.panel_bytes();
         assert!(q.len() >= rows * k && sa.len() >= rows * ng && g % 16 == 0);
+        // int4: unpack each panel once for this block of rows (at most 32), then multiply as int8.
+        let unpacked: Vec<Vec<u8>> = if self.int4 && self.lay == Lay::Dot4 {
+            (jp0..jp1).map(|jp| unpack_dot4_int4(&self.w[jp * pb..(jp + 1) * pb], k)).collect()
+        } else {
+            Vec::new()
+        };
         let mut jp = jp0;
         #[cfg(target_arch = "aarch64")]
         #[allow(unsafe_code)]
@@ -2310,7 +2331,8 @@ impl Quant {
             }
         }
         while jp < jp1 {
-            let w = &self.w[jp * pb..(jp + 1) * pb];
+            let w = if unpacked.is_empty() { &self.w[jp * pb..(jp + 1) * pb] } else { unpacked[jp - jp0].as_slice() };
+            let int4 = self.int4 && unpacked.is_empty();
             let sw = &self.s[jp * ng * 8..(jp + 1) * ng * 8];
             let j0 = jp * 8;
             let cols = 8.min(n - j0);
@@ -2331,12 +2353,12 @@ impl Quant {
                 };
                 let (op, st) = if cols < 8 { (part.as_mut_ptr(), 8) } else { (out[j0 - c0..].as_mut_ptr(), stride) };
                 assert!(cols < 8 || rows == 0 || (rows - 1) * stride + j0 - c0 + 8 <= out.len());
-                assert!(w.len() >= k * if self.int4 { 4 } else { 8 } && sw.len() >= ng * 8 && k % g == 0);
+                assert!(w.len() >= k * if int4 { 4 } else { 8 } && sw.len() >= ng * 8 && k % g == 0);
                 // SAFETY: the `sdot` layout is built only on the dotprod path (`Quant::new`); `rows` rows of k codes in
                 // q and of ng scales in sa (asserted above the loop), the panel's weights and scales, 8 bias values and
                 // rows of 8 outputs `st` apart from op (asserted here).
                 unsafe {
-                    if self.int4 {
+                    if int4 {
                         neon::panel4::<true>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b8.as_ptr(), op, st)
                     } else {
                         neon::panel4::<false>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b8.as_ptr(), op, st)
@@ -2352,7 +2374,7 @@ impl Quant {
                 while r < rows {
                     let rr = 4.min(rows - r);
                     let mut t = [[0f32; 8]; 4];
-                    tile4(rr, self.int4, &q[r * k..(r + rr) * k], &sa[r * ng..(r + rr) * ng], w, sw, k, g, &mut t);
+                    tile4(rr, int4, &q[r * k..(r + rr) * k], &sa[r * ng..(r + rr) * ng], w, sw, k, g, &mut t);
                     for (i, t) in t.iter().enumerate().take(rr) {
                         let o = (r + i) * stride + j0 - c0;
                         for l in 0..cols {
@@ -5252,6 +5274,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `unpack_dot4_int4`: the int8 `Dot4` bytes of the same codes, times 16.
+    #[test]
+    fn unpack_dot4_int4_matches_place() {
+        let k = 32;
+        let n = 8;
+        let codes: Vec<i8> = (0..n * k).map(|i| ((i * 3) % 15) as i8 - 7).collect();
+        let q4 = Quant::with_layout(n, k, 16, true, Lay::Dot4, |j, p| codes[j * k + p], |_, _| 1.0);
+        let q8 = Quant::with_layout(n, k, 16, false, Lay::Dot4, |j, p| codes[j * k + p] << 4, |_, _| 1.0);
+        let got = unpack_dot4_int4(&q4.w, k);
+        assert_eq!(got, q8.w);
     }
 
     /// The x86-64 integer kernels give the bits of the portable integer product (`tile_scalar`).
