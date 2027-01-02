@@ -50,6 +50,7 @@ edit('prof.rs', [[`        out.push((format!("{kind}: {m} x {k} by {n}"), (m * n
         out.push((format!("function {name}"), x.len() as f64 / best));
     }
 `]]);
+edit('prof.rs', [[`(1500, 384, 1536, 32), `, `(1500, 384, 1536, 32), (51, 512, 512, 64), (51, 512, 1536, 64), (51, 1536, 512, 64), (64, 64, 512, 64), (8, 64, 512, 64), (16, 64, 512, 64), (4, 512, 512, 64), (51, 384, 128, 128), (8, 1172, 512, 512), `]]);
 edit('kernels.rs', [
   [`    crate::prof::prof!("mul: f32");`, `    crate::prof::prof!("mul: f32");
     #[cfg(feature = "prof")]

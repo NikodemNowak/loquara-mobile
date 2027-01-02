@@ -22,7 +22,7 @@ build() {
         features=(--features tinyasr/prof)
     fi
     (cd "$src" && RUSTFLAGS="$flags" cargo build --quiet --release --locked -p loquara-core --example arm ${features[@]+"${features[@]}"} --target-dir "$T/target-${3:-plain}")
-    cp "$T/target-${3:-plain}/release/examples/arm" "$T/$2"
+    cp "$T/target-${3:-plain}/release/examples/arm" "$T/$2${3:+-$3}"
 }
 
 # speech <fleurs folder>..
