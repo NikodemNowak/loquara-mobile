@@ -159,7 +159,8 @@ private struct ForeignOfferNotice: View {
                 if offer.step == .done || offer.step == .failed {
                     IconButton(title: localized("common_close"), symbol: "xmark") { app.dictation.declineOffer() }
                         .foregroundStyle(Theme.grey)
-                        .padding(4)
+                        .padding(.top, 10)
+                        .padding(.trailing, 20)
                 }
             }
         }
