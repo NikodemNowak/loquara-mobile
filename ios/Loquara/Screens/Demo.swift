@@ -218,7 +218,12 @@
                 bytes.bindMemory(to: Int16.self).map { Float($0) / 32_768 }
             }
             Self.log("\(samples.count) samples")
-            await app.packs.add(["en"]).value
+            app.packs.add(["en"])
+            // Also waits for a download that the start of the app has begun.
+            while !app.packs.isReady("en") {
+                Self.log("download \(String(describing: app.packs.download(of: "en")))")
+                try? await Task.sleep(for: .seconds(3))
+            }
             let usable = await app.packs.usableLanguages()
             Self.log("usable \(usable)")
             isReal = true
