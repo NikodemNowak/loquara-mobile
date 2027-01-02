@@ -123,6 +123,8 @@ private struct KeyboardStrip: View {
         .animation(.easeOut(duration: 0.18), value: status.restorableUntil)
         .animation(.easeOut(duration: 0.18), value: model.foreignOffer)
         .animation(.easeOut(duration: 0.18), value: model.isForeignCollapsed)
+        .onChange(of: status) { model.followHaptics() }
+        .onChange(of: model.levels.isEmpty) { model.followHaptics() }
         .onChange(of: status.phase) { old, new in
             isErrorSeen = false
             isChoosingStyle = false
@@ -200,6 +202,7 @@ private struct KeyboardStrip: View {
                 if isChoosingStyle {
                     ForEach(TextStyle.allCases, id: \.self) { style in
                         chip(style.title, isOn: style == model.settings.value.style) {
+                            model.haptics?.play(.step)
                             model.settings.update { $0.with(\.style, style) }
                             isChoosingStyle = false
                         }

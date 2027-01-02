@@ -77,6 +77,8 @@ final class Dictation {
     @ObservationIgnored var onOfferChanged: @MainActor (ForeignOffer) -> Void = { _ in }
     @ObservationIgnored var onOfferEnded: @MainActor (ForeignOffer) -> Void = { _ in }
     @ObservationIgnored var onForeignCheckNone: @MainActor () -> Void = {}
+    /// A new language is ready and the text was corrected.
+    @ObservationIgnored var onCorrected: @MainActor () -> Void = {}
 
     private let core: SpeechCore
     private let packs: LanguagePacks
@@ -978,6 +980,7 @@ final class Dictation {
         offer.step = .done
         offer.text = text
         offer.isCopied = false
+        onCorrected()
         show(offer)
         // The Lock Screen keeps the words only for a moment, so from now on the app has them.
         if offer.surface == .liveActivity {

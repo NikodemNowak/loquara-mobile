@@ -96,6 +96,7 @@ private struct UserLanguage: View {
                     Globe(size: 30, progress: download.fraction).accessibilityHidden(true)
                 }
                 Button {
+                    if !isChosen { app.haptics.play(.step) }
                     app.settings.update { $0.with(\.language, language.code) }
                 } label: {
                     LanguageRow(language: language, detail: downloading) {

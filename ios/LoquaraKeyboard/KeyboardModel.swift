@@ -36,6 +36,14 @@ final class KeyboardModel {
     var hasFullAccess = false
     var needsGlobe = true
 
+    /// Set by the controller. The app plays while it is in front, the keyboard while it is.
+    @ObservationIgnored var haptics: Haptics?
+    /// The dictation was started or ended here, so its outcome is told here.
+    @ObservationIgnored private var feels = false
+    @ObservationIgnored private var awaitsSound = false
+    @ObservationIgnored private var feltPhase = DictationPhase.idle
+    @ObservationIgnored private var feltError: DictationError?
+
     let settings: SettingsStore
     let dictation: KeyboardDictation
     private let shared: SharedState
@@ -50,6 +58,64 @@ final class KeyboardModel {
         self.shared = shared
         self.signal = signal
         refresh()
+    }
+
+    func userStarts() {
+        feels = true
+        awaitsSound = true
+        feltPhase = status.phase
+        feltError = status.error
+        haptics?.prepare()
+    }
+
+    func userEnds() {
+        feels = true
+        awaitsSound = false
+        feltPhase = .transcribing
+        feltError = status.error
+        haptics?.play(.ended)
+    }
+
+    func userDiscards() {
+        leaveHaptics()
+        haptics?.play(.discarded)
+    }
+
+    func userRestores() {
+        feels = true
+        awaitsSound = false
+        feltPhase = .transcribing
+        haptics?.play(.restored)
+    }
+
+    /// The keyboard leaves the screen, and whatever comes next is not felt here.
+    func leaveHaptics() {
+        feels = false
+        awaitsSound = false
+    }
+
+    /// Call when the status or the loudness changed.
+    func followHaptics() {
+        guard feels else { return }
+        let status = status
+        defer {
+            feltPhase = status.phase
+            feltError = status.error
+        }
+        if let error = status.error, error != feltError {
+            leaveHaptics()
+            haptics?.play(.failed)
+        } else if status.phase == .recording {
+            guard awaitsSound, !levels.isEmpty else { return }
+            awaitsSound = false
+            haptics?.play(.listening)
+        } else if status.phase == .transcribing {
+            // It ended by itself.
+            if feltPhase == .recording { haptics?.play(.ended) }
+        } else if feltPhase == .transcribing {
+            leaveHaptics()
+            haptics?.play(.written)
+        }
     }
 
     func refresh() {
@@ -188,6 +254,7 @@ final class KeyboardModel {
     }
 
     func switchLanguage() {
+        haptics?.play(.step)
         settings.update { $0.withNextLanguage() }
         DarwinNotification.settingsChanged.post()
         dictation.followLanguages()

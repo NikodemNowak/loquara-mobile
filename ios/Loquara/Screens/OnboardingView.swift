@@ -307,6 +307,7 @@ struct QuietButton: View {
 }
 
 private struct LanguageChoice: View {
+    @Environment(AppModel.self) private var app
     let language: Language
     @Binding var selected: [String]
 
@@ -314,6 +315,7 @@ private struct LanguageChoice: View {
 
     var body: some View {
         Button {
+            app.haptics.play(.step)
             if isSelected {
                 selected.removeAll { $0 == language.code }
             } else {

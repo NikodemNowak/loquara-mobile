@@ -25,6 +25,11 @@ struct KeyboardPage: View {
                 chosen: app.binding(\.standbyMinutes)
             )
             .padding(.top, 20)
+            SwitchRow(
+                title: localized("settings_key_haptics"),
+                detail: "",
+                isOn: app.binding(\.keyHaptics)
+            )
             GroupTitle("anywhere_ios_action_button")
             ActionButtonSteps()
             if ControlSteps.areAvailable {

@@ -233,7 +233,7 @@ private struct ForeignOfferNotice: View {
             button("common_try_again", isMain: true) { app.dictation.acceptOffer() }
         case .done:
             ButtonShares(isStacked: typeSize.isAccessibilitySize) {
-                button("common_undo") { app.dictation.undoOffer() }
+                button("common_undo") { app.recording.undoOffer() }
                 button(offer.isCopied ? "notes_copied" : "common_copy", isMain: true) { app.dictation.copyOffer() }
             }
         case .reading:

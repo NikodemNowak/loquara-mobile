@@ -17,6 +17,7 @@ struct LanguageMenu: View {
                 Text(current).frame(minWidth: Theme.minimumTarget, minHeight: Theme.minimumTarget, alignment: .leading)
             }
             .foregroundStyle(Theme.text)
+            .onChange(of: app.settings.value.language) { app.haptics.play(.step) }
             .accessibilityLabel(localized("languages_dictate_in"))
             .accessibilityValue(current)
         }

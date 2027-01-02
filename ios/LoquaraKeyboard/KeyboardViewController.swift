@@ -14,6 +14,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     private lazy var router = DictationRouter(model: model, shared: shared, host: self)
     nonisolated(unsafe) private var observer: NSObjectProtocol?
     private var height: NSLayoutConstraint?
+    private(set) lazy var haptics = makeHaptics()
 
     /// The text around the cursor changed, or another field took over.
     var onTextChange: () -> Void = {}
@@ -23,6 +24,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         // Turns off the microphone that iOS shows below keyboards.
         hasDictationKey = true
         MemoryUse.log("when the keyboard loads")
+        model.haptics = haptics
         let hosting = UIHostingController(rootView: KeyboardView(model: model, controller: self))
         hosting.safeAreaRegions = []
         hosting.view.backgroundColor = .clear
@@ -114,6 +116,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         model.stopWatching()
+        model.leaveHaptics()
         let time = ExtraTime("transcribe")
         Task {
             await model.dictation.dismiss()
@@ -127,14 +130,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     }
 
     func toggleDictation() {
+        if model.status.phase == .recording { model.userEnds() } else { model.userStarts() }
         router.toggle()
     }
 
     func discard() {
+        model.userDiscards()
         router.discard()
     }
 
     func restore() {
+        model.userRestores()
         router.restore()
     }
 
@@ -155,6 +161,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
 
     func deleteBackward() {
         textDocumentProxy.deleteBackward()
+    }
+
+    /// Only a keyboard with full access can be felt.
+    private func makeHaptics() -> Haptics {
+        .keyboard(SystemHaptics(), model: model) { [weak self] in self?.hasFullAccess ?? false }
     }
 
     private func makeModel() -> KeyboardModel {

@@ -59,6 +59,14 @@ private final class FakeMicrophone: AudioCapture {
 }
 
 @MainActor
+private final class FeltHaptics: HapticPlayer {
+    private(set) var played: [Haptic] = []
+
+    func prepare() {}
+    func play(_ haptic: Haptic) { played.append(haptic) }
+}
+
+@MainActor
 final class DictationControllerTests: XCTestCase {
     private let sandbox = Sandbox()
     private let core = FakeSpeechCore()
@@ -68,6 +76,7 @@ final class DictationControllerTests: XCTestCase {
     private var isActive = true
     private var now = Date(timeIntervalSince1970: 1_000_000)
     private var timeToRestore: TimeInterval = 60
+    private let felt = FeltHaptics()
     private lazy var shared = SharedState(defaults: sandbox.defaults)
     private lazy var settings = SettingsStore(file: sandbox.settingsFile)
     private lazy var notes = try! NoteStore(path: ":memory:")
@@ -91,6 +100,11 @@ final class DictationControllerTests: XCTestCase {
         microphone: microphone,
         shared: shared,
         activity: nil,
+        haptics: Haptics(
+            player: felt,
+            isRecording: { [unowned self] in dictation.state.phase == .recording },
+            allows: { _ in true }
+        ),
         isActive: { [unowned self] in isActive },
         timeToRestore: { [unowned self] in timeToRestore },
         clock: { [unowned self] in now }
@@ -115,6 +129,23 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(microphone.use, .off)
         XCTAssertEqual(notes.notes.map(\.text), ["Hello."])
         XCTAssertNil(shared.pending.takeAnywhere(), "only the keyboard gets the text inserted")
+    }
+
+    func testTheHandFeelsTheStartTheEndAndTheNote() async throws {
+        await controller.toggle()?.value
+        microphone.hear()
+        try await wait { felt.played == [.listening] }
+        await controller.toggle()?.value
+        try await wait { felt.played == [.listening, .ended, .written] }
+    }
+
+    func testNothingIsFeltFromTheBackground() async throws {
+        isActive = false
+        shared.isMicrophoneAllowed = true
+        await controller.toggle()?.value
+        microphone.hear()
+        await controller.toggle()?.value
+        XCTAssertEqual(felt.played, [])
     }
 
     func testRecordingWaitsForAnInterruptionToEnd() async {

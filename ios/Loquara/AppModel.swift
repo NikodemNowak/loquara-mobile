@@ -20,6 +20,7 @@ final class AppModel {
     let dictation: Dictation
     let recording: DictationController
     let introduction: Introduction
+    let haptics: Haptics
 
     var path: [Screen] = []
 
@@ -61,6 +62,11 @@ final class AppModel {
             isOnboarded: { settings.value.onboarded },
             isMobileData: { [connection] in connection.isMetered }
         )
+        haptics = Haptics(
+            player: SystemHaptics(),
+            isRecording: { [dictation] in dictation.state.phase == .recording },
+            allows: { settings.value.haptics && $0 != .key }
+        )
         recording = DictationController(
             dictation: dictation,
             packs: packs,
@@ -68,6 +74,7 @@ final class AppModel {
             microphone: Microphone(),
             shared: state,
             activity: LiveActivity(),
+            haptics: haptics,
             trustsURLs: { !AppGroup.isAvailable && !KeyboardAccess.wasSeen }
         )
         introduction = Introduction(settings: settings) { step in
@@ -91,10 +98,14 @@ final class AppModel {
         notes.delete(note.id)
         recording.forget(note)
         deletedNote = note
+        haptics.play(.discarded)
     }
 
     func restoreDeletedNote() {
-        if let deletedNote { notes.restore(deletedNote) }
+        if let deletedNote {
+            notes.restore(deletedNote)
+            haptics.play(.restored)
+        }
         deletedNote = nil
     }
 
@@ -102,6 +113,7 @@ final class AppModel {
         notes.deleteAll()
         recording.forgetAll(recordings: [.app, .keyboard], inbox: .group)
         deletedNote = nil
+        haptics.play(.discarded)
     }
 
     /// Also continues downloads that were interrupted when the app was closed.
@@ -126,6 +138,7 @@ final class AppModel {
     func undoRemoval() {
         guard let removal else { return }
         self.removal = nil
+        haptics.play(.restored)
         settings.update { settings in
             var languages = settings.languages
             languages.insert(removal.language.code, at: min(removal.index, languages.count))

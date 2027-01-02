@@ -24,6 +24,7 @@ final class DictationController {
     private let packs: LanguagePacks
     private let microphone: AudioCapture
     private let settings: SettingsStore
+    private let haptics: Haptics?
     private let shared: SharedState
     private let activity: LiveActivity?
     /// Whether a URL may start the microphone without a mark of the keyboard. Only for copies signed without the
@@ -49,7 +50,6 @@ final class DictationController {
     /// Keeps the app awake during a background foreign-language check, question, or download.
     private var offerBackgroundTask: BackgroundTask?
     private var observers: [NSObjectProtocol] = []
-    private let startFeedback = UIImpactFeedbackGenerator(style: .medium)
 
     init(
         dictation: Dictation,
@@ -58,6 +58,7 @@ final class DictationController {
         microphone: AudioCapture,
         shared: SharedState,
         activity: LiveActivity?,
+        haptics: Haptics? = nil,
         trustsURLs: @escaping @MainActor () -> Bool = { false },
         isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         timeToRestore: @escaping @MainActor () -> TimeInterval = { Discarding.timeToRestore },
@@ -70,6 +71,7 @@ final class DictationController {
         self.microphone = microphone
         self.shared = shared
         self.activity = activity
+        self.haptics = haptics
         self.trustsURLs = trustsURLs
         self.isActive = isActive
         self.timeToRestore = timeToRestore
@@ -89,7 +91,18 @@ final class DictationController {
         dictation.onOfferChanged = { [weak self] offer in self?.onOfferChanged(offer) }
         dictation.onOfferEnded = { [weak self] offer in self?.onOfferEnded(offer) }
         dictation.onForeignCheckNone = { [weak self] in self?.onForeignCheckNone() }
+        dictation.onCorrected = { [weak self] in self?.feel(.achieved) }
         observeRequests()
+    }
+
+    /// The app plays while the user is on its screen. In its own field the keyboard is the one they use.
+    func feel(_ haptic: Haptic) {
+        if isActive(), !isForOwnField { haptics?.play(haptic) }
+    }
+
+    /// The first sound of the dictation `started` has arrived.
+    private func onFirstSound(of started: UUID) {
+        if started == id, dictation.state.phase != .transcribing { feel(.listening) }
     }
 
     private func observeRequests() {
@@ -112,7 +125,6 @@ final class DictationController {
         shared.isMicrophoneAllowed = microphone.isPermitted
         resume()
         dictation.resumeOfferIfNeeded()
-        startFeedback.prepare()
         if takeRequest() == nil { microphone.prepare() }
     }
 
@@ -262,7 +274,10 @@ final class DictationController {
         if isAbandoned { return abandonStart() }
         // First, because iOS lets an intent record in the background only while a Live Activity shows it.
         await activity?.start()
-        let sink = Self.timed(dictation.open(languages, id: id), since: requestedAt)
+        if isActive(), !isForOwnField { haptics?.prepare() }
+        let sink = Self.timed(dictation.open(languages, id: id), since: requestedAt) { [weak self, id] in
+            Task { @MainActor in self?.onFirstSound(of: id) }
+        }
         do {
             // A standby would keep the music quiet for minutes.
             let quietsOthers = settings.value.standbyMinutes == 0
@@ -275,7 +290,6 @@ final class DictationController {
         watch = AdviceWatch()
         standsByUntil = nil
         dictation.onRecordingStarted()
-        startFeedback.impactOccurred()
         return true
     }
 
@@ -306,6 +320,7 @@ final class DictationController {
         // Nobody hears the user during a pause, and the microphone must not come back.
         let isPaused = isInterrupted
         if isPaused { microphone.stop() }
+        feel(.ended)
         dictation.onTranscribing()
         return transcribe(ending, since: requestedAt, time) { [self] in
             if isPaused { return false }
@@ -321,15 +336,14 @@ final class DictationController {
         _ time: BackgroundTask,
         hearTheEnd: @escaping @MainActor () async -> Bool
     ) -> Task<Void, Never> {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        return Task {
+        Task {
             await activity?.showTranscribing()
             let standsBy = await hearTheEnd()
             await dictation.finish(ending)
             Self.log("Done to text", since: requestedAt)
             let succeeded = dictation.state.error == nil
             Diary.note("app: finished, error \(dictation.state.error.map(String.init(describing:)) ?? "none")")
-            UINotificationFeedbackGenerator().notificationOccurred(succeeded ? .success : .warning)
+            feel(succeeded ? .written : .failed)
             // It may have ended meanwhile.
             if standsBy, let standsByUntil {
                 await activity?.showStandby(until: standsByUntil, after: dictation.state)
@@ -370,6 +384,7 @@ final class DictationController {
 
     func undoOffer() {
         dictation.undoOffer()
+        feel(.restored)
     }
 
     private func beginOfferBackgroundTask(_ name: String, onExpire: @escaping @MainActor () -> Void) {
@@ -435,6 +450,7 @@ final class DictationController {
         let orderedAt = shared.orders.discardedAt(id)
         let isLate = orderedAt.map { Date.now.timeIntervalSince($0) > time } ?? false
         microphone.stop()
+        feel(.discarded)
         dictation.discard(restorableUntil: isLate ? nil : clock() + time)
         if isLate { dictation.forgetDiscarded() }
         if dictation.state.restorableUntil != nil {
@@ -475,6 +491,7 @@ final class DictationController {
     @discardableResult
     func restore() -> Task<Void, Never>? {
         guard !isStarting, dictation.restore() else { return nil }
+        feel(.restored)
         let requestedAt = ContinuousClock.now
         let time = BackgroundTask("transcribe")
         regret?.cancel()
@@ -556,7 +573,7 @@ final class DictationController {
         dictation.fail(error)
         endStandby()
         if !offerAgain() { activity?.discard() }
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        feel(.failed)
         return false
     }
 
@@ -565,7 +582,8 @@ final class DictationController {
     /// Logs how long the user waited for the first sound.
     private nonisolated static func timed(
         _ sink: @escaping SampleSink,
-        since start: ContinuousClock.Instant
+        since start: ContinuousClock.Instant,
+        onFirst: @escaping @Sendable () -> Void
     ) -> SampleSink {
         let isFirst = OSAllocatedUnfairLock(initialState: true)
         return { samples in
@@ -574,7 +592,10 @@ final class DictationController {
                 defer { isFirst = false }
                 return isFirst
             }
-            if logs { log("Tap to first sound", since: start) }
+            if logs {
+                log("Tap to first sound", since: start)
+                onFirst()
+            }
         }
     }
 

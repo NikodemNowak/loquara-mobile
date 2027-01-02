@@ -20,6 +20,12 @@ struct SettingsView: View {
                 name: \.title,
                 chosen: app.binding(\.microphone)
             )
+            SwitchRow(
+                title: localized("settings_haptics"),
+                detail: localized("settings_haptics_body"),
+                isOn: vibrates
+            )
+            .padding(.leading, 28 + Theme.spacing)
             link(
                 .keyboard,
                 "keyboard",
@@ -49,6 +55,17 @@ struct SettingsView: View {
         // Perhaps the user comes back from the settings of iOS.
         .onChange(of: scenePhase) { keyboard.look() }
         .onAppear { keyboard.look() }
+    }
+
+    /// Turning it on shows what it feels like.
+    private var vibrates: Binding<Bool> {
+        Binding(
+            get: { app.settings.value.haptics },
+            set: { isOn in
+                app.settings.update { $0.with(\.haptics, isOn) }
+                if isOn { app.haptics.play(.listening) }
+            }
+        )
     }
 
     private var gap: some View { Color.clear.frame(height: Self.groupGap) }

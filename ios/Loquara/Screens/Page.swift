@@ -175,6 +175,7 @@ struct IconButton: View {
 
 /// A switch in the colours of the text.
 struct SwitchRow: View {
+    @Environment(AppModel.self) private var app
     var icon: String?
     let title: String
     let detail: String
@@ -185,7 +186,7 @@ struct SwitchRow: View {
             isOn.toggle()
         } label: {
             HStack(spacing: Theme.spacing) {
-                Row(icon: icon, title: title, detail: detail)
+                Row(icon: icon, title: title, detail: detail.isEmpty ? nil : detail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Capsule()
                     .fill(isOn ? Theme.text : Theme.text.opacity(0.25))
@@ -204,12 +205,13 @@ struct SwitchRow: View {
                 Text(detail)
             }
         }
-        .sensoryFeedback(.selection, trigger: isOn)
+        .onChange(of: isOn) { app.haptics.play(.step) }
     }
 }
 
 /// Opens a menu to choose one of a few values.
 struct ChoiceRow<Choice: Hashable>: View {
+    @Environment(AppModel.self) private var app
     var icon: String?
     let title: String
     /// Shown under the title.
@@ -236,5 +238,6 @@ struct ChoiceRow<Choice: Hashable>: View {
         .accessibilityLabel(title)
         .accessibilityValue(name(chosen))
         .accessibilityHint(detail ?? note ?? "")
+        .onChange(of: chosen) { app.haptics.play(.step) }
     }
 }

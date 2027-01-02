@@ -15,6 +15,10 @@ struct Settings: Codable, Equatable {
     /// How long the app keeps the microphone open after a dictation from the keyboard, so that the next
     /// one starts without opening the app. 0 turns it off.
     var standbyMinutes = 5
+    /// Taps for the hand while dictating and choosing.
+    var haptics = true
+    /// Off, as Apple's keyboard has it off and its choice cannot be read.
+    var keyHaptics = false
 
     var detectsLanguage: Bool { language == nil && languages.count > 1 }
 
@@ -68,7 +72,9 @@ extension Settings {
             onboarded: try values.decodeIfPresent(Bool.self, forKey: .onboarded) ?? false,
             microphone: try values.decodeIfPresent(MicrophoneChoice.self, forKey: .microphone) ?? .automatic,
             style: try values.decodeIfPresent(TextStyle.self, forKey: .style) ?? .plain,
-            standbyMinutes: try values.decodeIfPresent(Int.self, forKey: .standbyMinutes) ?? 5
+            standbyMinutes: try values.decodeIfPresent(Int.self, forKey: .standbyMinutes) ?? 5,
+            haptics: try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? true,
+            keyHaptics: try values.decodeIfPresent(Bool.self, forKey: .keyHaptics) ?? false
         )
     }
 }
