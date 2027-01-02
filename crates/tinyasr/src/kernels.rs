@@ -1947,6 +1947,12 @@ impl Quant {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+fn knob() -> u32 {
+    static K: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *K.get_or_init(|| std::env::var("KNOB").map_or(0, |v| v.parse().unwrap()))
+}
+
 /// Rows per cache block on ARM: every block unpacks each int4 panel once, and streams the weights once.
 const ROWS: usize = 64;
 
@@ -2127,6 +2133,25 @@ impl Quant {
             let two = pairs && jp + 2 <= jp1 && j0 + 16 <= n;
             let np = if two { 2 } else { 1 };
             let (w, sw) = (&self.w[jp * pb..(jp + np) * pb], &self.s[jp * ng * 8..(jp + np) * ng * 8]);
+            #[allow(unsafe_code)]
+            {
+                let knob = knob();
+                let fetch = |p: *const u8| unsafe { core::arch::asm!("prfm pldl1keep, [{p}]", p = in(reg) p, options(nostack, preserves_flags, readonly)) };
+                let store = |p: *const u8| unsafe { core::arch::asm!("prfm pstl1keep, [{p}]", p = in(reg) p, options(nostack, preserves_flags, readonly)) };
+                if knob & 1 != 0 {
+                    for i in (0..np * pb).step_by(64) {
+                        fetch(w.as_ptr().wrapping_add(np * pb + i));
+                    }
+                    for i in (0..np * ng * 32).step_by(64) {
+                        fetch((sw.as_ptr() as *const u8).wrapping_add(np * ng * 32 + i));
+                    }
+                }
+                if knob & 2 != 0 {
+                    for r in 0..rows {
+                        store(out.as_ptr().wrapping_add(r * stride + j0 - c0 + 8 * np + 8) as *const u8);
+                    }
+                }
+            }
             if j0 + 8 * np <= n {
                 let o = &mut out[j0 - c0..];
                 assert!(o.len() >= (rows - 1) * stride + 8 * np);

@@ -29,6 +29,27 @@ edit('prof.rs', [[`        out.push((format!("{kind}: {m} x {k} by {n}"), (m * n
     }
 `, `        out.push((format!("{kind}: {m} x {k} by {n}"), (m * n * k) as f64 / best));
     }
+    // the same product with weights, activations and results that were not in the cache (64 MB of weights, by turns)
+    for (m, n, k) in [(51, 384, 768), (51, 768, 384), (51, 1024, 384)] {
+        let many = (64 << 20) / (n * k / 2);
+        let ls: Vec<Linear> = (0..many).map(|_| Linear { w: Weight::Int(Quant::new(n, k, 64, true, |_, _| code() >> 4, |_, _| 0.01)), b: None }).collect();
+        let a: Vec<Vec<f32>> = (0..many / 4).map(|_| (0..m * k).map(|_| code() as f32 / 100.0).collect()).collect();
+        for (what, one_l, one_a) in [("hot", true, true), ("weights cold", false, true), ("activations cold", true, false), ("both cold", false, false)] {
+            let (mut best, mut sum) = (f64::MAX, 0.0);
+            for _ in 0..rounds {
+                let t = std::time::Instant::now();
+                for i in 0..many {
+                    let (l, a) = (&ls[if one_l { 0 } else { i }], &a[if one_a { 0 } else { i % a.len() }]);
+                    crate::pool::give(std::hint::black_box(l.apply(a, m)));
+                }
+                let ns = t.elapsed().as_nanos() as f64 / many as f64;
+                best = best.min(ns);
+                sum += ns;
+            }
+            out.push((format!("{what}: {m} x {k} by {n}"), (m * n * k) as f64 / best));
+            out.push((format!("{what}, mean: {m} x {k} by {n}"), (m * n * k) as f64 / (sum / rounds as f64)));
+        }
+    }
     // values per ns
     let x: Vec<f32> = (0..32 * 1024).map(|_| code() as f32 / 20.0).collect();
     let mut y = vec![0f32; x.len()];
