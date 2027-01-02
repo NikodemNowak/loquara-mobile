@@ -73,6 +73,7 @@ pub struct Tensors<'a> {
     #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
     map: Option<Arc<crate::map::Map>>, // what `src` is a view of
     pub pieces: Vec<String>,
+    pnc_slice: Option<(u64, usize)>, // TZF8: optional embedded TPNC1+TVOC blob (offset, length)
 }
 
 /// A tensor as stored: f32 values, or integer codes with one scale per `group` weights of a row (TZF2).
@@ -191,6 +192,12 @@ const TRUNCATED: &str = "model file: truncated";
 const BAD: &str = "model file: corrupted tensor header";
 const MISSING: &str = "model file: a tensor is missing (corrupted or wrong version?)";
 pub(crate) const SHAPE: &str = "model file: a tensor has an unexpected shape (corrupted or wrong version?)";
+/// Product of trailing tensor dims, `None` when it overflows `usize`.
+pub(crate) fn dim_prod(d: &[usize]) -> Option<usize> {
+    d.iter().try_fold(1usize, |a, &x| a.checked_mul(x))
+}
+/// Upper bound on beam width to prevent excessive allocations from untrusted inputs.
+pub(crate) const MAX_BEAM: usize = 64;
 const SETTING: &str = "model file: a setting is missing or out of range (corrupted or wrong version?)";
 
 enum Cursor<'a> {
@@ -205,6 +212,13 @@ impl<'a> Cursor<'a> {
             Cursor::Bytes(_, p) => *p as u64,
             #[cfg(feature = "std")]
             Cursor::File(_, p, _) => *p,
+        }
+    }
+    fn remaining(&self) -> u64 {
+        match self {
+            Cursor::Bytes(b, p) => (b.len() - *p) as u64,
+            #[cfg(feature = "std")]
+            Cursor::File(_, p, len) => len - *p,
         }
     }
     fn read_exact(&mut self, dst: &mut [u8]) -> R<()> {
@@ -312,17 +326,20 @@ impl<'a> Tensors<'a> {
     fn parse_cursor(mut r: Cursor<'a>) -> R<Tensors<'a>> {
         let mut magic = [0u8; 4];
         r.read_exact(&mut magic)?;
-        let (v2, v3) = match &magic {
-            b"TZF1" => (false, false),
-            b"TZF2" => (true, false),
+        let (v2, v3, v8) = match &magic {
+            b"TZF1" => (false, false, false),
+            b"TZF2" => (true, false, false),
             // TZF4 (tinyasr 4): TZF3 + lang_dec (a version 3 library refuses it); TZF5 (tinyasr 5): may set
             // "first_block_all" = 0, which a version 4 library would ignore and decode wrongly, so it refuses TZF5;
             // TZF6 (tinyasr 6): the writing rules "lang.K.units" / "lang.K.ends" / "lang.K.trim" (Chinese: one unit per
             // character, 。？！ end a sentence), which a version 5 library would ignore (a sentence as one word);
             // TZF7 (tinyasr 7): optional VAD speech thresholds "vad_on" / "vad_off" (e.g. Arabic: ultra-soft 0.10 / 0.06),
-            // which a version 6 library would ignore
-            b"TZF3" | b"TZF4" | b"TZF5" | b"TZF6" | b"TZF7" => (true, true),
-            _ => return Err("not a tinyasr model file (TZF1/TZF2/TZF3/TZF4/TZF5/TZF6/TZF7)"),
+            // which a version 6 library would ignore;
+            // TZF8 (tinyasr 11): TZF7 + optional embedded PnC (.tpnc) model right after `pieces`: `<u32 pnc_len>`
+            // followed by exact `pnc_len` bytes of a self-contained TPNC1+TVOC blob (or 0 if absent).
+            b"TZF3" | b"TZF4" | b"TZF5" | b"TZF6" | b"TZF7" => (true, true, false),
+            b"TZF8" => (true, true, true),
+            _ => return Err("not a tinyasr model file (TZF1/TZF2/TZF3/TZF4/TZF5/TZF6/TZF7/TZF8)"),
         };
         let mut cfg = BTreeMap::new();
         for _ in 0..r.u32()? {
@@ -372,6 +389,17 @@ impl<'a> Tensors<'a> {
             t.insert(k, (dims, TensorMeta::Int { bits, group, row, raw_off, raw_len, scale_off, scale_len, st }));
         }
         let pieces = (0..r.u32()?).map(|_| r.str()).collect::<R<Vec<_>>>()?;
+        let mut pnc_slice = None;
+        if v8 {
+            let pnc_len = r.u32()?;
+            if pnc_len > 0 {
+                let off = r.skip(pnc_len)?;
+                pnc_slice = Some((off, pnc_len));
+            }
+            if r.remaining() != 0 {
+                return Err("model file: trailing bytes after TZF8 PnC section");
+            }
+        }
         Ok(Tensors {
             cfg,
             text,
@@ -380,6 +408,7 @@ impl<'a> Tensors<'a> {
             #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
             map: None,
             pieces,
+            pnc_slice,
         })
     }
 
@@ -1511,6 +1540,7 @@ struct DecConv2 {
 
 pub struct Model {
     head: Option<Head>,
+    pub(crate) pnc: Option<crate::tpnc::Tpnc>,
     fbank: Fbank,
     embed: Option<Embed>,
     stacks: Vec<Stack>,
@@ -1839,8 +1869,8 @@ impl Model {
         let lang_vec = (0..n).map(|k| le[k * d0..(k + 1) * d0].to_vec()).collect();
         // decoder: embedding (vocabulary x dec_dim, dec_dim in groups of 4) and its convolution over `context` tokens
         let (dd, demb) = w.take("decoder.embedding.weight")?;
-        let dec_dim: usize = dd.get(1..).map_or(0, |r| r.iter().product());
-        if dd.len() < 2 || dec_dim == 0 || dec_dim % 4 != 0 || dd[0] == 0 {
+        let dec_dim = dd.get(1..).and_then(dim_prod).unwrap_or(0);
+        if dd.len() < 2 || dec_dim == 0 || dec_dim > 4096 || dec_dim % 4 != 0 || dd[0] == 0 {
             return Err(SHAPE);
         }
         let dec_emb = match demb {
@@ -1861,7 +1891,8 @@ impl Model {
         } else {
             context
         };
-        let dec_conv_raw = w.vec("decoder.conv.weight", dec_dim * 4 * k1)?;
+        let dec_conv_len = dec_dim.checked_mul(4).and_then(|v| v.checked_mul(k1)).ok_or(SHAPE)?;
+        let dec_conv_raw = w.vec("decoder.conv.weight", dec_conv_len)?;
         // Pack dec_conv into ((g * k1 + k) * 4 + i) * 4 + (o % 4) when dec_dim % 4 == 0 for fast NEON 4x4 grouped conv.
         let dec_conv = if dec_dim % 4 == 0 {
             let ng = dec_dim / 4;
@@ -1975,9 +2006,17 @@ impl Model {
             None
         };
         let head = Head::load(&mut w, enc_dim, dec_dim)?;
+        let pnc = match w.pnc_slice {
+            Some((off, len)) => {
+                let raw = w.src.read_slice(off, len)?;
+                Some(crate::tpnc::Tpnc::from_bytes(&raw)?)
+            }
+            None => None,
+        };
         let (vad_on, vad_off) = vad_thresholds(&w.text)?;
         Ok(Model {
             head,
+            pnc,
             fbank: Fbank::new(),
             embed,
             stacks,
@@ -2462,6 +2501,7 @@ impl Model {
 
     /// Full-context decoding score `(num_tokens, sum_logp)` for comparing candidate languages on the same audio.
     pub fn fit_score(&self, audio: &[f32], lang: usize, beam: usize) -> (usize, f32) {
+        let beam = beam.clamp(1, MAX_BEAM);
         let Some((enc, te)) = self.encode_audio(audio, lang, None) else {
             return (0, f32::NEG_INFINITY);
         };
@@ -2849,6 +2889,10 @@ impl Model {
         self.head.is_some()
     }
 
+    pub fn has_pnc(&self) -> bool {
+        self.pnc.is_some()
+    }
+
     pub fn stream(&self, lang: usize) -> Stream<'_> {
         Stream::new(self, lang)
     }
@@ -3168,5 +3212,46 @@ mod tests {
         i8_emb.row_into(NO_TOKEN, &mut out);
         assert_eq!(out, vec![0.0, 0.0]);
         assert_eq!(i8_emb.row(0), vec![1.0, -2.0]);
+    }
+
+    #[test]
+    fn tzf8_rejects_corrupt_and_trailing_bytes() {
+        let mk_tzf8_base = || {
+            let mut b = b"TZF8".to_vec();
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 cfg
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 text
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 tensors
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 pieces
+            b
+        };
+        assert!(Tensors::parse(&mk_tzf8_base()).is_err());
+
+        let mut b_zero = mk_tzf8_base();
+        b_zero.extend_from_slice(&0u32.to_le_bytes());
+        let tz = Tensors::parse(&b_zero).expect("TZF8 with pnc_len=0 parses");
+        assert!(tz.pnc_slice.is_none());
+
+        let mut b_short_len = mk_tzf8_base();
+        b_short_len.extend_from_slice(&[1, 2]);
+        assert!(Tensors::parse(&b_short_len).is_err());
+
+        let mut b_trunc = mk_tzf8_base();
+        b_trunc.extend_from_slice(&100u32.to_le_bytes());
+        b_trunc.extend_from_slice(&[0u8; 20]);
+        assert!(Tensors::parse(&b_trunc).is_err());
+
+        let mut b_extra = mk_tzf8_base();
+        b_extra.extend_from_slice(&4u32.to_le_bytes());
+        b_extra.extend_from_slice(b"TPNC");
+        b_extra.push(0xFF);
+        assert!(Tensors::parse(&b_extra).is_err());
+
+        let mut b_exact = mk_tzf8_base();
+        let expect_off = (b_exact.len() + 4) as u64;
+        b_exact.extend_from_slice(&8u32.to_le_bytes());
+        b_exact.extend_from_slice(b"TPNC1\0\0\0");
+        let te = Tensors::parse(&b_exact).expect("TZF8 with exact pnc_slice parses");
+        assert_eq!(te.pnc_slice, Some((expect_off, 8)));
+        assert!(Model::from_bytes(&b_exact).is_err());
     }
 }

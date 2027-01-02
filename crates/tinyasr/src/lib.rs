@@ -73,6 +73,7 @@ mod pool;
 mod session;
 mod text;
 mod tinypar;
+mod tpnc;
 mod vad;
 mod zapformer;
 
@@ -95,12 +96,13 @@ pub const SAMPLE_RATE: u32 = 16_000;
 /// Beam width of the full-context pass unless the host sets one ([`Options::beam`], [`Transcription::new`]); 1 is greedy.
 pub const DEFAULT_BEAM: usize = 4;
 
-/// Version of the library (its API and the model files it reads: 10 recognizes in exactly one language,
-/// given to [`Session::new`] / [`Transcription::new`]; 9 added Zapformer `arch=1` + 2-layer causal gated
-/// Conv1d `dec_conv2_k` decoder support on top of v8's optional `tinypar` TPAR4 paragraph / line-break formatting,
-/// plus TZF7/6/5/4/3/2/1 and Silero VAD v5/v6); C: `tinyasr_version()`.
+/// Version of the library (its API and the model files it reads: 11 adds TZF8 model files with an optional
+/// embedded `.tpnc` punctuation & capitalization model, applied automatically before `tinypar`; 10 recognizes in
+/// exactly one language, given to [`Session::new`] / [`Transcription::new`]; 9 added Zapformer `arch=1` + 2-layer
+/// causal gated Conv1d `dec_conv2_k` decoder support on top of v8's optional `tinypar` TPAR4 paragraph / line-break
+/// formatting, plus TZF7/6/5/4/3/2/1 and Silero VAD v5/v6); C: `tinyasr_version()`.
 pub fn version() -> u32 {
-    10
+    11
 }
 
 /// The place of the one language to recognize in among a model's `codes`. `lang` is one of the codes (any case, `_` or
@@ -242,6 +244,7 @@ impl Models {
     /// calls in. A good number is at most [`fast_cores`]. Results are the same for any number of threads.
     #[cfg(feature = "std")]
     pub fn set_threads(&mut self, threads: usize) {
+        let threads = threads.min(crate::par::MAX_THREADS);
         self.exec = (threads > 1).then(|| alloc::sync::Arc::new(par::Exec::Pool(par::Pool::new(threads))));
     }
 
@@ -250,6 +253,7 @@ impl Models {
     /// too small to be worth splitting stay on one thread).
     #[cfg(feature = "std")]
     pub fn set_parallel_for(&mut self, threads: usize, f: impl Fn(usize, &(dyn Fn(usize) + Sync)) + Send + Sync + 'static) {
+        let threads = threads.min(crate::par::MAX_THREADS);
         self.exec = (threads > 1).then(|| alloc::sync::Arc::new(par::Exec::Host(alloc::boxed::Box::new(f), threads)));
     }
 
@@ -282,6 +286,11 @@ impl Models {
     /// Streaming chunk of the recognizer (ms).
     pub fn chunk_ms(&self) -> u32 {
         (self.asr.chunk * 20) as u32
+    }
+
+    /// Whether the loaded `.tzf` model embeds a `.tpnc` punctuation & capitalization model (TZF8).
+    pub fn has_pnc(&self) -> bool {
+        self.asr.has_pnc()
     }
 
     /// P(the speaker has finished) at the end of `turn` (the audio since the last sentence end, with the pause); None
