@@ -84,11 +84,6 @@
     <string name="settings_introduction">Show the introduction again</string>
     <string name="settings_version">Version %1$s</string>
     <string name="settings_other_apps">In other apps</string>
-    <string name="theme_android_title">Theme</string>
-    <string name="theme_android_system">System</string>
-    <string name="theme_android_light">Light</string>
-    <string name="theme_android_dark">Dark</string>
-    <string name="settings_android_auto_start">Start listening as soon as the keyboard opens</string>
     <string name="anywhere_title">Dictate in any app</string>
     <string name="anywhere_keyboard">Loquara keyboard</string>
     <string name="anywhere_on">On</string>
