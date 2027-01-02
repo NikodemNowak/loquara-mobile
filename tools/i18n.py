@@ -43,9 +43,12 @@ def problems(texts):
                 yield f"{language}: {key} has different placeholders than in {SOURCE}.json"
 
 
+# Shared names that only the iOS app shows; on Android they would be unused resources.
+ANDROID_SKIPS = {"foreign_resume", "settings_other_apps", "anywhere_title", "languages_add"}
+
+
 def is_android(key):
-    # "foreign_resume" is for the iOS Live Activity; on Android it would be an unused resource.
-    return "_ios_" not in key and not key.startswith("ios_") and key != "foreign_resume"
+    return "_ios_" not in key and not key.startswith("ios_") and key not in ANDROID_SKIPS
 
 
 def is_ios(key):
