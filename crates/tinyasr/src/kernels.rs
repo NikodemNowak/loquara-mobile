@@ -2668,8 +2668,8 @@ mod neon {
                 let (a, sa, out, rows) = (a.add(p * 2 * k), sa.add(p * ng * 4), out.add(2 * p * stride), rows - 2 * p);
                 let v = w as *const i8;
                 match n {
-                    3 => put_pairs(&tile_for!(INT4, g, smmla3_int4 smmla3_int8 smmla3_big)(a, sa, v, sw, k, ng, g), bias, out, stride, rows),
-                    2 if whole => put_pairs(&tile_for!(INT4, g, smmla2_int4 smmla2_int8 smmla2_big)(a, sa, v, sw, k, ng, g), bias, out, stride, rows),
+                    3 => tile_for!(INT4, g, smmla3_int4 smmla3_int8 smmla3_big)(a, sa, v, sw, k, ng, g, bias, out, stride, rows),
+                    2 if whole => tile_for!(INT4, g, smmla2_int4 smmla2_int8 smmla2_big)(a, sa, v, sw, k, ng, g, bias, out, stride, rows),
                     2 => mmla::<2, 1, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
                     _ => mmla::<1, 1, INT4>(a, sa, w, sw, k, ng, g, bias, out, stride, rows),
                 }
@@ -2764,35 +2764,41 @@ mod neon {
         };
     }
 
-    /// Code for 32 k in `smmla_tile`: for every 8 k the row pairs, then each of the 4 vectors of weights (v27) times them all.
+    /// Code for 32 k in `smmla_tile`: for every 8 k the row pairs, then each of the 4 vectors of weights times them all.
+    /// Offsets, not pointers moved on by every load: a Neoverse N2 takes in 5 operations a cycle, and 2 of them multiply.
     macro_rules! smmla_step {
         (int8, $(($a:literal $x:literal $i0:literal $i1:literal $i2:literal $i3:literal))*) => {
             concat!(
-                ".rept 4\n",
-                $("ldr q", $x, ", [{", $a, "}], #16\n",)*
-                "ldr q27, [{w}], #16\n", $("smmla v", $i0, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}], #16\n", $("smmla v", $i1, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}], #16\n", $("smmla v", $i2, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}], #16\n", $("smmla v", $i3, ".4s, v", $x, ".16b, v27.16b\n",)*
-                ".endr"
+                ".irp i, 0, 1, 2, 3\n",
+                $("ldr q", $x, ", [{", $a, "}, #16*\\i]\n",)*
+                "ldp q27, q28, [{w}, #64*\\i]\nldp q29, q30, [{w}, #64*\\i+32]\n",
+                $("smmla v", $i0, ".4s, v", $x, ".16b, v27.16b\n",)*
+                $("smmla v", $i1, ".4s, v", $x, ".16b, v28.16b\n",)*
+                $("smmla v", $i2, ".4s, v", $x, ".16b, v29.16b\n",)*
+                $("smmla v", $i3, ".4s, v", $x, ".16b, v30.16b\n",)*
+                ".endr\n",
+                $("add {", $a, "}, {", $a, "}, #64\n",)*
+                "add {w}, {w}, #256"
             )
         };
         // the low nibbles are the first 8 k, the high ones the next
         (int4, $(($a:literal $x:literal $i0:literal $i1:literal $i2:literal $i3:literal))*) => {
             concat!(
                 "movi v28.16b, #0xf0\n",
-                ".rept 2\n",
-                $("ldr q", $x, ", [{", $a, "}], #16\n",)*
-                "ldr q27, [{w}]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i0, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}, #16]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i1, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}, #32]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i2, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}, #48]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i3, ".4s, v", $x, ".16b, v27.16b\n",)*
-                $("ldr q", $x, ", [{", $a, "}], #16\n",)*
-                "ldr q27, [{w}], #16\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i0, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}], #16\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i1, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}], #16\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i2, ".4s, v", $x, ".16b, v27.16b\n",)*
-                "ldr q27, [{w}], #16\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i3, ".4s, v", $x, ".16b, v27.16b\n",)*
-                ".endr"
+                ".irp i, 0, 1\n",
+                $("ldr q", $x, ", [{", $a, "}, #32*\\i]\n",)*
+                "ldr q27, [{w}, #64*\\i]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i0, ".4s, v", $x, ".16b, v27.16b\n",)*
+                "ldr q27, [{w}, #64*\\i+16]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i1, ".4s, v", $x, ".16b, v27.16b\n",)*
+                "ldr q27, [{w}, #64*\\i+32]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i2, ".4s, v", $x, ".16b, v27.16b\n",)*
+                "ldr q27, [{w}, #64*\\i+48]\nshl v27.16b, v27.16b, #4\n", $("smmla v", $i3, ".4s, v", $x, ".16b, v27.16b\n",)*
+                $("ldr q", $x, ", [{", $a, "}, #32*\\i+16]\n",)*
+                "ldr q27, [{w}, #64*\\i]\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i0, ".4s, v", $x, ".16b, v27.16b\n",)*
+                "ldr q27, [{w}, #64*\\i+16]\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i1, ".4s, v", $x, ".16b, v27.16b\n",)*
+                "ldr q27, [{w}, #64*\\i+32]\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i2, ".4s, v", $x, ".16b, v27.16b\n",)*
+                "ldr q27, [{w}, #64*\\i+48]\nand v27.16b, v27.16b, v28.16b\n", $("smmla v", $i3, ".4s, v", $x, ".16b, v27.16b\n",)*
+                ".endr\n",
+                $("add {", $a, "}, {", $a, "}, #64\n",)*
+                "add {w}, {w}, #128"
             )
         };
     }
@@ -2811,21 +2817,26 @@ mod neon {
 
     /// i8mm: a tile of row pairs x one panel, groups of `whole`. Registers: int sums 0..=11, float sums 12..=23, row pairs (at
     /// the end of a group their scales) 24..=26, 27..=30 what is at hand, START 31. Per pair: its number, its pointers to
-    /// codes and scales, its registers, where its sums go.
+    /// codes and scales, its registers, the pointers to its two rows of results.
     macro_rules! smmla_tile {
-        ($name:ident $pairs:literal $weights:ident $size:ident $(($r:literal $a:ident $s:ident $an:literal $sn:literal $x:literal $p:literal $i0:literal $i1:literal $i2:literal $i3:literal $f0:literal $f1:literal $f2:literal $f3:literal $at:literal $at2:literal))*) => {
+        ($name:ident $pairs:literal $weights:ident $size:ident $(($r:literal $a:ident $s:ident $an:literal $sn:literal $x:literal $p:literal $i0:literal $i1:literal $i2:literal $i3:literal $f0:literal $f1:literal $f2:literal $f3:literal $o:ident $u:ident $on:literal $un:literal))*) => {
+            #[allow(clippy::too_many_arguments)]
             #[target_feature(enable = "i8mm")]
-            unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 4]; $pairs] {
-                let mut f = [[zero(); 4]; $pairs];
-                // SAFETY: reads the caller's (`panel_mm`) row pairs, their scales, a panel and its scales, ng > 0 groups of
-                // g > 0; writes f.
+            unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize, rows: usize) {
+                let mut none = [0f32; 8]; // for the row missing in the last pair
+                let mut row = |r: usize| if r < rows { out.wrapping_add(r * stride) } else { none.as_mut_ptr() };
+                // SAFETY: reads the caller's (`panel_mm`) row pairs, their scales, a panel, its scales and bias, ng > 0
+                // groups of g > 0; writes 8 values of each of its rows.
                 unsafe {
                     core::arch::asm!(
                         $(concat!("movi v", $f0, ".2d, #0\nmovi v", $f1, ".2d, #0\nmovi v", $f2, ".2d, #0\nmovi v", $f3, ".2d, #0"),)*
                         "2:",
                         $(concat!("ldp q", $i0, ", q", $i1, ", [{start}]\nldp q", $i2, ", q", $i3, ", [{start}]"),)*
-                        "mov {n}, {blocks}",
+                        "mov {n}, {turns}",
+                        "cbnz {odd}, 4f",
                         "3:",
+                        smmla_step!($weights, $(($an $x $i0 $i1 $i2 $i3))*),
+                        "4:",
                         smmla_step!($weights, $(($an $x $i0 $i1 $i2 $i3))*),
                         "subs {n}, {n}, #1",
                         "b.ne 3b",
@@ -2836,10 +2847,18 @@ mod neon {
                         smmla_end!($size, $(($x $p $i3 $f3))*),
                         "subs {c}, {c}, #1",
                         "b.ne 2b",
-                        $(concat!("stp q", $f0, ", q", $f1, ", [{f}, #", $at, "]\nstp q", $f2, ", q", $f3, ", [{f}, #", $at2, "]"),)*
-                        $($a = inout(reg) a.add($r * 2 * k) => _, $s = inout(reg) sa.add($r * 4 * ng) => _,)*
+                        "ldp q30, q31, [{bias}]",
+                        $(
+                            // the first row of a pair is in lanes 0 and 1 (MMLA_LANES), the second in 2 and 3
+                            concat!("zip1 v24.2d, v", $f0, ".2d, v", $f1, ".2d\nzip1 v25.2d, v", $f2, ".2d, v", $f3, ".2d"),
+                            concat!("zip2 v26.2d, v", $f0, ".2d, v", $f1, ".2d\nzip2 v27.2d, v", $f2, ".2d, v", $f3, ".2d"),
+                            "fadd v24.4s, v24.4s, v30.4s\nfadd v25.4s, v25.4s, v31.4s\nfadd v26.4s, v26.4s, v30.4s\nfadd v27.4s, v27.4s, v31.4s",
+                            concat!("stp q24, q25, [{", $on, "}]\nstp q26, q27, [{", $un, "}]"),
+                        )*
+                        $($a = inout(reg) a.add($r * 2 * k) => _, $s = inout(reg) sa.add($r * 4 * ng) => _, $o = in(reg) row(2 * $r), $u = in(reg) row(2 * $r + 1),)*
                         w = inout(reg) w => _, sw = inout(reg) sw => _, c = inout(reg) ng => _, n = out(reg) _,
-                        blocks = in(reg) g / 32, start = in(reg) starts(g).as_ptr(), f = in(reg) f.as_mut_ptr(), in("v31") vld1q_f32(starts(g).as_ptr()),
+                        turns = in(reg) g.div_ceil(64), odd = in(reg) g / 32 % 2, start = in(reg) starts(g).as_ptr(), bias = in(reg) bias,
+                        inout("v31") vld1q_f32(starts(g).as_ptr()) => _,
                         out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
                         out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
                         out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
@@ -2847,7 +2866,6 @@ mod neon {
                         options(nostack)
                     );
                 }
-                f
             }
         };
     }
@@ -2860,12 +2878,12 @@ mod neon {
         };
     }
     smmla_tiles!(smmla2_int4 smmla2_int8 smmla2_big 2
-        (0 a0 s0 "a0" "s0" "24" "28" "0" "1" "2" "3" "12" "13" "14" "15" "0" "32")
-        (1 a1 s1 "a1" "s1" "25" "29" "4" "5" "6" "7" "16" "17" "18" "19" "64" "96"));
+        (0 a0 s0 "a0" "s0" "24" "28" "0" "1" "2" "3" "12" "13" "14" "15" o0 u0 "o0" "u0")
+        (1 a1 s1 "a1" "s1" "25" "29" "4" "5" "6" "7" "16" "17" "18" "19" o1 u1 "o1" "u1"));
     smmla_tiles!(smmla3_int4 smmla3_int8 smmla3_big 3
-        (0 a0 s0 "a0" "s0" "24" "28" "0" "1" "2" "3" "12" "13" "14" "15" "0" "32")
-        (1 a1 s1 "a1" "s1" "25" "29" "4" "5" "6" "7" "16" "17" "18" "19" "64" "96")
-        (2 a2 s2 "a2" "s2" "26" "30" "8" "9" "10" "11" "20" "21" "22" "23" "128" "160"));
+        (0 a0 s0 "a0" "s0" "24" "28" "0" "1" "2" "3" "12" "13" "14" "15" o0 u0 "o0" "u0")
+        (1 a1 s1 "a1" "s1" "25" "29" "4" "5" "6" "7" "16" "17" "18" "19" o1 u1 "o1" "u1")
+        (2 a2 s2 "a2" "s2" "26" "30" "8" "9" "10" "11" "20" "21" "22" "23" o2 u2 "o2" "u2"));
 
     /// dotprod, `sdot` layout: `rows` rows x one panel (`two`, for at most 4 rows: two); row r's sums + bias at
     /// out + r * stride.
@@ -2973,26 +2991,37 @@ mod neon {
         }
     }
 
-    /// Code for 16 k in `sdot_tile`: the rows, then for every 4 k (a lane of them) the 2 vectors of weights times them all.
+    /// Code for 32 k in `sdot_tile`: for every 16 k the rows, then for each 4 k (a lane of them) the 2 vectors of weights times
+    /// them all.
     macro_rules! sdot_step {
-        (@ $load:literal $l:literal $(($x:literal $i0:literal $i1:literal))*) => {
+        (@ $load:literal $l:literal $(($a:literal $x:literal $i0:literal $i1:literal))*) => {
             concat!($load, $("sdot v", $i0, ".4s, v24.16b, v", $x, ".4b[", $l, "]\nsdot v", $i1, ".4s, v25.16b, v", $x, ".4b[", $l, "]\n",)*)
+        };
+        (@rows $(($a:literal $x:literal $i0:literal $i1:literal))*) => {
+            concat!(".irp i, 0, 1\n", $("ldr q", $x, ", [{", $a, "}, #16*\\i]\n",)*)
+        };
+        (@next $w:literal $(($a:literal $x:literal $i0:literal $i1:literal))*) => {
+            concat!(".endr\n", $("add {", $a, "}, {", $a, "}, #32\n",)* "add {w}, {w}, #", $w)
         };
         (int8, $($row:tt)*) => {
             concat!(
-                sdot_step!(@ "ldp q24, q25, [{w}], #32\n" "0" $($row)*),
-                sdot_step!(@ "ldp q24, q25, [{w}], #32\n" "1" $($row)*),
-                sdot_step!(@ "ldp q24, q25, [{w}], #32\n" "2" $($row)*),
-                sdot_step!(@ "ldp q24, q25, [{w}], #32\n" "3" $($row)*),
+                sdot_step!(@rows $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #128*\\i]\n" "0" $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #128*\\i+32]\n" "1" $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #128*\\i+64]\n" "2" $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #128*\\i+96]\n" "3" $($row)*),
+                sdot_step!(@next "256" $($row)*)
             )
         };
         // the low nibbles are the first 4 k, the high ones the next
         (int4, $($row:tt)*) => {
             concat!(
-                sdot_step!(@ "ldp q24, q25, [{w}]\nshl v24.16b, v24.16b, #4\nshl v25.16b, v25.16b, #4\n" "0" $($row)*),
-                sdot_step!(@ "ldp q24, q25, [{w}], #32\nand v24.16b, v24.16b, v27.16b\nand v25.16b, v25.16b, v27.16b\n" "1" $($row)*),
-                sdot_step!(@ "ldp q24, q25, [{w}]\nshl v24.16b, v24.16b, #4\nshl v25.16b, v25.16b, #4\n" "2" $($row)*),
-                sdot_step!(@ "ldp q24, q25, [{w}], #32\nand v24.16b, v24.16b, v27.16b\nand v25.16b, v25.16b, v27.16b\n" "3" $($row)*),
+                sdot_step!(@rows $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #64*\\i]\nshl v24.16b, v24.16b, #4\nshl v25.16b, v25.16b, #4\n" "0" $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #64*\\i]\nand v24.16b, v24.16b, v27.16b\nand v25.16b, v25.16b, v27.16b\n" "1" $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #64*\\i+32]\nshl v24.16b, v24.16b, #4\nshl v25.16b, v25.16b, #4\n" "2" $($row)*),
+                sdot_step!(@ "ldp q24, q25, [{w}, #64*\\i+32]\nand v24.16b, v24.16b, v27.16b\nand v25.16b, v25.16b, v27.16b\n" "3" $($row)*),
+                sdot_step!(@next "128" $($row)*)
             )
         };
     }
@@ -3002,7 +3031,7 @@ mod neon {
     /// the sums to those in memory (`f`), which are needed once a group. Per row: its number, its pointers to codes and
     /// scales, its registers, where its sums are in `f`.
     macro_rules! sdot_tile {
-        ($name:ident $rows:literal $weights:ident $size:ident $(($r:literal $a:ident $s:ident $x:literal $i0:literal $i1:literal $at:literal))*) => {
+        ($name:ident $rows:literal $weights:ident $size:ident $(($r:literal $a:ident $an:literal $s:ident $x:literal $i0:literal $i1:literal $at:literal))*) => {
             #[target_feature(enable = "dotprod")]
             unsafe fn $name(a: *const i8, sa: *const f32, w: *const i8, sw: *const f32, k: usize, ng: usize, g: usize) -> [[float32x4_t; 2]; $rows] {
                 let mut f = [[zero(); 2]; $rows];
@@ -3012,12 +3041,12 @@ mod neon {
                     core::arch::asm!(
                         "2:",
                         $(concat!("ldp q", $i0, ", q", $i1, ", [{start}]"),)*
-                        "mov {n}, {blocks}",
-                        "3:", // 32 k
-                        ".rept 2",
-                        $(concat!("ldr q", $x, ", [{", stringify!($a), "}], #16"),)*
-                        sdot_step!($weights, $(($x $i0 $i1))*),
-                        ".endr",
+                        "mov {n}, {turns}",
+                        "cbnz {odd}, 4f",
+                        "3:",
+                        sdot_step!($weights, $(($an $x $i0 $i1))*),
+                        "4:",
+                        sdot_step!($weights, $(($an $x $i0 $i1))*),
                         "subs {n}, {n}, #1",
                         "b.ne 3b",
                         "ldp q24, q25, [{sw}], #32",
@@ -3032,7 +3061,7 @@ mod neon {
                         "b.ne 2b",
                         $($a = inout(reg) a.add($r * k) => _, $s = inout(reg) sa.add($r * ng) => _,)*
                         w = inout(reg) w => _, sw = inout(reg) sw => _, c = inout(reg) ng => _, n = out(reg) _,
-                        blocks = in(reg) g / 32, start = in(reg) starts(g).as_ptr(), f = in(reg) f.as_mut_ptr(),
+                        turns = in(reg) g.div_ceil(64), odd = in(reg) g / 32 % 2, start = in(reg) starts(g).as_ptr(), f = in(reg) f.as_mut_ptr(),
                         in("v26") vld1q_f32(starts(g).as_ptr()), in("v27") vdupq_n_u8(0xf0),
                         out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
                         out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
@@ -3053,10 +3082,10 @@ mod neon {
             sdot_tile!($big $rows int8 big $($row)*);
         };
     }
-    sdot_tiles!(sdot5_int4 sdot5_int8 sdot5_big 5 (0 a0 s0 "16" "0" "1" "0") (1 a1 s1 "17" "2" "3" "32") (2 a2 s2 "18" "4" "5" "64") (3 a3 s3 "19" "6" "7" "96") (4 a4 s4 "20" "8" "9" "128"));
-    sdot_tiles!(sdot6_int4 sdot6_int8 sdot6_big 6 (0 a0 s0 "16" "0" "1" "0") (1 a1 s1 "17" "2" "3" "32") (2 a2 s2 "18" "4" "5" "64") (3 a3 s3 "19" "6" "7" "96") (4 a4 s4 "20" "8" "9" "128") (5 a5 s5 "21" "10" "11" "160"));
-    sdot_tiles!(sdot7_int4 sdot7_int8 sdot7_big 7 (0 a0 s0 "16" "0" "1" "0") (1 a1 s1 "17" "2" "3" "32") (2 a2 s2 "18" "4" "5" "64") (3 a3 s3 "19" "6" "7" "96") (4 a4 s4 "20" "8" "9" "128") (5 a5 s5 "21" "10" "11" "160") (6 a6 s6 "22" "12" "13" "192"));
-    sdot_tiles!(sdot8_int4 sdot8_int8 sdot8_big 8 (0 a0 s0 "16" "0" "1" "0") (1 a1 s1 "17" "2" "3" "32") (2 a2 s2 "18" "4" "5" "64") (3 a3 s3 "19" "6" "7" "96") (4 a4 s4 "20" "8" "9" "128") (5 a5 s5 "21" "10" "11" "160") (6 a6 s6 "22" "12" "13" "192") (7 a7 s7 "23" "14" "15" "224"));
+    sdot_tiles!(sdot5_int4 sdot5_int8 sdot5_big 5 (0 a0 "a0" s0 "16" "0" "1" "0") (1 a1 "a1" s1 "17" "2" "3" "32") (2 a2 "a2" s2 "18" "4" "5" "64") (3 a3 "a3" s3 "19" "6" "7" "96") (4 a4 "a4" s4 "20" "8" "9" "128"));
+    sdot_tiles!(sdot6_int4 sdot6_int8 sdot6_big 6 (0 a0 "a0" s0 "16" "0" "1" "0") (1 a1 "a1" s1 "17" "2" "3" "32") (2 a2 "a2" s2 "18" "4" "5" "64") (3 a3 "a3" s3 "19" "6" "7" "96") (4 a4 "a4" s4 "20" "8" "9" "128") (5 a5 "a5" s5 "21" "10" "11" "160"));
+    sdot_tiles!(sdot7_int4 sdot7_int8 sdot7_big 7 (0 a0 "a0" s0 "16" "0" "1" "0") (1 a1 "a1" s1 "17" "2" "3" "32") (2 a2 "a2" s2 "18" "4" "5" "64") (3 a3 "a3" s3 "19" "6" "7" "96") (4 a4 "a4" s4 "20" "8" "9" "128") (5 a5 "a5" s5 "21" "10" "11" "160") (6 a6 "a6" s6 "22" "12" "13" "192"));
+    sdot_tiles!(sdot8_int4 sdot8_int8 sdot8_big 8 (0 a0 "a0" s0 "16" "0" "1" "0") (1 a1 "a1" s1 "17" "2" "3" "32") (2 a2 "a2" s2 "18" "4" "5" "64") (3 a3 "a3" s3 "19" "6" "7" "96") (4 a4 "a4" s4 "20" "8" "9" "128") (5 a5 "a5" s5 "21" "10" "11" "160") (6 a6 "a6" s6 "22" "12" "13" "192") (7 a7 "a7" s7 "23" "14" "15" "224"));
 
     /// Plain ARMv8.0 NEON, pair layout: `rows` rows x one panel, 4 rows x 4 outputs at a time; row r's sums + bias at
     /// out + r * stride.
