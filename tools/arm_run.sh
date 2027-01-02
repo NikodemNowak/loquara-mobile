@@ -4,7 +4,7 @@ source tools/arm.sh
 kernels="sdot"
 [ "$(uname)" = Linux ] && kernels="i8mm sdot neon"
 for k in $kernels; do echo "=== tests $k"; TINYASR_KERNEL=$k cargo test --release --locked -p tinyasr --lib 2>&1 | grep -vE "\.\.\. ok$|Compiling|Download|^$"; done
-all="base:f9ebe58 r9:3b198f1 line:24b66d3 u:d8d3782 new:HEAD~1"
+all="base:f9ebe58 r9:3b198f1 line:24b66d3 new:HEAD"
 ab=()
 for b in $all; do
     build "${b#*:}" "${b%:*}" prof

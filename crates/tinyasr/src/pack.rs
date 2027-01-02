@@ -71,7 +71,7 @@ impl Quant {
             group,
             int4,
             lay,
-            w: crate::kernels::Lines::new(w),
+            w,
             #[cfg(all(feature = "std", target_arch = "x86_64", any(windows, unix)))]
             file: None,
             s,
@@ -102,7 +102,7 @@ mod tests {
                 for lay in [Lay::Dot4, Lay::Pair] {
                     let a = Quant::from_file_as(n, k, group, int4, lay, &raw, &scale);
                     let b = Quant::with_layout(n, k, group, int4, lay, code, |j, c| scale[j * (k / group) + c]);
-                    assert!(a.w[..] == b.w[..] && a.s == b.s, "{n} x {k}, groups of {group}, int4 {int4}, {lay:?}");
+                    assert!(a.w == b.w && a.s == b.s, "{n} x {k}, groups of {group}, int4 {int4}, {lay:?}");
                 }
             }
         }
