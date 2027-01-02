@@ -7,7 +7,7 @@ use serde::Serialize;
 use tinyasr::{DEFAULT_BEAM, DEFAULT_CONTEXT_SCORE, Models, Transcription, Word, lid};
 
 use crate::audio;
-use crate::catalogue::{ModelPack, packs_for};
+use crate::catalogue::{ModelPack, languages, packs_for};
 #[cfg(target_vendor = "apple")]
 use crate::mapped;
 use crate::store;
@@ -27,6 +27,11 @@ impl Transcript {
         Self { text, language }
     }
 }
+
+/// Less speech than this does not tell a language that nobody chose.
+const FOREIGN_SPEECH: usize = 3 * 16_000;
+/// How sure its detection has to be: a question about a language that nobody spoke is worse than none.
+const FOREIGN_SURE: f32 = 0.85;
 
 pub(crate) struct Engine {
     pack: &'static ModelPack,
@@ -120,6 +125,37 @@ impl Recognizer {
         Ok(detected.map(|(language, _)| language))
     }
 
+    /// The language on offer that somebody spoke although it is none of `chosen`. None when that is not sure, or when
+    /// it is so close to a chosen one that the detection confuses them. Takes 16 kHz mono audio.
+    pub fn foreign_language(
+        &mut self,
+        samples: &[f32],
+        chosen: &[&str],
+    ) -> Result<Option<&'static str>, String> {
+        let model = self.language_id()?;
+        let samples = audio::condition(samples);
+        let speech = model.speech(&samples).unwrap_or(samples);
+        let found = if speech.len() < FOREIGN_SPEECH {
+            None
+        } else {
+            let odds = model.predict_parallel(&speech, lid::Mode::Fast);
+            let best = odds
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.total_cmp(b));
+            best.filter(|(_, odds)| **odds >= FOREIGN_SURE)
+                .and_then(|(best, _)| {
+                    let known = model.languages();
+                    let close = model.sisters(best).iter().filter_map(|&i| known.get(i));
+                    foreign(known.get(best)?, close.map(String::as_str), chosen)
+                })
+        };
+        if self.saves_memory {
+            self.language_id = None;
+        }
+        Ok(found)
+    }
+
     /// Frees the loaded models, for example before their files are deleted.
     pub fn unload(&mut self) {
         self.engine = None;
@@ -175,6 +211,26 @@ impl Recognizer {
     }
 }
 
+/// What the catalogue calls the language that was `heard`, unless it or one of its `close` ones is chosen.
+fn foreign<'a>(
+    heard: &'a str,
+    close: impl Iterator<Item = &'a str>,
+    chosen: &[&str],
+) -> Option<&'static str> {
+    // Scripts and dialects sound the same.
+    let base = |code: &str| code.split(['-', '_']).next().unwrap_or_default().to_owned();
+    if std::iter::once(heard)
+        .chain(close)
+        .any(|code| chosen.iter().any(|c| base(c) == base(code)))
+    {
+        return None;
+    }
+    let offered = languages();
+    let exact = offered.iter().find(|l| l.code == heard);
+    let found = exact.or_else(|| offered.iter().find(|l| base(l.code) == base(heard)))?;
+    Some(found.code)
+}
+
 pub(crate) fn default_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     (cores / 2).clamp(2, 4).min(cores)
@@ -218,6 +274,21 @@ mod tests {
             word("Two.", false),
         ];
         assert_eq!(join(&paragraphs), "One.\n\nTwo.");
+    }
+
+    #[test]
+    fn offers_only_what_is_new() {
+        let none = std::iter::empty;
+        assert_eq!(foreign("de", none(), &["pl", "en"]), Some("de"));
+        assert_eq!(foreign("pl", none(), &["pl", "en"]), None);
+        assert_eq!(
+            foreign("no", ["da"].into_iter(), &["pl"]),
+            Some("no-Bokmål")
+        );
+        assert_eq!(foreign("zh", ["yue"].into_iter(), &["zh-Hant"]), None);
+        assert_eq!(foreign("sr", ["bs", "hr"].into_iter(), &["hr"]), None);
+        assert_eq!(foreign("ku-Sorani", none(), &["en"]), Some("ku-Sorani"));
+        assert_eq!(foreign("other", none(), &["en"]), None);
     }
 
     #[test]
