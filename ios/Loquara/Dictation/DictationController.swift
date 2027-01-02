@@ -334,10 +334,10 @@ final class DictationController {
                 await activity?.showStandby(until: standsByUntil, after: dictation.state)
             } else if dictation.isCheckingForeign, !isActive(), !startedFromKeyboard, activity?.hasCurrent == true {
                 await activity?.showOutcomePendingOffer(dictation.state)
-                beginOfferBackgroundTask("foreignCheck") { [weak self] in
-                    guard let self, self.dictation.isCheckingForeign else { return }
-                    self.dictation.endOffer()
-                    Task { await self.activity?.finish(self.dictation.state) }
+                beginOfferBackgroundTask("foreignCheck") { [dictation, activity] in
+                    guard dictation.isCheckingForeign else { return }
+                    dictation.endOffer()
+                    Task { await activity?.finish(dictation.state) }
                 }
             } else {
                 await activity?.finish(dictation.state)
