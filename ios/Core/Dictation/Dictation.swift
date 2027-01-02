@@ -168,6 +168,13 @@ final class Dictation {
         }
     }
 
+    /// Starts over. A language offer ends only through `endOffer`, so it goes along.
+    private func reset(_ new: DictationState) {
+        var new = new
+        new.foreignOffer = state.foreignOffer
+        state = new
+    }
+
     /// Opens a recording in `languages`. It begins with the first samples given to the returned function.
     func open(_ languages: [String], id: UUID = UUID()) -> SampleSink {
         endQuestion()
@@ -195,7 +202,7 @@ final class Dictation {
     }
 
     func onRecordingStarted() {
-        state = DictationState(phase: .recording, id: id, startedAt: clock())
+        reset(DictationState(phase: .recording, id: id, startedAt: clock()))
     }
 
     func onPaused(_ isPaused: Bool) {
@@ -210,10 +217,10 @@ final class Dictation {
             take.hold()
             forgetDiscarded()
             discarded = Discarded(take: take, phrases: phrases, history: history, target: shared.pending.expected)
-            state = DictationState(id: id, restorableUntil: end)
+            reset(DictationState(id: id, restorableUntil: end))
         } else {
             take?.discard()
-            state = DictationState()
+            reset(DictationState())
         }
         // Only now, as until then the keyboard needs it to ignore the old state.
         shared.orders.forget(id)
@@ -246,7 +253,7 @@ final class Dictation {
         id = discarded.take.recording.id
         history = discarded.history
         shared.pending.expect(discarded.target)
-        state = DictationState(phase: .transcribing, id: id, phrases: discarded.phrases)
+        reset(DictationState(phase: .transcribing, id: id, phrases: discarded.phrases))
         return true
     }
 
@@ -270,7 +277,7 @@ final class Dictation {
 
     func fail(_ error: DictationError) {
         close()?.discard()
-        state = DictationState(error: error)
+        reset(DictationState(error: error))
         readIfFree()
     }
 
@@ -321,14 +328,14 @@ final class Dictation {
         } catch {
             Logger.loquara.error("Recognition failed: \(error)")
             // The recording stays and is tried again when the app is opened.
-            state = DictationState(error: .recognitionFailed)
+            reset(DictationState(error: .recognitionFailed))
             return
         }
         let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isDiscarded = shared.orders.isDiscarded(id) || shared.isDeleted(spokenUntil: finishedAt)
         guard !isDiscarded else {
             take.discard()
-            state = DictationState()
+            reset(DictationState())
             shared.orders.forget(id)
             return
         }
@@ -340,7 +347,7 @@ final class Dictation {
             if canCheckForeign {
                 let error: DictationError =
                     Discarding.canRestore(recorded: take.recording.duration) ? .nothingRecognized : .noSpeech
-                state = DictationState(error: error)
+                reset(DictationState(error: error))
                 take.cancel()
                 checkForeignLanguage(
                     recording: take.recording,
@@ -352,7 +359,7 @@ final class Dictation {
                     wasForKeyboard: wasForKeyboard
                 )
             } else {
-                state = DictationState(error: keep(take.recording, foreignTo: spokenLanguages))
+                reset(DictationState(error: keep(take.recording, foreignTo: spokenLanguages)))
             }
             return
         }
@@ -370,9 +377,10 @@ final class Dictation {
             keepForForeignCheck: canCheckForeign
         )
         shared.pending.offer(text, now: clock())
-        state =
+        reset(
             note.map { DictationState(lastNote: $0, isCopied: isCopied, ending: ending) }
-            ?? DictationState(error: .notSaved)
+                ?? DictationState(error: .notSaved)
+        )
         if let note, canCheckForeign {
             checkForeignLanguage(
                 recording: take.recording,
